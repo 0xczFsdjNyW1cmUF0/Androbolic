@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "android_checkup_capabilities",
+  "example": "synthetic",
+  "api_level": 34,
+  "firmware_build": "demo/fixture/os:14/EXAMPLE/1:user/release-keys",
+  "kernel_release": "5.15.150-demo",
+  "storage": {
+    "total_kib": 1000,
+    "available_kib": 90,
+    "free_percent": 9.0,
+    "below_phone_guidance_percent": true
+  },
+  "capabilities": {
+    "cgroup_v2_visible": true,
+    "psi_visible": true,
+    "zram_active": true
+  }
+}

@@ -1,0 +1,589 @@
+[
+  {
+    "id": "device_profile",
+    "tier": "baseline",
+    "status": "available",
+    "symptoms": [
+      "startup",
+      "home",
+      "app",
+      "storage",
+      "heat",
+      "streaming",
+      "memory"
+    ],
+    "requires": [],
+    "summary": "Record reported Android API, firmware fingerprint and kernel separately. Probe capabilities without inferring them from release numbers."
+  },
+  {
+    "id": "storage_pressure",
+    "tier": "baseline",
+    "status": "available",
+    "symptoms": [
+      "storage",
+      "startup",
+      "app"
+    ],
+    "requires": [],
+    "summary": "Flag low free /data space. Below 10% is an Android phone troubleshooting lead, not a head-unit or TV cutoff."
+  },
+  {
+    "id": "memory_pressure",
+    "tier": "baseline",
+    "status": "available",
+    "symptoms": [
+      "memory",
+      "startup",
+      "home",
+      "app"
+    ],
+    "requires": [],
+    "summary": "Read available memory and PSI visibility. Low free RAM alone is not evidence that cached apps need to be killed."
+  },
+  {
+    "id": "package_inventory",
+    "tier": "baseline",
+    "status": "available",
+    "symptoms": [
+      "home",
+      "startup",
+      "memory"
+    ],
+    "requires": [],
+    "summary": "Inventory packages and identify known or name-based advertising leads. Show evidence and keep uncertain packages review-only."
+  },
+  {
+    "id": "hardware_limits",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "startup",
+      "home",
+      "memory",
+      "heat"
+    ],
+    "requires": [],
+    "summary": "Distinguish a low-end device, slow eMMC/USB storage and firmware limitations from removable background load."
+  },
+  {
+    "id": "setup_updates",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "startup",
+      "home",
+      "app"
+    ],
+    "requires": [],
+    "summary": "Check whether first setup, profile restore or app updates are running. Baseline again after they finish and keep automatic updates available."
+  },
+  {
+    "id": "app_startup",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "startup",
+      "home",
+      "app"
+    ],
+    "requires": [
+      "timing_supported"
+    ],
+    "summary": "Compare the same cold, warm or after-wake action. Record time to first frame and time to actual usability separately where possible."
+  },
+  {
+    "id": "network_path",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "streaming",
+      "app"
+    ],
+    "requires": [
+      "network_check_supported"
+    ],
+    "summary": "Check networking independently for buffering, wireless projection and cloud apps. Keep local UI responsiveness separate."
+  },
+  {
+    "id": "thermal_profile",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "heat",
+      "app",
+      "home"
+    ],
+    "requires": [
+      "thermal_readings"
+    ],
+    "summary": "Compare cold and warm runs with the same workload. Leave all thermal protections enabled."
+  },
+  {
+    "id": "normal_restart",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "startup",
+      "app",
+      "memory"
+    ],
+    "requires": [],
+    "summary": "Offer one normal restart as a diagnostic comparison when the owner can interrupt use. Treat temporary gains as clues."
+  },
+  {
+    "id": "app_isolation",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "app",
+      "memory"
+    ],
+    "requires": [],
+    "summary": "Check a single recently installed or failing app, official app updates and OEM-supported safe mode where applicable."
+  },
+  {
+    "id": "roles_and_dependencies",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "startup",
+      "memory"
+    ],
+    "requires": [
+      "role_inventory"
+    ],
+    "summary": "Identify Home, Settings, IME, connectivity, playback, casting and vehicle roles using actual resolution and profile evidence."
+  },
+  {
+    "id": "duplicates_and_preloads",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "storage",
+      "startup"
+    ],
+    "requires": [
+      "role_inventory"
+    ],
+    "summary": "List duplicate browsers, galleries and partner preloads without assuming unused means dispensable."
+  },
+  {
+    "id": "regression_checks",
+    "tier": "baseline",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "app",
+      "streaming",
+      "startup"
+    ],
+    "requires": [
+      "verified_profile"
+    ],
+    "summary": "On real devices verify Home, wake, audio, Bluetooth and navigation or remote, casting and playback as applicable. Report any physical check the agent cannot perform."
+  },
+  {
+    "id": "verified_package_disable",
+    "tier": "automatic",
+    "status": "simulated",
+    "symptoms": [
+      "home",
+      "startup",
+      "memory"
+    ],
+    "requires": [
+      "verified_profile",
+      "known_roles",
+      "transactional_rollback"
+    ],
+    "summary": "Disable one confirmed nonessential package for the selected user, preserve its prior state, verify, then continue. Keep ads, diagnostics, demos and partner preloads tied to exact firmware evidence."
+  },
+  {
+    "id": "rollback_batch",
+    "tier": "automatic",
+    "status": "simulated",
+    "symptoms": [
+      "startup",
+      "home",
+      "app",
+      "storage",
+      "heat",
+      "streaming",
+      "memory"
+    ],
+    "requires": [
+      "bound_transport",
+      "transactional_rollback"
+    ],
+    "summary": "The simulator undoes a batch in reverse, checks each restore and reports unresolved actions. Persistent recovery records and resuming after disconnect are requirements for real writes."
+  },
+  {
+    "id": "window_animation",
+    "tier": "opt_in",
+    "status": "simulated",
+    "symptoms": [
+      "home",
+      "startup",
+      "app"
+    ],
+    "requires": [
+      "animation_setting",
+      "transactional_rollback"
+    ],
+    "summary": "Offer an explicit shorter window animation. Restore the original value or its absence. Label the result visual responsiveness, not faster CPU."
+  },
+  {
+    "id": "transition_and_animator",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "startup",
+      "app"
+    ],
+    "requires": [
+      "animation_setting",
+      "transactional_rollback"
+    ],
+    "summary": "Offer transition and animator scales separately from window animations. Record exact old values and compare usability."
+  },
+  {
+    "id": "stock_recommendations",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "startup"
+    ],
+    "requires": [
+      "vendor_toggle",
+      "transactional_rollback"
+    ],
+    "summary": "Use a verified stock Apps only or recommendation setting when exposed. Document changes to suggestions, search and voice features."
+  },
+  {
+    "id": "vendor_privacy_controls",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "startup"
+    ],
+    "requires": [
+      "vendor_toggle",
+      "transactional_rollback"
+    ],
+    "summary": "Use official controls for ad personalisation, optional diagnostics, scanning or telemetry where available. Rate privacy benefits separately from performance."
+  },
+  {
+    "id": "alternate_launcher",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "startup"
+    ],
+    "requires": [
+      "verified_profile",
+      "home_fallback",
+      "transactional_rollback"
+    ],
+    "summary": "Keep stock Home present. Verify fallback, restart, remote or steering controls, settings, inputs and app shortcuts as appropriate."
+  },
+  {
+    "id": "per_app_background",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "startup",
+      "memory",
+      "app"
+    ],
+    "requires": [
+      "background_controls",
+      "transactional_rollback"
+    ],
+    "summary": "Restrict only an opted-in noncritical app. Check notifications, synchronisation, alarms and widgets. OEM and power-state behavior varies.",
+    "min_api": 26
+  },
+  {
+    "id": "app_standby_bucket",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "memory",
+      "startup"
+    ],
+    "requires": [
+      "standby_controls",
+      "transactional_rollback"
+    ],
+    "summary": "Treat platform app buckets as system policy, with OEM and power-state effects. Never downgrade navigation, audio or communications implicitly.",
+    "min_api": 28
+  },
+  {
+    "id": "display_refresh",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "heat",
+      "app"
+    ],
+    "requires": [
+      "supported_display_mode",
+      "transactional_rollback"
+    ],
+    "summary": "Only offer supported refresh modes or a reversible density setting. Check rendering and readability. A high refresh rate can increase power and heat."
+  },
+  {
+    "id": "private_dns",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "streaming",
+      "home"
+    ],
+    "requires": [
+      "dns_controls",
+      "transactional_rollback"
+    ],
+    "summary": "Offer only as a privacy/network choice. Validate casting, captive portal, DNS and playback. It is not a general speed improvement.",
+    "min_api": 28
+  },
+  {
+    "id": "staged_file_cleanup",
+    "tier": "opt_in",
+    "status": "planned",
+    "symptoms": [
+      "storage"
+    ],
+    "requires": [
+      "verified_backup",
+      "transactional_rollback"
+    ],
+    "summary": "Stage only owner-selected files with verified retrievable copies. Never erase app data, logs, offline maps or original files without confirmed recovery."
+  },
+  {
+    "id": "cached_app_freezer",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "memory",
+      "startup",
+      "heat"
+    ],
+    "requires": [
+      "cgroup_v2_visible",
+      "freezer_confirmed",
+      "transactional_rollback"
+    ],
+    "summary": "Android 11+ feature. Verify actual kernel config and OEM support, observe notifications/media, distinguish Android 14+ behavior.",
+    "min_api": 30
+  },
+  {
+    "id": "memory_policy",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "memory",
+      "startup",
+      "app"
+    ],
+    "requires": [
+      "psi_visible",
+      "memory_policy_supported",
+      "transactional_rollback"
+    ],
+    "summary": "Inspect pressure and thrashing before considering lmkd, memory priority or swappiness adjustments. Kernel features may be backported."
+  },
+  {
+    "id": "zram_policy",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "memory",
+      "heat",
+      "app"
+    ],
+    "requires": [
+      "zram_active",
+      "zram_tuning_supported",
+      "transactional_rollback"
+    ],
+    "summary": "Measure compression, memory pressure and CPU cost. Kernel and device determine supported algorithms and writeback behavior."
+  },
+  {
+    "id": "dexopt_legacy",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "startup",
+      "app"
+    ],
+    "requires": [
+      "legacy_dexopt_supported",
+      "transactional_rollback"
+    ],
+    "summary": "Consider one app only when the older package-manager dexopt path is available. Measure time, storage and heat. No bulk compilation.",
+    "min_api": 24,
+    "max_api": 33
+  },
+  {
+    "id": "art_service",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "startup",
+      "app"
+    ],
+    "requires": [
+      "art_dexopt_supported",
+      "transactional_rollback"
+    ],
+    "summary": "On Android 14+ verify ART Service and exact profile support before any per-app trial. Leave normal idle dexopt intact.",
+    "min_api": 34
+  },
+  {
+    "id": "storage_maintenance",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "storage",
+      "startup"
+    ],
+    "requires": [
+      "idle_maintenance_supported",
+      "transactional_rollback"
+    ],
+    "summary": "AOSP already runs idle maintenance including TRIM when supported. Review manual scheduling only with device evidence and safe conditions."
+  },
+  {
+    "id": "cpu_policy",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "startup",
+      "heat",
+      "app"
+    ],
+    "requires": [
+      "cpu_policies_visible",
+      "cpu_policy_supported",
+      "transactional_rollback"
+    ],
+    "summary": "Driver and exposed governors matter more than a kernel version. Observe sustained performance and temperature without disabling protections."
+  },
+  {
+    "id": "gpu_policy",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "home",
+      "heat",
+      "app"
+    ],
+    "requires": [
+      "gpu_policy_supported",
+      "transactional_rollback"
+    ],
+    "summary": "Treat GPU/devfreq changes as device-specific lab work. Compare stutter, energy and thermals under matched conditions."
+  },
+  {
+    "id": "block_io",
+    "tier": "expert",
+    "status": "planned",
+    "symptoms": [
+      "storage",
+      "startup",
+      "app"
+    ],
+    "requires": [
+      "io_scheduler_supported",
+      "transactional_rollback"
+    ],
+    "summary": "Identify the actual device behind /data and exposed scheduler before considering read-ahead or queue tuning. Preserve filesystem settings."
+  },
+  {
+    "id": "cache_clear",
+    "tier": "excluded",
+    "status": "excluded",
+    "symptoms": [
+      "storage",
+      "app"
+    ],
+    "requires": [],
+    "summary": "Cache clearing cannot reproduce original cache bytes. Targeted manual troubleshooting is separate from exact automatic rollback."
+  },
+  {
+    "id": "delete_app_data_or_logs",
+    "tier": "excluded",
+    "status": "excluded",
+    "symptoms": [
+      "storage",
+      "app"
+    ],
+    "requires": [],
+    "summary": "No automatic data wipe, log deletion, or mass cache purge. Exact restoration is not available."
+  },
+  {
+    "id": "uninstall_or_mass_disable",
+    "tier": "excluded",
+    "status": "excluded",
+    "symptoms": [
+      "home",
+      "memory",
+      "storage"
+    ],
+    "requires": [],
+    "summary": "No bulk uninstall, system-app removal, mass force-stop or disable-by-name matching."
+  },
+  {
+    "id": "boot_and_security",
+    "tier": "excluded",
+    "status": "excluded",
+    "symptoms": [
+      "startup",
+      "app"
+    ],
+    "requires": [],
+    "summary": "No firmware, bootloader, verified boot, SELinux, permission bypass, root setup or disabling system updates."
+  },
+  {
+    "id": "thermal_override",
+    "tier": "excluded",
+    "status": "excluded",
+    "symptoms": [
+      "heat",
+      "app"
+    ],
+    "requires": [],
+    "summary": "Do not override thermal throttling or automate overclocking."
+  },
+  {
+    "id": "vehicle_and_core",
+    "tier": "excluded",
+    "status": "excluded",
+    "symptoms": [
+      "home",
+      "startup",
+      "streaming"
+    ],
+    "requires": [],
+    "summary": "Keep vehicle MCU/CAN, camera, audio routing, radio, steering keys, navigation and protected system roles outside device writes."
+  },
+  {
+    "id": "factory_reset",
+    "tier": "excluded",
+    "status": "excluded",
+    "symptoms": [
+      "startup",
+      "storage",
+      "app"
+    ],
+    "requires": [],
+    "summary": "Factory reset is a support escalation outside the tool, never a reversible optimization."
+  }
+]

@@ -1,0 +1,217 @@
+{
+  "schema_version": 1,
+  "versions": [
+    {
+      "api_level": 24,
+      "android": "7.0",
+      "checks": [
+        "legacy_debug_transport",
+        "legacy_dexopt",
+        "keep_stock_home"
+      ],
+      "feature_ids": [
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "unset"
+    },
+    {
+      "api_level": 25,
+      "android": "7.1",
+      "checks": [
+        "legacy_debug_transport",
+        "legacy_dexopt",
+        "keep_stock_home"
+      ],
+      "feature_ids": [
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "unset"
+    },
+    {
+      "api_level": 26,
+      "android": "8.0",
+      "checks": [
+        "legacy_debug_transport",
+        "background_execution_limits",
+        "legacy_dexopt"
+      ],
+      "feature_ids": [
+        "per_app_background",
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "unset"
+    },
+    {
+      "api_level": 27,
+      "android": "8.1",
+      "checks": [
+        "legacy_debug_transport",
+        "background_execution_limits",
+        "legacy_dexopt"
+      ],
+      "feature_ids": [
+        "per_app_background",
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "unset"
+    },
+    {
+      "api_level": 28,
+      "android": "9",
+      "checks": [
+        "legacy_debug_transport",
+        "oem_standby_buckets",
+        "legacy_dexopt"
+      ],
+      "feature_ids": [
+        "per_app_background",
+        "app_standby_bucket",
+        "private_dns",
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "unset"
+    },
+    {
+      "api_level": 29,
+      "android": "10",
+      "checks": [
+        "legacy_debug_transport",
+        "oem_standby_buckets",
+        "psi_backports",
+        "legacy_dexopt"
+      ],
+      "feature_ids": [
+        "per_app_background",
+        "app_standby_bucket",
+        "private_dns",
+        "memory_policy",
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "unset"
+    },
+    {
+      "api_level": 30,
+      "android": "11",
+      "checks": [
+        "scoped_storage",
+        "phone_wireless_debugging",
+        "check_cgroup_v2",
+        "legacy_dexopt"
+      ],
+      "feature_ids": [
+        "cached_app_freezer",
+        "memory_policy",
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "explicit"
+    },
+    {
+      "api_level": 31,
+      "android": "12",
+      "checks": [
+        "scoped_storage",
+        "app_hibernation_effects",
+        "phone_wireless_debugging",
+        "check_cgroup_v2",
+        "legacy_dexopt"
+      ],
+      "feature_ids": [
+        "cached_app_freezer",
+        "per_app_background",
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "explicit"
+    },
+    {
+      "api_level": 32,
+      "android": "12L",
+      "checks": [
+        "scoped_storage",
+        "app_hibernation_effects",
+        "phone_wireless_debugging",
+        "check_cgroup_v2",
+        "legacy_dexopt"
+      ],
+      "feature_ids": [
+        "cached_app_freezer",
+        "per_app_background",
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "explicit"
+    },
+    {
+      "api_level": 33,
+      "android": "13",
+      "checks": [
+        "android_tv_wireless_debugging",
+        "app_hibernation_effects",
+        "check_cgroup_v2",
+        "legacy_dexopt"
+      ],
+      "feature_ids": [
+        "cached_app_freezer",
+        "per_app_background",
+        "dexopt_legacy"
+      ],
+      "simulation_baseline": "explicit"
+    },
+    {
+      "api_level": 34,
+      "android": "14",
+      "checks": [
+        "android_tv_wireless_debugging",
+        "hardened_freezer",
+        "art_service",
+        "avoid_task_killer"
+      ],
+      "feature_ids": [
+        "cached_app_freezer",
+        "memory_policy",
+        "art_service"
+      ],
+      "simulation_baseline": "explicit"
+    },
+    {
+      "api_level": 35,
+      "android": "15",
+      "checks": [
+        "android_tv_wireless_debugging",
+        "hardened_freezer",
+        "foreground_service_timeouts",
+        "art_service"
+      ],
+      "feature_ids": [
+        "cached_app_freezer",
+        "per_app_background",
+        "art_service"
+      ],
+      "simulation_baseline": "explicit"
+    },
+    {
+      "api_level": 36,
+      "android": "16",
+      "checks": [
+        "android_tv_wireless_debugging",
+        "hardened_freezer",
+        "android_16_job_quotas",
+        "art_service"
+      ],
+      "feature_ids": [
+        "cached_app_freezer",
+        "per_app_background",
+        "art_service"
+      ],
+      "simulation_baseline": "explicit"
+    },
+    {
+      "api_level": 37,
+      "android": "17",
+      "checks": [
+        "unverified_firmware_policy",
+        "android_17_memory_and_audio"
+      ],
+      "feature_ids": [],
+      "simulation_baseline": null
+    }
+  ]
+}
