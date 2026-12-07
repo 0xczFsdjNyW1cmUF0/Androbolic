@@ -24,6 +24,7 @@ METRICS = (
     "memory_total_kib",
     "memory_available_kib",
 )
+ADB_SERIAL = r"(?:[a-zA-Z0-9][a-zA-Z0-9_.:\-\[\]]*|\[[0-9A-Fa-f:.]+\]:[0-9]+)"
 
 
 def select_device(output):
@@ -32,7 +33,7 @@ def select_device(output):
     if not header or len(devices) != 1 or len(devices[0]) != 2 or devices[0][1] != "device":
         raise CheckupError("Connect exactly one authorised ADB device and try again.")
     serial = devices[0][0]
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:\-\[\]]*", serial):
+    if not re.fullmatch(ADB_SERIAL, serial):
         raise CheckupError("The ADB device identifier uses an unsupported format.")
     return serial
 
@@ -105,8 +106,8 @@ def compare(before, after):
     return {"schema_version": 1, "delta_kib": delta, "responsiveness": "not_measured"}
 
 
-def run_adb(*args):
-    executable = shutil.which("adb")
+def run_adb(*args, executable=None, input_text=None):
+    executable = executable or shutil.which("adb")
     if executable is None:
         raise CheckupError("Install Android Platform-Tools and add adb to PATH.")
     local_env = os.environ.copy()
@@ -115,7 +116,7 @@ def run_adb(*args):
     try:
         completed = subprocess.run(
             [executable, *args], capture_output=True, check=True, text=True,
-            encoding="utf-8", errors="replace", timeout=15, env=local_env,
+            encoding="utf-8", errors="replace", timeout=15, env=local_env, input=input_text,
         )
     except FileNotFoundError as error:
         raise CheckupError("Install Android Platform-Tools and add adb to PATH.") from error

@@ -57,9 +57,15 @@ def build_batch(profile, matrix=None):
     }
 
 
-def listed_target(adb):
+def listed_target(adb, target=None):
     _, header, listing = adb("devices", "-l").partition("List of devices attached")
     rows = [line.split() for line in listing.splitlines() if line.strip()]
+    if target is not None:
+        serial, transport = target
+        rows = [row for row in rows
+                if row[:2] == [serial, "device"] and f"transport_id:{transport}" in row[2:]]
+        if len(rows) != 1:
+            raise CheckupError("The selected ADB device changed during batch inspection.")
     plain = header + "\n" + "\n".join("\t".join(row[:2]) for row in rows)
     serial = select_device(plain)
     transport_ids = [value.split(":", 1)[1] for value in rows[0][2:]
@@ -69,8 +75,8 @@ def listed_target(adb):
     return serial, transport_ids[0], plain
 
 
-def inspect(adb):
-    serial, transport, listing = listed_target(adb)
+def inspect(adb, target=None):
+    serial, transport, listing = listed_target(adb, target)
 
     def bound(*args):
         if args == ("devices",):
@@ -90,7 +96,7 @@ def inspect(adb):
         package_scan_error = None
     except CheckupError as error:
         packages, package_scan_error = None, str(error)
-    if listed_target(adb)[:2] != (serial, transport):
+    if listed_target(adb, target)[:2] != (serial, transport):
         raise CheckupError("The selected ADB device changed during batch inspection.")
     return {
         "profile": profile,
