@@ -23,6 +23,6 @@ The symptom selector accepts **startup**, **home**, **app**, **storage**, **heat
 | **tier** | Baseline observation, future automatic action, explicit opt-in, expert review, or excluded. |
 | **status** | Available read-only workflow, simulated change, planned feature, or excluded feature. |
 | **availability** | Requirements satisfied from input, unverified, unsupported, or excluded. A profile-supplied feature flag is planning evidence only. |
-| **live_writes** | Always false in this preview. A plan cannot apply a change. |
+| **live_writes** | Always false for the offline catalogue. The [guided cleanup](maintenance.md) uses its own device-specific plan. |
 
 Use **debloat.py plan** for actual package candidates and **checkup.py snapshot** for memory and storage measurements. Simulated disabling and rollback remain separate, using **debloat.py simulate**. Support claims for hardware require a named device and build, evidence and exact recovery. After a firmware change, collect a new profile.

@@ -1,4 +1,4 @@
-"""Discover and inspect a device selected by the owner."""
+"""Find, inspect and clean up an Android device selected by the owner."""
 
 import argparse
 import getpass
@@ -8,6 +8,7 @@ import json
 import platform
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import time
@@ -21,7 +22,9 @@ from pathlib import Path
 from uuid import uuid4
 
 import batch
+import cleanup
 from adb_tools import ADB_SERIAL, TRANSPORT_ID, CheckupError, TransportError, adb_supported, cache_dir, find_adb, run_adb
+from cleanup import state_dir as cleanup_state_dir
 
 
 PAIR = "_adb-tls-pairing._tcp"
@@ -307,7 +310,7 @@ def connect(adb, selected, request_code=read_pairing_code, wait=25):
     return target
 
 
-def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25):
+def connect_choice(adb, choice, request_code=read_pairing_code, wait=25):
     candidates = discover(adb, include_connected_services=True)
     selected = candidates.get(choice)
     if selected is None:
@@ -317,8 +320,11 @@ def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25):
             selected = approved[0]
     if selected is None:
         raise CheckupError("The selected device is no longer available. Scan again and choose from the new list.")
-    target = connect(adb, selected, request_code, wait)
-    return batch.inspect(adb, target)
+    return connect(adb, selected, request_code, wait)
+
+
+def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25):
+    return batch.inspect(adb, connect_choice(adb, choice, request_code, wait))
 
 
 def main():
@@ -329,11 +335,32 @@ def main():
                       help="time to keep scanning for USB and Wi-Fi devices (default: 8)")
     inspect = commands.add_parser("inspect", help="connect to the chosen device and run read-only diagnostics")
     inspect.add_argument("choice", help="the ID returned by discover")
+    plan = commands.add_parser("cleanup-plan", help="show optional apps or prepare a verified plan for one app")
+    plan.add_argument("choice", help="the ID returned by discover")
+    plan.add_argument("package", nargs="?", help="the package to check")
+    clean = commands.add_parser("cleanup", help="disable one optional app using an owner-approved plan")
+    clean.add_argument("choice", help="the ID returned by discover")
+    clean.add_argument("package", help="the package approved by the owner")
+    clean.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    rollback = commands.add_parser("rollback", help="restore the app's original enabled state")
+    rollback.add_argument("choice", help="the ID returned by discover")
+    rollback.add_argument("receipt", help="the active cleanup receipt")
+    rollback.add_argument("--confirm-uncertain", action="store_true",
+                          help="confirm no independent app change after an interrupted cleanup")
     args = parser.parse_args()
     try:
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
         if args.command == "inspect":
             result = inspect_choice(adb, args.choice)
+        elif args.command in ("cleanup-plan", "cleanup", "rollback"):
+            device = cleanup.Device(adb, connect_choice(adb, args.choice))
+            directory = cleanup_state_dir()
+            if args.command == "cleanup-plan":
+                result = cleanup.cleanup_plan(device, directory, args.package)
+            elif args.command == "cleanup":
+                result = cleanup.apply(device, directory, args.package, args.confirm)
+            else:
+                result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)
         else:
             notes = set()
 
@@ -345,7 +372,7 @@ def main():
             found = poll(scan_devices, wait, stop_on_result=False)
             result = {"devices": [item.summary() for item in found.values()], "notes": sorted(notes)}
         print(json.dumps(result, indent=2))
-    except (CheckupError, TransportError, EOFError) as error:
+    except (CheckupError, TransportError, EOFError, OSError, sqlite3.Error) as error:
         parser.exit(1, f"Androbolic: {error}\n")
     except KeyboardInterrupt:
         parser.exit(130, "Androbolic: cancelled.\n")

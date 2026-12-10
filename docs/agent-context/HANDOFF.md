@@ -1,21 +1,21 @@
 # Androbolic handoff
 
-## Preview
+## Current goal
 
-Androbolic diagnoses Android over USB or Wi-Fi from a Windows, macOS or Linux computer. The public README files and seven user guides and examples have English and Russian editions. The direct link to [AGENTS.md](../../AGENTS.md) starts device discovery. The repository URL also works when an Androbolic checkout is already open.
+Make older Android devices more responsive through reversible cleanup. Diagnostic reads prepare the change and provide a baseline. The English and Russian README and setup guides describe the first cleanup flow.
 
-The launcher and standalone commands use the same local ADB lookup. Discovery waits across the configured window and preserves ambiguous USB entries for a rescan with only the intended device. The device report checks the resolved Home component against the actual HOME candidates.
+## Workflow
 
-Each batch read uses a smart socket bound to the selected serial and transport ID, then checks the exact serial before running a command. An ADB transport can still reconnect between reads. Hardware diagnostics remain read-only. The Android API 24–36 rollback drills run against a synthetic device. API 37 and unknown versions remain read-only.
+The public launch instructions guide the assistant through discovery, device selection and a read-only checkup. After first-time Wi-Fi pairing, refresh the list for the connected device. The owner approves one optional third-party app before live cleanup.
+
+Use `start.py cleanup-plan ID [PACKAGE]`, `start.py cleanup ID PACKAGE --confirm PLAN_ID` and `start.py rollback ID RECEIPT`. The selected transport, device identifiers, build, foreground user, app installation and enabled state are checked at the write boundary. A local SQLite journal stores the pre-change values before writes. An interrupted or uncertain change leaves an active receipt. Verified rollback closes the receipt and retains the most recent restored plan for diagnosis. System and manufacturer packages flagged by diagnostics remain under review for their exact firmware. Offline batch planning and simulation retain their original scope.
 
 ## Verification
 
-On Windows with Python 3.12.14, `python -B -m unittest discover -s tests -v` passed 52 tests. The local ADB discovery command returned an empty device list. The API 24 failure simulation restored Home, and the API 37 plan reported `live_writes: false`. A separate loopback fixture exercised binding, exact serial lookup and the read on the bound connection.
-
-GitHub Markdown rendered both README editions. Local validation covered 16 public Markdown pages, 91 links, 12 linked headings and seven offline command examples. The shared cover is a 1536 × 512 WebP. The setup section keeps the `local-agent-workflow` anchor used by launch instructions.
+On Windows with Python 3.13.17, CLI tests cover exact default and explicit-enabled recovery, Home check failure, uncertain recovery after transport loss, reconnecting to the same hardware, rejecting a different device or changed app, protecting one or several holders of a role, and recognising Android TV launcher entries. `python -B start.py discover --wait 0` reached the local ADB server and returned an empty device list. The code review findings were checked against the revised implementation and tests.
 
 ## Acceptance still open
 
-- Give the public launch link to a fresh local agent in an empty workspace and verify that it clones Androbolic and reaches the device list. The draft already worked from an open checkout. The root repository URL from an empty workspace previously led to a GitHub metadata lookup.
-- With a physical TV or car stereo, verify USB and Wi-Fi discovery, first-time authorisation, selection with multiple visible devices, and the read-only report. Save a sanitised report for the first device profile.
-- Before enabling live mutations, verify physical identity after reconnect, a durable one-use transaction record and recovery on the exact build.
+- On a physical older device, exercise USB and Wi-Fi discovery, app selection, disabling, rollback after reconnect, and verification after Android power cycling. Capture a sanitised before/after timing on a repeatable task to see whether cleanup improves responsiveness.
+- Establish and test per-build rules for the first optional preinstalled package. A package name or a community report alone does not qualify it.
+- Test starting from the bare public link in a clean workspace with a connected device, after publishing the local changes.
