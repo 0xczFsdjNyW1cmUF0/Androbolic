@@ -1,14 +1,23 @@
-# Synthetic head-unit report
+# Example report for an Android car stereo
 
-This report is invented to show format. It is not a hardware test or a compatibility claim.
+[← Androbolic](../README.md) · [Русский](head-unit.ru.md)
 
-- Device class: aftermarket Android head unit
-- Model or board label: Demo XY-10
-- Android version and API level: Android 11, API 30
-- Firmware family: unknown
-- Host and connection: example Windows laptop, authorised Wi-Fi
-- Before: 0.6 GiB free; available memory 0.7 GiB
-- Action: diagnostics only
-- After: not measured
-- Result: limited storage is worth investigating. The cause of slow navigation launch was not established.
-- Missing readings: no comparable timings and no verified firmware profile
+> [!NOTE]
+> The model and readings in this example are fictional. Use the format to describe your own observations.
+
+The owner noticed that navigation was slow to open and ran a read-only checkup.
+
+| What we recorded | Result |
+| --- | --- |
+| Device | Demo XY-10 aftermarket car stereo |
+| Android | Android 11 (API 30), firmware family unknown |
+| Connection | Windows computer over authorised Wi-Fi |
+| Before | 0.6 GiB of free storage and 0.7 GiB of available memory |
+| Action | Diagnostics only |
+| After | No second measurement |
+
+## What the readings suggest
+
+Available storage is worth investigating. There are no comparable navigation timings or verified firmware details, so the cause of the slow launch remains unknown.
+
+[Use this report template](../docs/device-report.md) · [Checks for slow Android devices](../docs/optimization-policy.md)

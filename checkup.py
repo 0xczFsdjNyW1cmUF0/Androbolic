@@ -2,15 +2,10 @@
 
 import argparse
 import json
-import os
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
-
-class CheckupError(Exception):
-    """An expected connection, input or output problem."""
+from adb_tools import ADB_SERIAL, CheckupError, run_adb
 
 
 DEVICE_FIELDS = {
@@ -24,7 +19,6 @@ METRICS = (
     "memory_total_kib",
     "memory_available_kib",
 )
-ADB_SERIAL = r"(?:[a-zA-Z0-9][a-zA-Z0-9_.:\-\[\]]*|\[[0-9A-Fa-f:.]+\]:[0-9]+)"
 
 
 def select_device(output):
@@ -104,25 +98,6 @@ def compare(before, after):
         new = after["metrics"].get(field)
         delta[field] = new - old if type(old) is type(new) is int else None
     return {"schema_version": 1, "delta_kib": delta, "responsiveness": "not_measured"}
-
-
-def run_adb(*args, executable=None, input_text=None):
-    executable = executable or shutil.which("adb")
-    if executable is None:
-        raise CheckupError("Install Android Platform-Tools and add adb to PATH.")
-    local_env = os.environ.copy()
-    for key in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT"):
-        local_env.pop(key, None)
-    try:
-        completed = subprocess.run(
-            [executable, *args], capture_output=True, check=True, text=True,
-            encoding="utf-8", errors="replace", timeout=15, env=local_env, input=input_text,
-        )
-    except FileNotFoundError as error:
-        raise CheckupError("Install Android Platform-Tools and add adb to PATH.") from error
-    except (subprocess.SubprocessError, OSError) as error:
-        raise CheckupError("ADB could not read from the selected connection.") from error
-    return completed.stdout
 
 
 def main():

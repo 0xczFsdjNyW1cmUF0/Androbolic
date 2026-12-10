@@ -40,6 +40,9 @@ class FakeAdb:
             ))
         if command[:3] == ("cmd", "package", "resolve-activity"):
             return self.home
+        if command[:3] == ("cmd", "package", "query-activities"):
+            return "\n".join(("com.example.launcher/.Home", "com.example.launcher/.AlternateHome",
+                              "com.example.other/.Home", EGG + "/.Home"))
         if command == ("dumpsys", "package", EGG):
             return f"  User 0: installed=true hidden=false enabled={self.state}\n"
         if command == ("settings", "get", "global", "window_animation_scale"):
@@ -63,6 +66,25 @@ class FakeAdb:
 
 
 class DebloatTests(unittest.TestCase):
+    def test_system_home_resolver_is_not_reported_as_verified_launcher(self):
+        adb = FakeAdb()
+        adb.home = "android/com.android.internal.app.ResolverActivity"
+        self.assertFalse(self.module().plan(adb)["launcher_verified"])
+
+    def test_oem_resolver_outside_home_candidates_is_not_verified(self):
+        adb = FakeAdb()
+        adb.home = "com.android.car.activityresolver/.CarResolverActivity"
+        self.assertFalse(self.module().plan(adb)["launcher_verified"])
+
+    def test_component_change_inside_the_same_launcher_package_triggers_rollback(self):
+        tool, adb = self.module(), FakeAdb()
+        adb.after_disable = lambda: setattr(adb, "home", "com.example.launcher/.AlternateHome")
+        with tempfile.TemporaryDirectory() as work:
+            receipt = Path(work) / "record.json"
+            with self.assertRaisesRegex(CheckupError, "restored"):
+                tool.disable(adb, EGG, EGG, receipt)
+            self.assertEqual(adb.state, 0)
+
     def module(self):
         self.assertIsNotNone(importlib.util.find_spec("debloat"), "debloat CLI is missing")
         return importlib.import_module("debloat")

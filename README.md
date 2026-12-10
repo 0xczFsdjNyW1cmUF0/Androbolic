@@ -1,19 +1,52 @@
-# Androbolic
+<p align="right"><a href="README.ru.md" lang="ru">Русский</a></p>
 
-[Русский](README.ru.md)
+<h1 align="center">Androbolic</h1>
 
-Android package review and reversible maintenance experiments from a Windows, macOS or Linux laptop.
+<p align="center"><strong>Check your Android phone, TV or car stereo from your computer.</strong></p>
 
-**Get started by sending this repository URL to a local coding agent.** It prepares the tools, looks for Android devices over USB and Wi-Fi, and asks you to choose one. Confirm debugging on Android if prompted. The agent then runs the read-only check.
+<p align="center">
+  <img src="docs/images/androbolic-cover.webp" width="900" alt="Illustration of a phone, TV and car stereo with diagnostic graphs">
+</p>
 
-[Getting started](docs/setup.md) · [Cleanup preview](docs/maintenance.md) · [Optimization and rollback policy](docs/optimization-policy.md) · [Device report](docs/device-report.md) · [Feature catalogue](docs/feature-catalogue.md) · [Android version batches](docs/android-batches.md)
+<p align="center">
+  <a href="docs/setup.md">Quick start</a> ·
+  <a href="examples/head-unit.md">Example report</a> ·
+  <a href="docs/maintenance.md">Try the simulator</a>
+</p>
 
-- **Review real packages.** The scanner identifies known advertising and analytics packages and flags name-based clues separately. It excludes recognised vehicle-critical patterns and a known active launcher. Each candidate is for review.
-- **Test changes in the simulator.** Run **debloat.py simulate** to apply two synthetic changes and undo both in reverse order. Add **--launcher-failure** to test automatic recovery after the second change fails. The simulator never connects to Android hardware.
-- **Measure independently.** Use **checkup.py snapshot** and **compare** with two reports from the same physical device and software profile. Storage and memory changes are separate from responsiveness.
+If your device feels slow or has little space left, start with a checkup. Androbolic shows the Android version, how much storage and memory are available, and which installed apps or system components are worth a closer look. It connects over USB or Wi-Fi from Windows, macOS or Linux.
 
-The launcher uses Python 3.9+ and downloads Android Platform-Tools from Google if it cannot find ADB. Run **start.py discover** to list devices from a terminal. On Windows use **py -3** or **python**. On macOS and Linux use **python3**.
+> [!NOTE]
+> The current preview reads data from your Android device. It leaves apps and system settings intact. Cleanup and undo are demonstrated in a simulator.
 
-The preview writes to a synthetic device only. A live automatic action must have verified firmware support and a tested way to restore the previous state. APK and Google Play are later milestones.
+## Run your first checkup
 
-Run **batch.py plan --api-level 34** for an offline plan. Simulations cover API 24–36. Android 17 and unknown versions stay read-only.
+1. Copy the [launch link](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md) into a coding assistant that can run commands **on your computer**, such as local Codex. The assistant prepares the tools and looks for devices.
+2. Pick your device from the list. Android may ask you to allow USB debugging or enter a six-digit Wi-Fi pairing code in a local terminal.
+3. Read the report. It shows what the tool found and which details the device did not provide.
+
+[Getting connected and troubleshooting](docs/setup.md) · [Running the commands yourself](docs/setup.md#terminal-commands)
+
+## Explore the results
+
+| I want to… | Read |
+| --- | --- |
+| See what a report looks like | [Example for a car stereo](examples/head-unit.md) |
+| Understand why an app was flagged | [Package review and simulator](docs/maintenance.md) |
+| Investigate lag, heat or low storage | [Checks by symptom](docs/optimization-policy.md) |
+| Look up a version or technical feature | [Android versions](docs/android-batches.md) · [Feature catalogue](docs/feature-catalogue.md) |
+| Share the findings for my device | [Device report template](docs/device-report.md) |
+
+<details>
+<summary>Do I need to install an Android app or root my device?</summary>
+
+No app or root access is required on Android. Your computer uses Android Debug Bridge (ADB), Google's tool for talking to a device after you approve debugging. The guided launcher can prepare ADB for you.
+
+</details>
+
+<details>
+<summary>Will it tell me why my device feels slow?</summary>
+
+The report helps narrow down where to look. Free storage and memory are measurements of available resources. To measure responsiveness, time the same task on the same device under comparable conditions.
+
+</details>

@@ -1,20 +1,30 @@
-# Cleanup preview
+# Review flagged packages
+
+[← Androbolic](../README.md) · [Русский](maintenance.ru.md)
+
+Androbolic can flag installed apps and system components for a closer look. Each flag comes with a short reason.
+
+> [!NOTE]
+> Every real-device candidate is marked `review_only`. The simulator demonstrates disabling a package and restoring its previous state.
 
 ## Scan from the laptop
 
-On Windows run **py -3 debloat.py plan**. On macOS or Linux run **python3 debloat.py plan**. Use **python** on Windows if that is how Python is launched on your machine. Run it from the repository root with one already authorised ADB device and Android user 0 in the foreground.
+From the project folder run `py -3 debloat.py plan` on Windows or `python3 debloat.py plan` on macOS and Linux. You can also use `python` on Windows. The ADB list must contain just one authorised device, with Android user 0 active. [Connect and check your device](setup.md#terminal-commands)
 
-The report lists known advertising or analytics packages, name-based leads and an Android Easter Egg candidate. All carry **review_only**. A protected-name count and a launcher-verification flag show what the guard recognised. The catalogue is intentionally small. An empty list means no known signal matched; it does not prove that the device lacks advertising or unused services.
+The report lists known advertising or analytics packages, clues based on package names, and the Android Easter Egg when found as a system package. It shows how many package names matched protection rules and whether the home screen could be identified. An empty list means the scanner found no matches in its current catalogue.
 
 ## Try changes locally without connecting hardware
 
-- **python3 debloat.py simulate** runs one synthetic package disable, restores its exact prior enabled state, halves a synthetic window animation scale, and restores the original value.
-- **python3 debloat.py simulate --launcher-failure** makes the synthetic launcher check fail and shows the package rollback.
-- Use **py -3** or **python** on Windows. The simulator uses a local temporary directory and never starts ADB.
+```text
+python3 debloat.py simulate
+python3 debloat.py simulate --launcher-failure
+```
+
+The first run shortens the simulated window animation and disables one test package, then undoes both changes in reverse order. The second simulates a failure of the home-screen check and shows the recovery. Use `py -3` or `python` on Windows. The simulator works in a local temporary folder without starting ADB.
 
 Halving window animation duration changes how long those animations run. It does not measure CPU speed, memory savings or app launch speed. A used synthetic receipt cannot undo a later change.
 
-## Practices adopted from competitors
+## References for the design
 
 | Reference | Practice used here |
 | --- | --- |
@@ -23,10 +33,8 @@ Halving window animation duration changes how long those animations run. It does
 | [headunit-debloat-skill](https://github.com/hamza39460/headunit-debloat-skill#whats-in-here) | Take a baseline, work in small steps and verify after the change. The demo uses one change at a time. |
 | [Android Package Manager source](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/pm/PackageManagerShellCommand.java) | Restore the previous default or explicitly enabled state, instead of always turning a package on. |
 
-The implementation is original. The links document approaches and platform behavior.
-
-[Optimization policy and mandatory batch rollback](optimization-policy.md).
-
 ## Gate for real changes
 
-Before enabling live writes, prove that the tool can pin the active ADB transport and verify physical identity on reconnect, serialize changes and persist a one-use recovery receipt before writing, and handle an uncertain command outcome. Then verify approved packages on a named firmware and prove recovery with the physical device. A head-unit test includes the Home screen, audio, Bluetooth and navigation while parked; the owner checks safety-relevant vehicle integrations separately as applicable. Unknown firmware and name-based guesses stay in review. File a [device report](device-report.md) with the model, firmware, observed candidate and relevant limitations. Keep raw diagnostic dumps and pairing data private.
+Before enabling changes on hardware, verify a named model and firmware, prove that an ADB reconnect leads back to the same physical device, run one change at a time, and record its previous state before writing. Recovery must handle an interrupted command and use each record once. On a parked car, test the home screen, audio, Bluetooth and navigation. The owner checks safety-related vehicle functions separately where relevant. Unknown firmware and package names alone remain leads for review.
+
+[Requirements for changes and recovery](optimization-policy.md#verified-reversal-is-a-release-condition) · [Device report template](device-report.md)

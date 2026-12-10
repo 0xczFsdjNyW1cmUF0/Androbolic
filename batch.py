@@ -2,12 +2,15 @@
 
 import argparse
 import json
+import platform
 import re
+from functools import partial
 from pathlib import Path
 
 import checkup
 import debloat
 import features
+from adb_tools import TRANSPORT_ID, cache_dir, find_adb
 from checkup import CheckupError, run_adb, select_device
 from simulator import simulate
 
@@ -62,6 +65,8 @@ def listed_target(adb, target=None):
     rows = [line.split() for line in listing.splitlines() if line.strip()]
     if target is not None:
         serial, transport = target
+        if sum(row[0] == serial for row in rows) > 1:
+            raise CheckupError("ADB reports more than one device with the same identifier. Disconnect the other device and scan again.")
         rows = [row for row in rows
                 if row[:2] == [serial, "device"] and f"transport_id:{transport}" in row[2:]]
         if len(rows) != 1:
@@ -70,7 +75,7 @@ def listed_target(adb, target=None):
     serial = select_device(plain)
     transport_ids = [value.split(":", 1)[1] for value in rows[0][2:]
                      if value.startswith("transport_id:")]
-    if len(transport_ids) != 1 or not re.fullmatch(r"[1-9][0-9]{0,15}", transport_ids[0]):
+    if len(transport_ids) != 1 or not re.fullmatch(TRANSPORT_ID, transport_ids[0]):
         raise CheckupError("Could not pin an ADB transport. Update Android Platform-Tools.")
     return serial, transport_ids[0], plain
 
@@ -83,7 +88,7 @@ def inspect(adb, target=None):
             return listing
         if args[:3] != ("-s", serial, "shell"):
             raise CheckupError("Read requested outside the selected ADB device.")
-        return adb("-t", transport, "shell", *args[3:])
+        return adb(*args, transport_id=transport)
 
     profile = features.probe(bound)
     snapshot = checkup.snapshot(bound)
@@ -134,7 +139,10 @@ def main():
             profile = features.load_profile(args.profile) if args.profile else {"api_level": args.api_level}
             result = build_batch(profile)
         elif args.command == "inspect":
-            result = inspect(run_adb)
+            executable = find_adb(cache_dir(), platform.system(), supported_only=True)
+            if executable is None:
+                raise CheckupError("Run start.py discover to prepare compatible Android Platform-Tools.")
+            result = inspect(partial(run_adb, executable=executable))
         else:
             result = simulate_batch(args.api_level, args.launcher_failure)
         print(json.dumps(result, indent=2))
