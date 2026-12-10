@@ -42,7 +42,7 @@ python3 start.py discover
 python3 start.py inspect ID
 ```
 
-If ADB is missing, the launcher can download [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools). On Linux ARM, use ADB from your distribution and make sure it is on your PATH.
+The launcher needs ADB from [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 30.0.2 or later. It can download a compatible version on Windows, macOS and x86-64 Linux. For other Linux architectures, install a compatible package from your distribution and make it available on your PATH. Run `adb version` to check the revision on the `Version` line.
 
 Continue with [cleanup and undo](maintenance.md#clean-up-from-your-computer). After first-time Wi-Fi pairing, run discovery again to get the ID for the connected device. Standalone checks such as `batch.py inspect` and `checkup.py snapshot` require exactly one entry in ADB's device list with status `device`.
 

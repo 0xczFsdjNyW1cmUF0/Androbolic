@@ -42,7 +42,7 @@ python3 start.py discover
 python3 start.py inspect ID
 ```
 
-Если ADB отсутствует, программа может скачать [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools). На Linux ARM установите ADB из своего дистрибутива и убедитесь, что команда доступна через PATH.
+Для запуска нужен ADB из [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) версии 30.0.2 или новее. На Windows, macOS и Linux x86-64 программа может скачать подходящую версию сама. На других архитектурах Linux установите подходящий пакет из дистрибутива и убедитесь, что команда доступна через PATH. Запустите `adb version` и проверьте номер выпуска в строке `Version`.
 
 Дальше переходите к [очистке и откату](maintenance.ru.md#очистка-с-компьютера). После первого сопряжения по Wi-Fi повторите поиск, чтобы получить идентификатор подключённого устройства. Для отдельных команд `batch.py inspect` и `checkup.py snapshot` в списке ADB должна быть одна запись со статусом `device`.
 
