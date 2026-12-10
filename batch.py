@@ -96,6 +96,8 @@ def inspect(adb, target=None):
     snapshot_api = snapshot["device"]["api_level"]
     if profile_api is not None and snapshot_api is not None and profile_api != snapshot_api:
         raise CheckupError("Android API level changed during batch inspection.")
+    if profile_api is None:
+        profile["api_level"] = snapshot_api
     try:
         packages = debloat.plan(bound)
         package_scan_error = None

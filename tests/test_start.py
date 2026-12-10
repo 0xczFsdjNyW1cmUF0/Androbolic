@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import adb_tools
 from checkup import CheckupError
+from test_cleanup import cli
 
 
 HEADER = "List of devices attached\n"
@@ -23,6 +24,47 @@ class GuidedStartTests(unittest.TestCase):
     def setUp(self):
         self.assertIsNotNone(importlib.util.find_spec("start"), "guided startup CLI is missing")
         self.start = importlib.import_module("start")
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        local_state = patch.object(self.start, "cleanup_state_dir", return_value=self.directory)
+        local_state.start()
+        self.addCleanup(local_state.stop)
+
+    def test_linux_missing_serial_reports_permissions_without_offering_a_device(self):
+        def adb(*args, **kwargs):
+            if args == ("mdns", "services"):
+                return MDNS
+            return HEADER + "(no serial number)  no permissions (are your udev rules wrong?) usb:1 transport_id:5\n"
+
+        result = cli(adb, self.directory, "discover", "--wait", "0")
+        self.assertEqual(result["devices"], [])
+        self.assertIn("usb_permissions", result["notes"])
+
+    def test_latest_explicit_scan_expires_wifi_choice_after_autoconnection(self):
+        connected = False
+
+        def adb(*args, **kwargs):
+            if args == ("mdns", "services"):
+                return MDNS + "adb-tv _adb-tls-connect._tcp 192.0.2.1:41234\n"
+            if args == ("devices", "-l"):
+                return HEADER + ("adb-tv._adb-tls-connect._tcp device model:TV transport_id:5\n" if connected else "")
+            if args == ("-t", "5", "get-state"):
+                return "device\n"
+            return {"ro.product.model": "TV", "ro.build.version.sdk": "34"}.get(args[-1], "")
+
+        def scan():
+            return cli(adb, self.directory, "discover", "--wait", "0")["devices"][0]["id"]
+
+        old = scan()
+        connected = True
+        self.assertEqual(cli(adb, self.directory, "inspect", old)["snapshot"]["device"]["model"], "TV")
+        current = scan()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli(adb, self.directory, "inspect", old)
+        self.assertEqual(cli(adb, self.directory, "inspect", current)["snapshot"]["device"]["model"], "TV")
+        newer = scan()
+        self.assertNotEqual(current, newer)
 
     def test_usb_transports_with_identical_serial_and_no_path_remain_distinct(self):
         def adb(*args):

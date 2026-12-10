@@ -8,31 +8,64 @@ from checkup import CheckupError
 
 
 class DemoDevice:
+    optional_app = "org.example.puzzle"
+
     def __init__(self, fail_home, initial_animation="1.0"):
         self.fail_home = fail_home
         self.launcher_failure_triggered = False
         self.package_reverted_after_fault = False
         self.package_state = 0
+        self.optional_state = 0
         self.animation = initial_animation
         self.original_home = "com.demo.launcher/.Home"
         self.home = self.original_home
 
-    def __call__(self, *args):
+    def __call__(self, *args, transport_id=None):
+        if args == ("devices", "-l"):
+            return "List of devices attached\nvirtual-demo device transport_id:1\n"
         if args == ("devices",):
             return "List of devices attached\nvirtual-demo\tdevice\n"
-        if args[:3] != ("-s", "virtual-demo", "shell"):
+        if args[:3] != ("-s", "virtual-demo", "shell") or transport_id not in (None, "1"):
             raise CheckupError("Unexpected virtual-device command.")
         cmd = args[3:]
         if cmd == ("am", "get-current-user"):
             return "0"
         if cmd == ("getprop", "ro.build.fingerprint"):
             return "demo/android/release"
+        if cmd == ("getprop", "ro.build.version.sdk"):
+            return "24"
+        if cmd == ("getprop", "ro.serialno"):
+            return "virtual-demo"
+        if cmd == ("settings", "--user", "0", "get", "secure", "android_id"):
+            return "1234567890abcdef"
         if cmd[:3] == ("pm", "list", "packages"):
-            return "package:com.android.egg\npackage:com.miui.msa.global\n"
+            system = ["android", "com.android.egg", "com.miui.msa.global"]
+            apps = [] if "-3" in cmd else system
+            if "-s" not in cmd and ("-e" not in cmd or self.optional_state != 3):
+                apps.append(self.optional_app)
+            return "\n".join(f"package:{app}" for app in apps)
         if cmd[:3] == ("cmd", "package", "resolve-activity"):
             return self.home
         if cmd[:3] == ("cmd", "package", "query-activities"):
-            return self.original_home
+            if "android.intent.category.HOME" in cmd:
+                return self.original_home
+            if "android.intent.category.LAUNCHER" in cmd:
+                return self.optional_app + "/.Main"
+            return "No activities found"
+        if cmd[:3] == ("cmd", "package", "query-receivers"):
+            return "No receivers found"
+        if cmd == ("dumpsys", "package", self.optional_app):
+            return (f"Packages:\n  Package [{self.optional_app}] (abc):\n"
+                    "    codePath=/data/app/puzzle\n    versionCode=1\n"
+                    f"    User 0: installed=true hidden=false suspended=false enabled={self.optional_state}")
+        if cmd[:2] == ("sh", "-c") and transport_id == "1":
+            # Model the guarded Package Manager change entirely in memory.
+            if cmd[4:7] != ("virtual-demo", "1234567890abcdef", "demo/android/release") or cmd[8:] != (
+                self.optional_app, "1", "/data/app/puzzle", str(self.optional_state)
+            ):
+                return "androbolic_precondition_failed"
+            self.optional_state = {"disable-user": 3, "default-state": 0}[cmd[7]]
+            return ""
         if cmd == ("dumpsys", "package", "com.android.egg"):
             return f"User 0: installed=true hidden=false enabled={self.package_state}"
         if cmd == ("pm", "disable-user", "--user", "0", "com.android.egg"):
@@ -55,6 +88,23 @@ class DemoDevice:
             self.animation = "null"
             return ""
         raise CheckupError("Unexpected virtual-device operation.")
+
+
+def simulate_app_cleanup():
+    import cleanup
+
+    android = DemoDevice(False)
+    device = cleanup.Device(android, ("virtual-demo", "1"))
+    package = android.optional_app
+    with TemporaryDirectory(prefix="androbolic-app-") as directory:
+        folder = Path(directory)
+        shortlist = cleanup.cleanup_plan(device, folder)["apps_to_review"]
+        if package not in shortlist:
+            raise CheckupError("The example app was missing from the cleanup shortlist.")
+        plan = cleanup.cleanup_plan(device, folder, package)
+        change = cleanup.apply(device, folder, package, plan["plan_id"])
+        restored = cleanup.rollback(device, folder, change["receipt"])
+    return {"package": package, "apps_to_review": shortlist, "after_cleanup": change["status"], "rollback": restored}
 
 
 def rollback_all(restore, device, receipts):

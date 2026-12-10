@@ -37,3 +37,21 @@ The local suite passed 73 tests with `python -B -m unittest discover -s tests` o
 Both READMEs lead with reversible cleanup. The public link starts the first run on its own. Installing the optional skill provides a named entry point for repeat use. Both languages link to the current setup, offline demo, measurements, recovery and the scope of version-specific plans. The docs describe package inventory for review separately from the live cleanup plan. The sample timings in the demo and the fictional head-unit report are labelled.
 
 Checked the 24 Markdown files for 165 local links and 41 fragments. The full Windows test suite passed 73 tests. The documented offline demo and representative batch, catalogue and simulator commands exited 0. Installed `androbolic` from published `main` using the documented project-scoped GitHub CLI command in a disposable checkout.
+
+## Cleanup shortlist
+
+`cleanup-plan ID` now lists enabled third-party apps with a phone or TV launcher activity. The read-only shortlist checks Home resolution and excludes Home providers, known protected names, system packages, Android role holders on API 29+ and navigation handlers. The exact package plan still checks protected components. An active recovery receipt is returned before the shortlist probes run.
+
+The launch instructions keep the package shortlist separate from diagnostic matches. The cleanup guides include owner checks for phones, TVs and aftermarket head units. Rollback confirms enabled-package inventory even when the exact original state is already present. It reports Home verification separately from owner checks. An interrupted Home check leaves the receipt recoverable without a second package write.
+
+Both READMEs offer a local assistant launch, a portable prompt, an optional Agent Skills folder with its own Apache 2.0 license, and a terminal workflow. The full Windows suite passed 78 tests, including the shortlist and recovery regressions. Stock Android Emulator attempts did not complete a live cleanup in this environment. Hardware compatibility and performance remain open.
+
+## Review fixes in the working tree
+
+The public CLI issues fresh device choices on each explicit discovery. ADB authorisation and Wi-Fi autoconnection can still complete between discovery and the next command. Linux reports inaccessible USB devices even when the serial is missing. Batch planning uses the second SDK reading if the first is unavailable.
+
+Package inventory accepts the Android framework entry. Role checks require a complete RoleManager dump for user 0. Cleanup excludes camera intent handlers and camera-button receivers. After an Android update or app replacement/removal, the owner can review the device and archive the stale local receipt. Archived receipts are kept separately from verified restores. Both maintenance guides describe the command.
+
+The offline demo also runs the production cleanup and rollback functions against an in-memory Android and temporary SQLite journal. The public CLI regression uses package names observed on HiOS and exercises discovery, inspection, selection, disabling, reconnection and rollback. A physical-device run remains open.
+
+On Windows with Python 3.13.17, `python -B -m unittest discover -s tests` passed 89 tests. The standalone `python -B start.py demo` restored the original package state and Home handler. A separate review checked receipt retention for hidden apps, API 36 camera actions, the hardware camera button and apps that only call an external camera.

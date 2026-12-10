@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import start
-from test_cleanup import Android, PACKAGE
+from test_cleanup import Android, PACKAGE, cli
 
 
 class TrialTests(unittest.TestCase):
@@ -19,8 +19,8 @@ class TrialTests(unittest.TestCase):
         self.device = Android()
 
     def run_cli(self, command, *args, offline=False):
-        choice, = start.discover(self.device.adb)
-        argv = ["start.py", command, *([] if offline else [choice]), *map(str, args)]
+        selectors = [] if offline else [cli(self.device.adb, self.folder, "discover", "--wait", "0")["devices"][0]["id"]]
+        argv = ["start.py", command, *selectors, *map(str, args)]
         output = io.StringIO()
         adb = AssertionError("Offline commands must not start ADB.") if offline else None
         with patch.object(start, "run_adb", self.device.adb), patch.object(
@@ -131,12 +131,12 @@ class TrialTests(unittest.TestCase):
                 return "List of discovered mdns services\nadb-tv _adb-tls-pairing._tcp 192.0.2.10:33701\n"
             self.fail(f"Unexpected ADB command during measurement: {args!r}")
 
-        choice, = start.discover(pairing_adb)
+        choice = cli(pairing_adb, self.folder, "discover", "--wait", "0")["devices"][0]["id"]
         calls.clear()
         argv = ["start.py", "trial-record", choice, "before", "app-start", str(self.folder / "before.json")]
         with patch.object(start, "run_adb", pairing_adb), patch.object(
             start, "ensure_adb", return_value="fake-adb"
-        ), patch.object(sys, "argv", argv), self.assertRaises(SystemExit) as result:
+        ), patch.object(start, "cleanup_state_dir", return_value=self.folder), patch.object(sys, "argv", argv), self.assertRaises(SystemExit) as result:
             start.main()
         self.assertEqual(result.exception.code, 1)
         self.assertEqual(calls, [("devices", "-l"), ("mdns", "services")])
@@ -173,7 +173,15 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(json.loads(after.read_text())["checks"]["bluetooth-audio"], "unchecked")
 
     def test_demo_runs_without_adb_and_labels_results(self):
-        result = self.run_cli("demo", offline=True)
+        with patch.object(start.cleanup, "rollback", wraps=start.cleanup.rollback) as rollback:
+            result = self.run_cli("demo", offline=True)
+        self.assertEqual(rollback.call_count, 1)
+        app = result["app_cleanup"]
+        self.assertIn(app["package"], app["apps_to_review"])
+        self.assertEqual(app["after_cleanup"], "disabled")
+        self.assertEqual(app["rollback"]["restored_state"], "default")
+        self.assertEqual(app["rollback"]["home_check"], "matches")
+        self.assertNotIn("receipt", json.dumps(app))
         self.assertTrue(result["synthetic"])
         self.assertEqual(result["cleanup"]["final_state"]["package_state"], 0)
         self.assertEqual(result["trial"]["recommendation"], "review_failed_functions")

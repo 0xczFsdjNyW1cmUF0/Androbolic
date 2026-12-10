@@ -104,12 +104,16 @@ class Transport:
         return self.serial, self.number
 
 
-def transports(adb):
+def transports(adb, notes=None):
     _, header, listing = adb("devices", "-l").partition("List of devices attached")
     if not header:
         raise CheckupError("ADB could not list devices. Check Android Platform-Tools.")
     result = []
     for line in listing.splitlines():
+        if re.match(r"^\s*(?:\(no serial number\)|\S+)\s+no permissions\b", line):
+            if notes is not None:
+                notes.add("usb_permissions")
+            continue
         fields = line.split()
         if len(fields) < 2 or not re.fullmatch(ADB_SERIAL, fields[0]):
             continue
@@ -192,7 +196,7 @@ def choice_id(identity):
 
 
 def discover(adb, notes=None, *, include_connected_services=False):
-    devices = transports(adb)
+    devices = transports(adb, notes)
     advertised = services(adb)
     if advertised is None and notes is not None:
         notes.add("wifi_discovery_unavailable")
@@ -216,8 +220,6 @@ def discover(adb, notes=None, *, include_connected_services=False):
             listed.append(Candidate("authorize_usb", link, label, device=device, usb_approval_id=approval_id))
         elif device.state == "offline" and notes is not None:
             notes.add("device_offline")
-        elif device.state == "no" and notes is not None:
-            notes.add("usb_permissions")
 
     pairings = {(service.instance, service.host) for service in advertised or () if service.kind == PAIR}
     for service in advertised or ():
@@ -230,6 +232,29 @@ def discover(adb, notes=None, *, include_connected_services=False):
                 continue
         listed.append(candidate)
     return {item.id: item for item in listed}
+
+
+def publish_choices(directory, candidates):
+    # Only an explicit scan rotates these handles. Rechecking live transports
+    # during authorisation or Wi-Fi autoconnection must preserve the owner's choice.
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    choices = {uuid4().hex: candidate for candidate in candidates.values()}
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        snapshot = Path(staging) / "choices.json"
+        snapshot.write_text(json.dumps({key: item.id for key, item in choices.items()}), encoding="utf-8")
+        snapshot.replace(directory / "latest-discovery.json")
+    return [{**item.summary(), "id": key} for key, item in choices.items()]
+
+
+def latest_choice(directory, key):
+    try:
+        mapping = json.loads((directory / "latest-discovery.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        mapping = None
+    choice = mapping.get(key) if isinstance(mapping, dict) else None
+    if not isinstance(choice, str) or not re.fullmatch(r"[a-f0-9]{24}", choice):
+        raise CheckupError("Run discover and choose a device from the latest list.")
+    return choice
 
 
 def poll(read, seconds, *, stop_on_result=True):
@@ -323,7 +348,7 @@ def connect_choice(adb, choice, request_code=read_pairing_code, wait=25, *, read
         raise CheckupError("The selected device is no longer available. Scan again and choose from the new list.")
     if ready_only:
         if selected.status != "ready" or selected.device is None:
-            raise CheckupError("Finish USB authorisation or Wi-Fi pairing and select a connected device before timing.")
+            raise CheckupError("Finish USB authorisation or Wi-Fi pairing and select a connected device.")
         return selected.device.target
     return connect(adb, selected, request_code, wait)
 
@@ -358,6 +383,11 @@ def main():
     rollback.add_argument("receipt", help="the active cleanup receipt")
     rollback.add_argument("--confirm-uncertain", action="store_true",
                           help="confirm no independent app change after an interrupted cleanup")
+    archive = commands.add_parser("archive-receipt", help="close a stale local receipt after manual review")
+    archive.add_argument("choice", help="the ID returned by discover")
+    archive.add_argument("receipt", help="the active cleanup receipt")
+    archive.add_argument("--confirm-reviewed", action="store_true", required=True,
+                         help="confirm the owner checked the current app state and accepts closing this recovery record")
     record = commands.add_parser("trial-record", help="save timings for one task on the selected Android")
     record.add_argument("choice", help="the ID returned by discover")
     record.add_argument("phase", choices=trial.PHASES)
@@ -393,12 +423,15 @@ def main():
                 include_device_profile=args.include_device_profile,
             ), indent=2))
             return
+        directory = cleanup_state_dir()
+        choice = latest_choice(directory, args.choice) if hasattr(args, "choice") else None
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
         if args.command == "inspect":
-            result = inspect_choice(adb, args.choice)
-        elif args.command in ("cleanup-plan", "cleanup", "rollback", "trial-record"):
-            device = cleanup.Device(adb, connect_choice(adb, args.choice, ready_only=args.command == "trial-record"))
-            directory = cleanup_state_dir()
+            result = inspect_choice(adb, choice)
+        elif args.command in ("cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt"):
+            target = connect_choice(adb, choice, ready_only=args.command in ("trial-record", "archive-receipt"))
+            receipt_lookup = args.command == "archive-receipt" or (args.command == "cleanup-plan" and args.package is None)
+            device = cleanup.Device(adb, target, receipt_lookup=receipt_lookup)
             trial_path = getattr(args, "trial", None)
             trial_id = cleanup.digest(trial.baseline_for(device, trial_path)) if trial_path else None
             if args.command == "cleanup-plan":
@@ -407,6 +440,8 @@ def main():
             elif args.command == "cleanup":
                 result = cleanup.apply(device, directory, args.package, args.confirm,
                                        args.keep_package, args.keep_function, trial_id)
+            elif args.command == "archive-receipt":
+                result = cleanup.archive_receipt(device, directory, args.receipt)
             elif args.command == "trial-record":
                 baseline = trial.baseline_for(device, args.baseline) if args.baseline else None
                 result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,
@@ -423,7 +458,7 @@ def main():
 
             wait = getattr(args, "wait", 8)
             found = poll(scan_devices, wait, stop_on_result=False)
-            result = {"devices": [item.summary() for item in found.values()], "notes": sorted(notes)}
+            result = {"devices": publish_choices(directory, found), "notes": sorted(notes)}
         print(json.dumps(result, indent=2))
     except (CheckupError, TransportError, EOFError, OSError, sqlite3.Error) as error:
         parser.exit(1, f"Androbolic: {error}\n")
