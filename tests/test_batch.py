@@ -86,3 +86,23 @@ class AndroidBatchTests(unittest.TestCase):
 
         with self.assertRaisesRegex(CheckupError, "changed during"):
             tool.inspect(adb)
+
+    def test_partial_sdk_read_uses_the_other_read_and_disagreement_stops(self):
+        for values in (("", "34"), ("34", ""), ("33", "34")):
+            reads = iter(values)
+
+            def adb(*args, transport_id=None):
+                if args == ("devices", "-l"):
+                    return "List of devices attached\nfixture device transport_id:7\n"
+                if args[3:] == ("getprop", "ro.build.version.sdk"):
+                    return next(reads)
+                return {"ro.product.model": "Example", "ro.build.fingerprint": "sample/build"}.get(args[-1], "")
+
+            with self.subTest(values=values):
+                if all(values):
+                    with self.assertRaisesRegex(CheckupError, "API level changed"):
+                        self.module().inspect(adb)
+                else:
+                    inspection = self.module().inspect(adb)
+                    self.assertEqual(inspection["batch"]["api_level"], 34)
+                    self.assertIn("art_service", inspection["batch"]["feature_ids"])

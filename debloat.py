@@ -26,7 +26,9 @@ PROTECTED_NAMES = {
     "systemui", "vehicle",
 }
 PROTECTED_PREFIXES = ("com.syu.", "com.tw.", "com.microntek.")
-PACKAGE_LINE = re.compile(r"^package:([a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+)$", re.ASCII)
+PACKAGE_NAME = r"[a-zA-Z]\w*(?:\.[a-zA-Z]\w*)+"
+PACKAGE_LINE = re.compile(rf"^package:({PACKAGE_NAME})$", re.ASCII)
+INVENTORY_LINE = re.compile(rf"^package:(android|{PACKAGE_NAME})$", re.ASCII)
 HOME_COMPONENT = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.]*/[a-zA-Z0-9_.$]+$", re.M)
 
 
@@ -43,13 +45,13 @@ def target(adb):
 
 def packages(shell, *flags):
     output = shell("pm", "list", "packages", "--user", "0", *flags)
-    matches = {match[1] for line in output.splitlines() if (match := PACKAGE_LINE.fullmatch(line))}
+    matches = {match[1] for line in output.splitlines() if (match := INVENTORY_LINE.fullmatch(line))}
     if not matches:
         raise CheckupError("Package inventory is unavailable or uses an unknown format.")
     return matches
 
 
-def launcher(shell):
+def home_activities(shell):
     arguments = (
         "--components", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME",
     )
@@ -59,7 +61,11 @@ def launcher(shell):
     candidates = HOME_COMPONENT.findall(shell("cmd", "package", "query-activities", *arguments))
     if resolved[0] not in candidates:
         raise CheckupError("Could not verify the current launcher.")
-    return resolved[0]
+    return resolved[0], candidates
+
+
+def launcher(shell):
+    return home_activities(shell)[0]
 
 
 def plan(adb):

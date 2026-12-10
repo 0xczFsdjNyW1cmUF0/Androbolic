@@ -7,7 +7,7 @@ Start with an optional app you recognise. Androbolic disables it for the main An
 ## Clean up from your computer
 
 1. [Connect and select the device](setup.md#terminal-commands). Run the checkup. To measure a change, pick one task and [record its baseline before cleanup](#measure-one-task).
-2. Run `cleanup-plan` with the device ID to see third-party apps for review. Choose an exact package for an app you know and can do without. Run the package-specific plan and review its result.
+2. Run `cleanup-plan` with the device ID and choose a launchable third-party app you recognise. The shortlist excludes system apps, Home providers, known protected components, and apps handling camera capture or navigation. On Android 10 and later, Androbolic also checks system roles for the main user. An incomplete role check stops planning.
 3. Use the resulting plan ID to approve the change. Androbolic verifies that the app is disabled and Android still resolves the same Home screen. Test the functions you use and repeat the timed task if you took a baseline.
 
 ```text
@@ -18,6 +18,18 @@ python3 start.py cleanup ID PACKAGE --confirm PLAN_ID
 
 Replace the uppercase placeholders with values from the local output. Use `py -3` or `python` on Windows. The eligible set is limited to enabled third-party apps with a launcher entry, for Android API 24–36 and the foreground Android user 0. Cleanup rejects system packages, Home providers and recognised protected components. Manufacturer packages found during diagnostics remain under review for their exact firmware.
 
+## Choose what to check
+
+Pick functions you actually use. Check them before and after the change, then again after rollback if needed.
+
+| Device | Functions to check |
+| --- | --- |
+| Phone or tablet | Calls, alarms, notifications, payments and your usual apps. |
+| TV or streaming box | Home and remote buttons, a streaming app, playback with sound, and HDMI inputs or casting if you use them. |
+| Aftermarket car stereo | While parked, check Home, radio and audio, Bluetooth calls, navigation, the reversing camera and the steering wheel controls you use. Use the reported Android API and the exact firmware when recording results. |
+
+`--keep-package` reserves an exact app package. `--keep-function` adds a manual check for the owner. Use `start.py cleanup-plan --help` for the supported function names, or keep other checks in your own notes.
+
 ## Undo or recover after losing the connection
 
 ```text
@@ -26,11 +38,17 @@ python3 start.py cleanup-plan ID
 python3 start.py rollback ID RECEIPT
 ```
 
-Select the same physical device from the fresh list. `cleanup-plan ID` shows the active receipt on this computer, including after an interrupted command. Androbolic checks that the build and installed app still match the record, restores the exact original enabled state and consumes the receipt. Finish the active trial before trying another app on the same device. Keep the local recovery database and receipts private.
+Select the same physical device from the fresh list. `cleanup-plan ID` shows the active receipt on this computer, including after an interrupted command. Androbolic checks the build and installed app, restores the exact original enabled state and closes the receipt after verifying that Android lists the app as enabled. The result reports the restored app state, whether Android still resolves the same Home screen, and which functions still need your check. Finish the active trial before trying another app. Keep the local recovery database and receipts private.
 
 If the connection dropped and the app is now disabled, Androbolic may be unable to tell who made the change. Add `--confirm-uncertain` to the rollback command only after confirming nobody changed the app's enabled state separately.
 
 Avoid updating or reinstalling the app during the trial. If the build or the installed app changed, Androbolic stops and leaves the receipt for investigation. After rollback, the tool reports the state Android returned and keeps the last restored plan for reference. On equipment that loses power when switched off, check the app again after power returns. For a car stereo, check Home, media, Bluetooth, navigation and vehicle controls while parked.
+
+**If an update or removal prevents rollback**, check the app in Android Settings and test the functions you need. To close the old record after that review, select the same device and run the command below. It archives the original plan on this computer and leaves the app in its current state. Future cleanup can proceed on supported Android versions.
+
+```text
+python3 start.py archive-receipt ID RECEIPT --confirm-reviewed
+```
 
 ## Read the diagnostic candidates
 
@@ -74,6 +92,8 @@ On Windows, run `py -3 start.py demo` or `python start.py demo`. The demo runs w
 | Remote buttons | Work | Fail | Work |
 
 This example shows why timing and function checks both matter. The second scenario shows automatic rollback when the Home check fails. The timings are synthetic.
+
+The `app_cleanup` section runs the same shortlist, disable and rollback code used on a connected device. It uses a simulated app and a temporary recovery database.
 
 ### Package and animation simulator
 

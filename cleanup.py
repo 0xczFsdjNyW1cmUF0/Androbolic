@@ -13,15 +13,21 @@ from uuid import uuid4
 import batch
 import debloat
 from adb_tools import CheckupError, TransportError
+from android_roles import role_holders
 
 
 ANDROID_ID = ("settings", "--user", "0", "get", "secure", "android_id")
+CAMERA_ACTIONS = (
+    "android.media.action.STILL_IMAGE_CAMERA", "android.media.action.STILL_IMAGE_CAMERA_SECURE",
+    "android.media.action.IMAGE_CAPTURE", "android.media.action.IMAGE_CAPTURE_SECURE",
+    "android.media.action.VIDEO_CAMERA", "android.media.action.VIDEO_CAPTURE",
+    "android.provider.action.MOTION_PHOTO_CAPTURE", "android.provider.action.MOTION_PHOTO_CAPTURE_SECURE",
+)
+CAMERA_BUTTON = "android.intent.action.CAMERA_BUTTON"
 OWNER_FUNCTIONS = (
     "home", "alarm", "notifications", "calls", "payments", "media", "bluetooth-audio",
     "hdmi-input", "remote-buttons", "casting", "navigation", "camera", "steering-controls",
 )
-HOME_QUERY = ("--components", "--user", "0", "-a", "android.intent.action.MAIN",
-              "-c", "android.intent.category.HOME")
 PROTECTED_COMPONENTS = re.compile(
     r"sharedUser\s*=|android\.permission\.(?:BIND_[A-Z_]+|WRITE_SECURE_SETTINGS|"
     r"MANAGE_DEVICE_ADMINS|MODIFY_PHONE_STATE|INSTALL_PACKAGES)|"
@@ -69,7 +75,7 @@ class WriteRejected(CheckupError):
 
 
 class Device:
-    def __init__(self, adb, target):
+    def __init__(self, adb, target, *, receipt_lookup=False):
         serial, transport, _ = batch.listed_target(adb, target)
         self.adb, self.serial, self.transport = adb, serial, transport
         hardware = self.shell("getprop", "ro.serialno")
@@ -78,7 +84,7 @@ class Device:
         api = self.shell("getprop", "ro.build.version.sdk")
         if (
             self.shell("am", "get-current-user") != "0"
-            or api not in {str(level) for level in range(24, 37)}
+            or not re.fullmatch(r"[1-9][0-9]{1,2}", api) or int(api) < 24
             or not re.fullmatch(r"[a-zA-Z0-9._-]{4,128}", hardware)
             or hardware.lower() == "unknown"
             or not re.fullmatch(r"[a-fA-F0-9]{16}", android_id)
@@ -89,11 +95,18 @@ class Device:
         self.identity = hardware, android_id, self.build
         self.key = digest(hardware, android_id)
         self.api = int(api)
+        if not receipt_lookup:
+            self.require_supported()
+
+    def require_supported(self):
+        if self.api > 36:
+            raise CheckupError("Live cleanup supports Android API 24–36.")
 
     def shell(self, *args):
         return self.adb("-s", self.serial, "shell", *args, transport_id=self.transport).strip()
 
     def change(self, action, package, stamp, expected):
+        self.require_supported()
         response = self.shell("sh", "-c", GUARDED_CHANGE, "androbolic", *self.identity,
                               action, package, *stamp, str(expected))
         if response == "androbolic_precondition_failed":
@@ -102,7 +115,7 @@ class Device:
 
 def inventory(device, *flags):
     lines = device.shell("pm", "list", "packages", "--user", "0", *flags).splitlines()
-    matches = [debloat.PACKAGE_LINE.fullmatch(line) for line in lines]
+    matches = [debloat.INVENTORY_LINE.fullmatch(line) for line in lines]
     if not all(matches):
         raise CheckupError("Android returned an unrecognised package inventory.")
     return {match[1] for match in matches}
@@ -114,12 +127,27 @@ def protected_name(package):
             or package.lower().startswith(debloat.PROTECTED_PREFIXES))
 
 
-def app_state(device, package):
+def package_details(device, package):
     if not debloat.PACKAGE_LINE.fullmatch(f"package:{package}"):
         raise CheckupError("Choose one exact Android package name.")
     output = device.shell("dumpsys", "package", package)
-    if not re.search(r"^\s*Package \[" + re.escape(package) + r"\] \(", output, re.M):
+    if "DUMP TIMEOUT" in output or not re.search(r"^\s*Package \[" + re.escape(package) + r"\] \(", output, re.M):
         raise CheckupError("Could not verify the installed package.")
+    return output
+
+
+def has_protected_components(details):
+    if PROTECTED_COMPONENTS.search(details):
+        return True
+    actions = re.findall(r'^[ \t]*(?:([\w.]+):|Action: "([\w.]+)")[ \t]*$', details, re.M)
+    return any((table or intent_filter) in (*CAMERA_ACTIONS, CAMERA_BUTTON) for table, intent_filter in actions)
+
+
+def app_state(device, package):
+    return parse_app_state(package_details(device, package))
+
+
+def parse_app_state(output):
     users = re.findall(r"^[ \t]*User 0:[^\r\n]*[ \t]installed=true\b[^\r\n]*$", output, re.M)
     version = re.findall(r"^[ \t]*versionCode=(\d+)\b", output, re.M)
     paths = re.findall(r"^[ \t]*codePath=(/[a-zA-Z0-9._~=/+-]+)[ \t]*$", output, re.M)
@@ -130,26 +158,49 @@ def app_state(device, package):
     raise CheckupError("Could not verify the package's version, enabled state and user flags.")
 
 
-def role_holders(output):
-    if not output.startswith(("ROLE STATE (dumpsys role):", "ROLE MANAGER STATE (dumpsys role):")):
-        raise CheckupError("Could not verify the Android role holders.")
-    holders = set()
-    pattern = r"^[ \t]*holders=[ \t]*(\[[^\]]*\]|[^\s]+)[ \t]*$"
-    fields = re.findall(pattern, output, re.M)
-    if len(re.findall(r"^[ \t]*holders=", output, re.M)) != len(fields):
-        raise CheckupError("Could not verify the Android role holders.")
-    for field in fields:
-        names = field[1:-1].split() if field.startswith("[") else [field]
-        if not all(name == "android" or debloat.PACKAGE_LINE.fullmatch(f"package:{name}") for name in names):
-            raise CheckupError("Could not verify the Android role holders.")
-        holders.update(names)
-    return holders
+def handler_packages(device, *intent, receivers=False):
+    query = "query-receivers" if receivers else "query-activities"
+    output = device.shell("cmd", "package", query, "--components", "--user", "0", *intent)
+    if output == ("No receivers found" if receivers else "No activities found"):
+        return set()
+    lines = output.splitlines()
+    if not lines or not all(debloat.HOME_COMPONENT.fullmatch(line) for line in lines):
+        raise CheckupError("Could not verify Android intent handlers.")
+    return {component.split("/", 1)[0] for component in lines}
 
 
 def has_activity(device, package, *intent):
-    output = device.shell("cmd", "package", "query-activities", "--components", "--user", "0",
-                          *intent, "-p", package)
-    return any(item.split("/", 1)[0] == package for item in debloat.HOME_COMPONENT.findall(output))
+    return package in handler_packages(device, *intent, "-p", package)
+
+
+def protected_handlers(device, package=None):
+    scope = ("-p", package) if package else ()
+    for uri in ("geo:0,0", "google.navigation:q=0,0"):
+        yield from handler_packages(device, "-a", "android.intent.action.VIEW", "-d", uri, *scope)
+    for action in CAMERA_ACTIONS:
+        yield from handler_packages(device, "-a", action, *scope)
+    yield from handler_packages(device, "-a", CAMERA_BUTTON, *scope, receivers=True)
+
+
+def apps_to_review(device, keep_packages):
+    candidates = (inventory(device, "-3") & inventory(device, "-e")) - set(keep_packages)
+    candidates = {package for package in candidates if not protected_name(package)}
+    if not candidates:
+        return []
+    launcher_apps = set()
+    for category in ("LAUNCHER", "LEANBACK_LAUNCHER"):
+        launcher_apps.update(handler_packages(device, "-a", "android.intent.action.MAIN",
+                                               "-c", f"android.intent.category.{category}"))
+    candidates &= launcher_apps
+    if not candidates:
+        return []
+    _, homes = debloat.home_activities(device.shell)
+    blocked = inventory(device, "-s") | {component.split("/", 1)[0] for component in homes}
+    if device.api >= 29:
+        blocked |= role_holders(device.shell("dumpsys", "role"))
+    blocked.update(protected_handlers(device))
+    return [package for package in sorted(candidates - blocked)
+            if not has_protected_components(package_details(device, package))]
 
 
 def prepare(device, package, keep_packages=(), keep_functions=(), trial_id=None):
@@ -160,17 +211,15 @@ def prepare(device, package, keep_packages=(), keep_functions=(), trial_id=None)
     if set(checks) - set(OWNER_FUNCTIONS):
         raise CheckupError("Unknown required function.")
     version, previous, details = app_state(device, package)
-    if (protected_name(package) or PROTECTED_COMPONENTS.search(details)
+    if (protected_name(package) or has_protected_components(details)
             or package not in inventory(device, "-3") or package in inventory(device, "-s")):
         raise CheckupError("Cleanup supports optional user-installed apps without protected roles.")
     if device.api >= 29 and package in role_holders(device.shell("dumpsys", "role")):
         raise CheckupError("The app holds an Android system role.")
-    if any(has_activity(device, package, "-a", "android.intent.action.VIEW", "-d", uri)
-           for uri in ("geo:0,0", "google.navigation:q=0,0")):
-        raise CheckupError("The app provides navigation.")
-    home = debloat.launcher(device.shell)
-    homes = debloat.HOME_COMPONENT.findall(device.shell("cmd", "package", "query-activities", *HOME_QUERY))
-    if (home not in homes or any(item.split("/", 1)[0] == package for item in homes)
+    if package in protected_handlers(device, package):
+        raise CheckupError("The app handles a protected camera or navigation action.")
+    home, homes = debloat.home_activities(device.shell)
+    if (any(item.split("/", 1)[0] == package for item in homes)
             or not any(has_activity(device, package, "-a", "android.intent.action.MAIN", "-c",
                                     f"android.intent.category.{category}")
                        for category in ("LAUNCHER", "LEANBACK_LAUNCHER"))):
@@ -204,6 +253,10 @@ def journal(directory):
             "CREATE TABLE IF NOT EXISTS restored_cleanup "
             "(device TEXT PRIMARY KEY, receipt TEXT UNIQUE NOT NULL, plan TEXT NOT NULL)"
         )
+        database.execute(
+            "CREATE TABLE IF NOT EXISTS archived_cleanup "
+            "(receipt TEXT PRIMARY KEY, device TEXT NOT NULL, plan TEXT NOT NULL, reason TEXT NOT NULL)"
+        )
         yield database
     finally:
         database.close()
@@ -233,13 +286,16 @@ def cleanup_plan(device, directory, package=None, keep_packages=(), keep_functio
         if package is not None:
             raise CheckupError(f"Roll back the active cleanup first using receipt {row[0]}.")
         plan = json.loads(row[1])
-        return {"active_receipt": row[0], "package": plan["package"],
-                "outcome": "verified" if plan.get("verified") else "unverified"}
+        result = {"active_receipt": row[0], "package": plan["package"],
+                  "outcome": "verified" if plan.get("verified") else "unverified"}
+        if plan["build"] != device.build:
+            result["recovery_blocked"] = "build_changed"
+        return result
+    device.require_supported()
     if package is None:
         if trial_id:
             raise CheckupError("Select the package to include in this cleanup trial.")
-        candidates = (inventory(device, "-3") & inventory(device, "-e")) - set(keep_packages)
-        result = {"apps_to_review": sorted(app for app in candidates if not protected_name(app))}
+        result = {"apps_to_review": apps_to_review(device, keep_packages)}
         if last_restored:
             plan = json.loads(last_restored[0])
             result["last_restore"] = {"package": plan["package"], "previous_state": plan["previous"]}
@@ -263,15 +319,16 @@ def restore_app(device, plan, *, allow_disabled_restore=True):
     if version != plan["version"] or package not in inventory(device, "-3") or package in inventory(device, "-s"):
         raise CheckupError("The installed app changed since cleanup.")
     original = plan["previous"]
-    if current == original:
-        return
-    if current != 3:
-        raise CheckupError("The app was changed outside Androbolic.")
-    if not allow_disabled_restore:
-        raise CheckupError("The cleanup outcome was unverified. Confirm that nobody changed the app independently "
-                           "before using --confirm-uncertain.")
-    device.change({0: "default-state", 1: "enable"}[original], package, version, current)
-    if app_state(device, package)[:2] != (version, original) or package not in inventory(device, "-e"):
+    if current != original:
+        if current != 3:
+            raise CheckupError("The app was changed outside Androbolic.")
+        if not allow_disabled_restore:
+            raise CheckupError("The cleanup outcome was unverified. Confirm that nobody changed the app independently "
+                               "before using --confirm-uncertain.")
+        device.change({0: "default-state", 1: "enable"}[original], package, version, current)
+        if app_state(device, package)[:2] != (version, original):
+            raise CheckupError("Android did not restore the app's original enabled state.")
+    if package not in inventory(device, "-e"):
         raise CheckupError("Android did not restore the app's original enabled state.")
 
 
@@ -363,5 +420,47 @@ def rollback(device, directory, receipt, confirm_uncertain=False):
             raise CheckupError("No matching active receipt for this physical device.")
         plan = json.loads(row[1])
         restore_app(device, plan, allow_disabled_restore=plan.get("verified", False) or confirm_uncertain)
+        try:
+            home_check = "matches" if debloat.launcher(device.shell) == plan["home"] else "changed"
+        except (CheckupError, TransportError):
+            home_check = "unverified"
         mark_restored(database, device)
-    return {"package": plan["package"], "status": "restored"}
+    return {
+        "package": plan["package"],
+        "status": "restored",
+        "restored_state": "default" if plan["previous"] == 0 else "enabled",
+        "home_check": home_check,
+        "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked"),
+    }
+
+
+def stale_reason(device, plan):
+    if device.build != plan["build"]:
+        return "build_changed"
+    # Include hidden packages, retained data and apps still installed for another user.
+    known = inventory(device, "-u")
+    if "android" not in known:
+        raise CheckupError("Could not verify the installed package inventory.")
+    if plan["package"] not in known:
+        return "app_removed"
+    details = package_details(device, plan["package"])
+    installed = re.findall(r"^[ \t]*User 0:[^\r\n]*[ \t]installed=(true|false)\b", details, re.M)
+    if installed == ["false"]:
+        return "app_removed"
+    if parse_app_state(details)[0] != plan["version"]:
+        return "app_changed"
+    raise CheckupError("The recorded build and app still match. Use rollback to restore the app.")
+
+
+def archive_receipt(device, directory, receipt):
+    """Close a stale recovery record locally, keeping it distinct from a verified restore."""
+    with journal(directory) as database, database:
+        database.execute("BEGIN IMMEDIATE")
+        row = active(database, device)
+        if not row or row[0] != receipt:
+            raise CheckupError("No matching active receipt for this physical device.")
+        plan = json.loads(row[1])
+        reason = stale_reason(device, plan)
+        database.execute("INSERT INTO archived_cleanup VALUES (?, ?, ?, ?)", (receipt, device.key, row[1], reason))
+        database.execute("DELETE FROM active_cleanup WHERE receipt=?", (receipt,))
+    return {"package": plan["package"], "status": "archived", "reason": reason, "device_writes": False}

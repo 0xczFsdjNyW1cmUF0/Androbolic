@@ -13,12 +13,23 @@ Use a Windows, macOS or Linux computer and an Android device you own or manage. 
 > [!IMPORTANT]
 > Work on a car stereo only while parked. Approve debugging only on devices you own or administer.
 
+### Copyable prompt
+
+Use this when your assistant can run local commands but does not open a bare link or load repository instructions automatically.
+
+```text
+Open or clone https://github.com/0xczFsdjNyW1cmUF0/Androbolic on my computer. Read AGENTS.md from the checkout. Run start.py discover yourself and show me the numbered device list. Wait for my choice before inspecting a device. Ask for my explicit approval before applying any cleanup.
+```
+
+The workflow needs file access and a terminal that can reach your device over USB or a trusted local network. If your chat cannot run local commands, use the [terminal route](#terminal-commands).
+
 ## If your device is missing
 
 | What you see | What to do |
 | --- | --- |
 | Android asks to allow USB debugging | Unlock the device and approve the prompt. |
 | Nothing appears over USB | Use a cable that transfers data. On Android, enable **Developer options → USB debugging**. Windows may need the manufacturer's driver, and Linux may need USB access rules. [Official USB setup](https://developer.android.com/studio/run/device#set-up) |
+| Linux reports `usb_permissions` | Linux sees the USB device. Check your user's USB access and Android udev rules, reconnect the cable and run discovery again. [Linux USB setup](https://developer.android.com/studio/run/device#set-up) |
 | Nothing appears over Wi-Fi, or this is the first connection | Join the same trusted Wi-Fi on both devices. Turn on **Developer options → Wireless debugging**, open **Pair device with pairing code**, and leave it open while the assistant scans again. Standard Wireless debugging is available from Android 11 on phones and Android 13 on TVs that support it. [Official Android guide](https://developer.android.com/tools/adb) |
 | The network blocks Wi-Fi discovery | Use a USB data cable. For manual Wi-Fi setup, pair in a local terminal first if needed, using the address and port in the pairing dialog. Once paired, connect using the address on the main **Wireless debugging** screen. [Manual Wi-Fi connection](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi) |
 
@@ -35,7 +46,7 @@ Find **Build number** in the device settings and tap it seven times. The exact m
 
 1. [Download the project as a ZIP](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/archive/refs/heads/main.zip) and extract it, or clone the repository with Git.
 2. Open a terminal in the extracted `Androbolic-main` folder, or in your Git checkout. You need [Python 3.9 or later](https://www.python.org/downloads/). Use `py -3` or `python` on Windows and `python3` on macOS and Linux.
-3. Run discovery, then replace `ID` with the selection ID from the fresh device list.
+3. Run discovery, then replace `ID` with the selection ID from the fresh device list. Each new scan on this computer replaces the previous IDs, including when another local assistant starts it.
 
 ```text
 python3 start.py discover
@@ -48,13 +59,15 @@ Continue with [cleanup and undo](maintenance.md#clean-up-from-your-computer). Af
 
 ## Install the Androbolic skill
 
-For repeated use, install the skill directly from GitHub with a GitHub CLI version that supports `gh skill`. Run this from the Git checkout where you want to use the skill.
+For repeated use with a compatible assistant, install the [Androbolic skill folder](../skills/androbolic/) using that client's skill installation process. The folder contains the portable `SKILL.md` instructions. In a client without skill support, use the launch link or the prompt above. [Agent Skills specification](https://agentskills.io/specification)
+
+For Codex, one option is to run this command from the checkout where you want to use the skill.
 
 ```text
 gh skill install 0xczFsdjNyW1cmUF0/Androbolic androbolic --agent codex --scope project
 ```
 
-Open a new Codex chat in that checkout and invoke `$androbolic`. Try “Show me the demo” or “Help me disable an app and check whether it helped.” Use `--scope user` during installation if you want the skill in all your local projects. [Skill instructions](../skills/androbolic/SKILL.md) · [GitHub CLI manual](https://cli.github.com/manual/gh_skill_install)
+Open a new chat in that checkout and select the skill in your client. In Codex, invoke `$androbolic`. Try “Show me the demo” or “Help me disable an app and check whether it helped.” The GitHub CLI command accepts `--scope user` for all your local projects. [Skill instructions](../skills/androbolic/SKILL.md) · [GitHub CLI manual](https://cli.github.com/manual/gh_skill_install)
 
 ## Save and compare reports
 

@@ -292,6 +292,7 @@ def report(before, after, *, control=None, restored=None, include_device_profile
 
 def demo():
     import batch
+    from simulator import simulate_app_cleanup
 
     cleanup_example = batch.simulate_batch(24, False)
     example = {"schema_version": 1, "synthetic": True, "task": "home", "mode": "manual",
@@ -303,6 +304,6 @@ def demo():
              "baseline_digest": cleanup.digest(before)}
     restored = {**before, "phase": "restored", "receipt": after["receipt"], "recorded_at_ns": 3,
                 "baseline_digest": after["baseline_digest"]}
-    return {"synthetic": True, "cleanup": cleanup_example,
+    return {"synthetic": True, "app_cleanup": simulate_app_cleanup(), "cleanup": cleanup_example,
             "automatic_recovery_example": batch.simulate_batch(24, True),
             "trial": report(before, after, restored=restored)}
