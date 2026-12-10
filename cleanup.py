@@ -23,7 +23,7 @@ PROTECTED_COMPONENTS = re.compile(
     r"MANAGE_DEVICE_ADMINS|MODIFY_PHONE_STATE|INSTALL_PACKAGES)|"
     r"android\.(?:intent\.action\.(?:DEVICE_ADMIN_ENABLED|CALL_BUTTON|DIAL|CALL|MAIN_CAR_MODE|"
     r"SMS_DELIVER|WAP_PUSH_DELIVER)|telephony\.action\.(?:SMS|WAP_PUSH)_DELIVER)|"
-    r"android\.app\.role\.|android\.service\.|android\.accessibilityservice\.|"
+    r"android\.app\.role\.|android\.service\.|android\.accessibilityservice\.|android\.intent\.category\.APP_MAPS|"
     r"android\.view\.InputMethod|android\.net\.VpnService|PRIVILEGED|PERSISTENT",
     re.IGNORECASE,
 )
@@ -126,28 +126,44 @@ def app_state(device, package):
     raise CheckupError("Could not verify the package's version, enabled state and user flags.")
 
 
+def role_holders(output):
+    if not output.startswith(("ROLE STATE (dumpsys role):", "ROLE MANAGER STATE (dumpsys role):")):
+        raise CheckupError("Could not verify the Android role holders.")
+    holders = set()
+    pattern = r"^[ \t]*holders=[ \t]*(\[[^\]]*\]|[^\s]+)[ \t]*$"
+    fields = re.findall(pattern, output, re.M)
+    if len(re.findall(r"^[ \t]*holders=", output, re.M)) != len(fields):
+        raise CheckupError("Could not verify the Android role holders.")
+    for field in fields:
+        names = field[1:-1].split() if field.startswith("[") else [field]
+        if not all(name == "android" or debloat.PACKAGE_LINE.fullmatch(f"package:{name}") for name in names):
+            raise CheckupError("Could not verify the Android role holders.")
+        holders.update(names)
+    return holders
+
+
+def has_activity(device, package, *intent):
+    output = device.shell("cmd", "package", "query-activities", "--components", "--user", "0",
+                          *intent, "-p", package)
+    return any(item.split("/", 1)[0] == package for item in debloat.HOME_COMPONENT.findall(output))
+
+
 def prepare(device, package):
     version, previous, details = app_state(device, package)
     if (protected_name(package) or PROTECTED_COMPONENTS.search(details)
             or package not in inventory(device, "-3") or package in inventory(device, "-s")):
         raise CheckupError("Cleanup supports optional user-installed apps without protected roles.")
-    if device.api >= 29:
-        roles = device.shell("dumpsys", "role")
-        if not roles.startswith(("ROLE STATE (dumpsys role):", "ROLE MANAGER STATE (dumpsys role):")):
-            raise CheckupError("Could not verify the Android role holders.")
-        if package in re.findall(r"^[ \t]*holders=([^\s]+)[ \t]*$", roles, re.M):
-            raise CheckupError("The app holds an Android system role.")
-    navigation = device.shell("cmd", "package", "query-activities", "--components", "--user", "0",
-                              "-a", "android.intent.action.VIEW", "-d", "geo:0,0", "-p", package)
-    if any(item.split("/", 1)[0] == package for item in debloat.HOME_COMPONENT.findall(navigation)):
+    if device.api >= 29 and package in role_holders(device.shell("dumpsys", "role")):
+        raise CheckupError("The app holds an Android system role.")
+    if any(has_activity(device, package, "-a", "android.intent.action.VIEW", "-d", uri)
+           for uri in ("geo:0,0", "google.navigation:q=0,0")):
         raise CheckupError("The app provides navigation.")
     home = debloat.launcher(device.shell)
     homes = debloat.HOME_COMPONENT.findall(device.shell("cmd", "package", "query-activities", *HOME_QUERY))
-    activities = device.shell("cmd", "package", "query-activities", "--components", "--user", "0",
-                              "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
-                              "-p", package)
     if (home not in homes or any(item.split("/", 1)[0] == package for item in homes)
-            or not any(item.split("/", 1)[0] == package for item in debloat.HOME_COMPONENT.findall(activities))):
+            or not any(has_activity(device, package, "-a", "android.intent.action.MAIN", "-c",
+                                    f"android.intent.category.{category}")
+                       for category in ("LAUNCHER", "LEANBACK_LAUNCHER"))):
         raise CheckupError("Choose an optional app with a launcher icon that does not provide a Home screen.")
     if previous not in (0, 1) or package not in inventory(device, "-e"):
         raise CheckupError("Cleanup requires a currently enabled app.")
@@ -196,7 +212,9 @@ def cleanup_plan(device, directory, package=None):
     if row:
         if package is not None:
             raise CheckupError(f"Roll back the active cleanup first using receipt {row[0]}.")
-        return {"active_receipt": row[0], "package": json.loads(row[1])["package"]}
+        plan = json.loads(row[1])
+        return {"active_receipt": row[0], "package": plan["package"],
+                "outcome": "verified" if plan.get("verified") else "unverified"}
     if package is None:
         candidates = inventory(device, "-3") & inventory(device, "-e")
         result = {"apps_to_review": sorted(app for app in candidates if not protected_name(app))}
@@ -213,7 +231,7 @@ def cleanup_plan(device, directory, package=None):
     }
 
 
-def restore_app(device, plan):
+def restore_app(device, plan, *, allow_disabled_restore=True):
     package = plan["package"]
     if device.build != plan["build"]:
         raise CheckupError("Android build changed since cleanup.")
@@ -225,6 +243,9 @@ def restore_app(device, plan):
         return
     if current != 3:
         raise CheckupError("The app was changed outside Androbolic.")
+    if not allow_disabled_restore:
+        raise CheckupError("The cleanup outcome was unverified. Confirm that nobody changed the app independently "
+                           "before using --confirm-uncertain.")
     device.change({0: "default-state", 1: "enable"}[original], package, version, current)
     if app_state(device, package)[:2] != (version, original) or package not in inventory(device, "-e"):
         raise CheckupError("Android did not restore the app's original enabled state.")
@@ -275,16 +296,18 @@ def apply(device, directory, package, approval):
                 mark_restored(database, device)
                 database.commit()
                 raise CheckupError("Cleanup verification failed. The original app state was restored.") from error
+            database.execute("UPDATE active_cleanup SET plan=? WHERE receipt=?",
+                             (json.dumps({**plan, "verified": True}), receipt))
     return {"package": package, "status": "disabled", "receipt": receipt, "speedup_measured": False}
 
 
-def rollback(device, directory, receipt):
+def rollback(device, directory, receipt, confirm_uncertain=False):
     with journal(directory) as database, database:
         database.execute("BEGIN IMMEDIATE")
         row = active(database, device)
         if not row or row[0] != receipt:
             raise CheckupError("No matching active receipt for this physical device.")
         plan = json.loads(row[1])
-        restore_app(device, plan)
+        restore_app(device, plan, allow_disabled_restore=plan.get("verified", False) or confirm_uncertain)
         mark_restored(database, device)
     return {"package": plan["package"], "status": "restored"}

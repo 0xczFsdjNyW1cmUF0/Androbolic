@@ -12,7 +12,7 @@ Use `start.py cleanup-plan ID [PACKAGE]`, `start.py cleanup ID PACKAGE --confirm
 
 ## Verification
 
-On Windows with Python 3.13.17, `python -B -m unittest discover -s tests -v` passed 60 tests. CLI coverage includes exact default and explicit-enabled recovery, Home check failure, transport loss after the write, reconnecting to the same hardware, rejecting a different device or changed app, protecting a role holder, and refusing to replay a closed receipt. `python -B start.py discover --wait 0` reached the local ADB server and returned an empty device list. The code review findings were checked against the revised implementation and tests.
+On Windows with Python 3.13.17, CLI tests cover exact default and explicit-enabled recovery, Home check failure, uncertain recovery after transport loss, reconnecting to the same hardware, rejecting a different device or changed app, protecting one or several holders of a role, and recognising Android TV launcher entries. `python -B start.py discover --wait 0` reached the local ADB server and returned an empty device list. The code review findings were checked against the revised implementation and tests.
 
 ## Acceptance still open
 

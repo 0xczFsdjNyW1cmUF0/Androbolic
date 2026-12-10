@@ -27,6 +27,8 @@ class Android:
         self.fail_home = False
         self.disconnect = False
         self.role_holder = False
+        self.multiple_role_holders = False
+        self.tv_only = False
         self.remove_during_prepare = False
         self.replace_at_write = False
         self.writes = []
@@ -56,9 +58,12 @@ class Android:
             return ""
         if command[0] == "dumpsys":
             if command == ("dumpsys", "role"):
+                holders = PACKAGE if self.role_holder else "org.example.browser"
+                if self.multiple_role_holders:
+                    holders = f"[\n      org.example.other\n      {holders}\n    ]"
                 return ("ROLE STATE (dumpsys role):\nuser_states={\n  user_id=0\n"
                         f"  roles={{\n    name=android.app.role.BROWSER\n"
-                        f"    holders={PACKAGE if self.role_holder else 'org.example.browser'}\n  }}\n}}")
+                        f"    holders={holders}\n  }}\n}}")
             assert command == ("dumpsys", "package", PACKAGE)
             if self.remove_during_prepare:
                 self.remove_during_prepare -= 1
@@ -81,10 +86,12 @@ class Android:
                 return f"package:{PACKAGE if self.state in (0, 1) else 'com.android.settings'}"
         if command[:2] == ("cmd", "package"):
             if "android.intent.category.LAUNCHER" in command:
-                return f"{PACKAGE}/.Game"
+                return "No activities found" if self.tv_only else f"{PACKAGE}/.Game"
+            if "android.intent.category.LEANBACK_LAUNCHER" in command:
+                return f"{PACKAGE}/.Game" if self.tv_only else "No activities found"
             if "android.intent.category.HOME" in command:
                 return "" if self.fail_home and self.state == 3 else HOME
-            if "geo:0,0" in command:
+            if "-d" in command:
                 return "No activities found"
         return {
             ("am", "get-current-user"): "0",
@@ -158,7 +165,10 @@ class CleanupTests(unittest.TestCase):
             self.call("rollback", receipt)
         self.assertEqual(self.android.writes, ["disable-user"])
         self.android.version = "11"
-        self.call("rollback", receipt)
+        with self.assertRaises(SystemExit):
+            self.call("rollback", receipt)
+        self.assertEqual(self.android.writes, ["disable-user"])
+        self.call("rollback", receipt, "--confirm-uncertain")
         self.assertEqual(self.android.state, 0)
 
     def test_system_and_protected_app_are_not_eligible(self):
@@ -183,6 +193,17 @@ class CleanupTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as result:
             self.call("cleanup-plan", PACKAGE)
         self.assertEqual(result.exception.code, 1)
+
+    def test_android_role_with_multiple_holders_is_protected(self):
+        self.android.role_holder = True
+        self.android.multiple_role_holders = True
+        with self.assertRaises(SystemExit) as result:
+            self.call("cleanup-plan", PACKAGE)
+        self.assertEqual(result.exception.code, 1)
+
+    def test_tv_only_app_can_be_planned(self):
+        self.android.tv_only = True
+        self.assertEqual(self.call("cleanup-plan", PACKAGE)["action"], "disable-user")
 
     def test_failed_preflight_leaves_no_receipt(self):
         approval = self.approved()

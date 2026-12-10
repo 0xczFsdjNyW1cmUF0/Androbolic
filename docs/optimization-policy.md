@@ -33,7 +33,7 @@ Android 8 limits background work for qualifying apps. Android 9 adds App Standby
 ## Verified reversal is a release condition
 
 1. Before touching the device, persist an exact pre-change record and an actionable undo method. Distinguish an unset value from an explicit value, and a default package state from explicitly enabled. Associate each record with the build, physical device, target user and selected ADB transport.
-2. Keep one active transaction per device. Use only a checked allowlist and one change at a time. Verify the effect and required functions before continuing.
+2. Keep one active transaction per device. For third-party cleanup, admit one app that passes the device checks and whose owner confirms it is optional on this device. System and vendor packages require a verified firmware-specific allowlist. Verify the effect and required functions before continuing.
 3. On failure or cancellation, undo completed actions in reverse order. Keep attempting independent recoveries if one fails. Re-read state after each restore, report unresolved operations and leave their recovery data available. On a head unit, test Home, media, Bluetooth and navigation while parked. The affected vehicle functions also need the owner's physical check.
 4. After loss of transport or timeout, the result is unknown until verified. A later connection must revalidate the device. Recovery must survive process failure and must not overwrite independent later changes or replay an already consumed receipt.
 5. The user must be able to undo an individual action or the entire batch. Any action without exact, tested recovery is outside the automatic plan.

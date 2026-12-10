@@ -28,6 +28,8 @@ python3 start.py rollback ID RECEIPT
 
 Select the same physical device from the fresh list. `cleanup-plan ID` shows the active receipt on this computer, including after an interrupted command. Androbolic checks that the build and installed app still match the record, restores the exact original enabled state and consumes the receipt. Finish the active trial before trying another app on the same device. Keep the local recovery database and receipts private.
 
+If the connection dropped and the app is now disabled, Androbolic may be unable to tell who made the change. Add `--confirm-uncertain` to the rollback command only after confirming nobody changed the app's enabled state separately.
+
 Avoid updating or reinstalling the app during the trial. If the build or the installed app changed, Androbolic stops and leaves the receipt for investigation. After rollback, the tool reports the state Android returned and keeps the last restored plan for reference. On equipment that loses power when switched off, check the app again after power returns. For a car stereo, check Home, media, Bluetooth, navigation and vehicle controls while parked.
 
 ## Read the diagnostic candidates

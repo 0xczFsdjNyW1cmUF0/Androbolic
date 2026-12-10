@@ -345,6 +345,8 @@ def main():
     rollback = commands.add_parser("rollback", help="restore the app's original enabled state")
     rollback.add_argument("choice", help="the ID returned by discover")
     rollback.add_argument("receipt", help="the active cleanup receipt")
+    rollback.add_argument("--confirm-uncertain", action="store_true",
+                          help="confirm no independent app change after an interrupted cleanup")
     args = parser.parse_args()
     try:
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
@@ -358,7 +360,7 @@ def main():
             elif args.command == "cleanup":
                 result = cleanup.apply(device, directory, args.package, args.confirm)
             else:
-                result = cleanup.rollback(device, directory, args.receipt)
+                result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)
         else:
             notes = set()
 
