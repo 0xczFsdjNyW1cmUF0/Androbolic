@@ -1,40 +1,44 @@
-# Review flagged packages
+# Clean up an Android device and undo changes
 
 [← Androbolic](../README.md) · [Русский](maintenance.ru.md)
 
-Androbolic can flag installed apps and system components for a closer look. Each flag comes with a short reason.
+Start with an optional app you recognise. Disabling it stops Android from launching that app for the main user and preserves its data. While it is disabled, its icon, notifications and integrations may disappear. The result you can undo is the Android package's enabled state.
 
-> [!NOTE]
-> Every real-device candidate is marked `review_only`. The simulator demonstrates disabling a package and restoring its previous state.
+## Clean up from your computer
 
-## Scan from the laptop
+1. [Connect and select the device](setup.md#terminal-commands). Run the checkup to establish a baseline and pick a task to time, such as opening the same app.
+2. Run `cleanup-plan` with the device ID to see third-party apps for review. Choose an exact package for an app you know and can do without. Run the package-specific plan and review its result.
+3. Use the resulting plan ID to approve the change. Android's package state and Home resolution are checked after the change. Try the same timed task and check the features you still need.
 
-From the project folder run `py -3 debloat.py plan` on Windows or `python3 debloat.py plan` on macOS and Linux. You can also use `python` on Windows. The ADB list must contain just one authorised device, with Android user 0 active. [Connect and check your device](setup.md#terminal-commands)
+```text
+python3 start.py cleanup-plan ID
+python3 start.py cleanup-plan ID PACKAGE
+python3 start.py cleanup ID PACKAGE --confirm PLAN_ID
+```
 
-The report lists known advertising or analytics packages, clues based on package names, and the Android Easter Egg when found as a system package. It shows how many package names matched protection rules and whether the home screen could be identified. An empty list means the scanner found no matches in its current catalogue.
+Replace the uppercase placeholders with values from the local output. Use `py -3` or `python` on Windows. The eligible set is limited to enabled third-party apps with a launcher entry, for Android API 24–36 and the foreground Android user 0. Cleanup rejects system packages, Home providers and recognised protected components. Manufacturer packages found during diagnostics remain under review for their exact firmware.
 
-## Try changes locally without connecting hardware
+## Undo or recover after losing the connection
+
+```text
+python3 start.py discover
+python3 start.py cleanup-plan ID
+python3 start.py rollback ID RECEIPT
+```
+
+Select the same physical device from the fresh list. `cleanup-plan ID` shows the active receipt on this computer, including after an interrupted command. Androbolic checks that the build and installed app still match the record, restores the exact original enabled state and consumes the receipt. Finish the active trial before trying another app on the same device. Keep the local recovery database and receipts private.
+
+Avoid updating or reinstalling the app during the trial. If the build or the installed app changed, Androbolic stops and leaves the receipt for investigation. After rollback, the tool reports the state Android returned and keeps the last restored plan for reference. On equipment that loses power when switched off, check the app again after power returns. For a car stereo, check Home, media, Bluetooth, navigation and vehicle controls while parked.
+
+## Read the diagnostic candidates
+
+`debloat.py plan` lists packages that match known advertising or analytics names and other clues. A name match is a lead. The report marks these entries `review_only` because firmware can assign an unexpected role to a package. [Checks by symptom and rollback policy](optimization-policy.md#verified-reversal-is-a-release-condition) · [Device report template](device-report.md)
+
+## Try the simulator without a device
 
 ```text
 python3 debloat.py simulate
 python3 debloat.py simulate --launcher-failure
 ```
 
-The first run shortens the simulated window animation and disables one test package, then undoes both changes in reverse order. The second simulates a failure of the home-screen check and shows the recovery. Use `py -3` or `python` on Windows. The simulator works in a local temporary folder without starting ADB.
-
-Halving window animation duration changes how long those animations run. It does not measure CPU speed, memory savings or app launch speed. A used synthetic receipt cannot undo a later change.
-
-## References for the design
-
-| Reference | Practice used here |
-| --- | --- |
-| [CleanYourTV](https://github.com/Gathin23/cleanyourtv/blob/main/docs/restore.md) | Preview first, save pre-change state and validate the Home resolution before and after the simulated change. |
-| [CleanYourHeadUnit](https://github.com/maxhayim/CleanYourHeadUnit#how-it-works) | Separate known candidates, uncertain clues and automotive/core protections. Require evidence before trusting a model/firmware-specific rule. |
-| [headunit-debloat-skill](https://github.com/hamza39460/headunit-debloat-skill#whats-in-here) | Take a baseline, work in small steps and verify after the change. The demo uses one change at a time. |
-| [Android Package Manager source](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/pm/PackageManagerShellCommand.java) | Restore the previous default or explicitly enabled state, instead of always turning a package on. |
-
-## Gate for real changes
-
-Before enabling changes on hardware, verify a named model and firmware, prove that an ADB reconnect leads back to the same physical device, run one change at a time, and record its previous state before writing. Recovery must handle an interrupted command and use each record once. On a parked car, test the home screen, audio, Bluetooth and navigation. The owner checks safety-related vehicle functions separately where relevant. Unknown firmware and package names alone remain leads for review.
-
-[Requirements for changes and recovery](optimization-policy.md#verified-reversal-is-a-release-condition) · [Device report template](device-report.md)
+The simulator changes a window animation and a test package, then restores them in reverse order. The second command demonstrates recovery after a failed Home check.

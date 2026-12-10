@@ -44,7 +44,7 @@ python3 start.py inspect ID
 
 The launcher can download [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) when ADB is missing. The standalone commands also look in the launcher cache.
 
-Standalone checks such as `batch.py inspect` and `checkup.py snapshot` require exactly one entry in ADB's device list with status `device`. Disconnect other devices and emulators, including offline or unauthorised entries. The selection ID applies to `start.py inspect ID`.
+Continue with [cleanup and undo](maintenance.md#clean-up-from-your-computer). After first-time Wi-Fi pairing, run discovery again to get the ID for the connected device. Standalone checks such as `batch.py inspect` and `checkup.py snapshot` require exactly one entry in ADB's device list with status `device`.
 
 ## Save and compare reports
 
@@ -64,4 +64,6 @@ Take the second snapshot after the change you want to measure. Use the same phys
 4. Run `start.py inspect ID` with the ID from the latest list. It connects the chosen Wi-Fi device when needed, waits for approval and runs the read-only batch. If Wi-Fi fails before pairing, ask the owner to open the pairing screen and refresh. If the selected entry has disappeared, refresh the list and ask the owner to choose again.
 5. Summarise the model, Android version and API level, available storage and memory, then the findings supported by this run's package plan. Report a non-empty `package_scan_error`. Keep raw output, serial numbers, addresses, selection IDs and pairing codes out of replies and public reports.
 
-[Review flagged packages](maintenance.md) · [Browse Android versions](android-batches.md)
+6. After first-time Wi-Fi pairing, refresh discovery and reselect the connected device. Follow [cleanup and undo](maintenance.md) and ask for approval of the exact app before applying the plan.
+
+[Cleanup and undo](maintenance.md) · [Browse Android versions](android-batches.md)
