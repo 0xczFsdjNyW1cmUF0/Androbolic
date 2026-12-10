@@ -46,6 +46,16 @@ python3 start.py inspect ID
 
 Дальше переходите к [очистке и откату](maintenance.ru.md#очистка-с-компьютера). После первого сопряжения по Wi-Fi повторите поиск, чтобы получить идентификатор подключённого устройства. Для отдельных команд `batch.py inspect` и `checkup.py snapshot` в списке ADB должна быть одна запись со статусом `device`.
 
+## Установка навыка Androbolic
+
+Для первого запуска достаточно публичной ссылки. Если хотите вызывать Androbolic из разных чатов, откройте папку проекта и установите навык через версию GitHub CLI, в которой есть команда `gh skill`.
+
+```text
+gh skill install . androbolic --from-local --agent codex --scope user
+```
+
+В другом чате Codex вызовите `$androbolic` и скажите, что хотите очистить, замерить или восстановить. Для Claude Code укажите `--agent claude-code` при установке и вызовите `/androbolic`. Для подключения к Android помощнику нужен доступ к локальным командам и разрешение устройства. Без устройства можно запустить `start.py demo`. [Инструкция навыка](../skills/androbolic/SKILL.md) · [Руководство GitHub CLI](https://cli.github.com/manual/gh_skill_install)
+
 ## Сохранение и сравнение отчётов
 
 ```text

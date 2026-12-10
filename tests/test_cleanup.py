@@ -22,6 +22,7 @@ class Android:
         self.port = "wire123"
         self.transport = "7"
         self.version = "11"
+        self.boot = "12345678-0000-0000-0000-000000000001"
         self.system = False
         self.extra = "Domain verification status:\n  User 0:\n    Verification link handling allowed: true\n"
         self.fail_home = False
@@ -94,9 +95,12 @@ class Android:
             if "-d" in command:
                 return "No activities found"
         return {
+            ("cat", "/proc/sys/kernel/random/boot_id"): self.boot,
+            ("df", "-k", "/data"): "/dev/test 5000000 3000000 2000000 60% /data",
             ("am", "get-current-user"): "0",
             ("getprop", "ro.serialno"): self.serial,
             ("getprop", "ro.build.fingerprint"): "vendor/model/build:release",
+            ("getprop", "ro.product.model"): "Test TV",
             ("getprop", "ro.build.version.sdk"): "32",
             ("settings", "--user", "0", "get", "secure", "android_id"): "0123456789abcdef",
         }[command]

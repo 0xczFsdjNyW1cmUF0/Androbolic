@@ -10,4 +10,8 @@
 - [Optimization and rollback policy](../optimization-policy.md)
 - [Feature catalogue and capability probe](../feature-catalogue.md)
 - [Android version batches](../android-batches.md)
+- [Optimisation roadmap](../landscape.md)
+- [Licensing](../licensing.md)
+- [Measured cleanup and demo](../maintenance.md#measure-one-task)
+- [Agent skill](../../skills/androbolic/SKILL.md)
 - [Device report template](../device-report.md)

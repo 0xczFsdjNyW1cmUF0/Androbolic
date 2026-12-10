@@ -46,6 +46,16 @@ The launcher can download [Android SDK Platform-Tools](https://developer.android
 
 Continue with [cleanup and undo](maintenance.md#clean-up-from-your-computer). After first-time Wi-Fi pairing, run discovery again to get the ID for the connected device. Standalone checks such as `batch.py inspect` and `checkup.py snapshot` require exactly one entry in ADB's device list with status `device`.
 
+## Install the Androbolic skill
+
+The public launch link works without installing a skill. For repeated use, open an Androbolic checkout and install the skill with a GitHub CLI version that supports `gh skill`:
+
+```text
+gh skill install . androbolic --from-local --agent codex --scope user
+```
+
+In another Codex chat, invoke `$androbolic` and say what you want to clean up, measure or restore. For Claude Code, use `--agent claude-code` when installing, then invoke `/androbolic`. The client still needs local command access and an authorised Android connection for live work. Use `start.py demo` to try the workflow without both. [Skill instructions](../skills/androbolic/SKILL.md) · [GitHub CLI manual](https://cli.github.com/manual/gh_skill_install)
+
 ## Save and compare reports
 
 ```text

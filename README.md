@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="docs/setup.md">Quick start</a> ·
-  <a href="examples/head-unit.md">Example report</a> ·
+  <a href="docs/maintenance.md#try-the-demo-without-a-device">Demo without a device</a> ·
   <a href="docs/maintenance.md">Cleanup and undo</a>
 </p>
 
@@ -23,7 +23,7 @@ Androbolic helps you find apps that may contribute to a slow Android phone, TV o
 
 1. Copy the [launch link](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md) into a coding assistant that can run commands **on your computer**, such as local Codex. The assistant prepares the tools and looks for devices.
 2. Pick your device from the list. Android may ask you to allow USB debugging or enter a six-digit Wi-Fi pairing code in a local terminal.
-3. Review the assistant's cleanup proposal and approve one app you recognise and can do without. After cleanup, repeat the same task on Android to see whether it feels faster. Ask the assistant to roll back if you want the app back.
+3. Tell the assistant which apps or functions you need to keep and what feels slow. Review the plan before approving an optional app. After cleanup, repeat the same task and check the functions you use. Ask the assistant to roll back if you want the app back.
 
 [Getting connected and troubleshooting](docs/setup.md) · [Running the commands yourself](docs/setup.md#terminal-commands)
 
@@ -36,6 +36,9 @@ Androbolic helps you find apps that may contribute to a slow Android phone, TV o
 | Investigate lag, heat or low storage | [Checks by symptom](docs/optimization-policy.md) |
 | Look up a version or technical feature | [Android versions](docs/android-batches.md) · [Feature catalogue](docs/feature-catalogue.md) |
 | Share the findings for my device | [Device report template](docs/device-report.md) |
+| Measure one task before and after cleanup | [Measured cleanup](docs/maintenance.md#measure-one-task) |
+| Install the Androbolic agent skill | [Skill setup](docs/setup.md#install-the-androbolic-skill) |
+| See what is planned for ads, preloads and system tuning | [Optimisation roadmap](docs/landscape.md) |
 
 <details>
 <summary>Do I need to install an Android app or root my device?</summary>
@@ -50,3 +53,7 @@ No app or root access is required on Android. Your computer uses Android Debug B
 The report helps narrow down where to look. Free storage and memory are measurements of available resources. To measure responsiveness, time the same task on the same device under comparable conditions.
 
 </details>
+
+## License
+
+[Apache License 2.0](LICENSE) covers Androbolic's original materials. [Third-party terms and reuse notes](docs/licensing.md)

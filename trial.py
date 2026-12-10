@@ -1,0 +1,296 @@
+"""Record an owner-timed task and compare reversible cleanup on one Android."""
+
+import json
+import os
+import re
+import sys
+import time
+from statistics import median
+
+import checkup
+import cleanup
+from adb_tools import CheckupError
+
+
+PHASES = ("before", "control", "after", "restored")
+TASKS = ("app-start", "app-switch", "home", "custom")
+MODES = ("cold", "warm", "manual")
+CHECK_RESULTS = ("works", "fails", "unchecked")
+CONTROL_VERIFICATIONS = ("device_reported_boot_change", "owner_confirmed")
+
+
+def samples(values):
+    if not isinstance(values, list) or not 5 <= len(values) <= 30 or any(
+        type(value) is not int or not 1 <= value <= 600_000 for value in values
+    ):
+        raise CheckupError("Use 5 to 30 whole-millisecond timings between 1 ms and 10 minutes.")
+    return values
+
+
+def time_task():
+    if not sys.stdin.isatty():
+        raise CheckupError("Use an interactive terminal for timing, or provide --samples-ms.")
+    values = []
+    for index in range(1, 6):
+        print(f"Run {index}/5. Set up the task, press Enter, then start the action on Android.", file=sys.stderr)
+        input()
+        start = time.monotonic_ns()
+        print("Press Enter when the task is ready to use.", file=sys.stderr)
+        input()
+        values.append(round((time.monotonic_ns() - start) / 1_000_000))
+    return values
+
+
+def device_build(device):
+    return cleanup.digest(device.key, device.build)
+
+
+def describe_device(device):
+    profile = {"api_level": device.api}
+    try:
+        model = device.shell("getprop", "ro.product.model")
+    except CheckupError:
+        model = ""
+    if re.fullmatch(r"[a-zA-Z0-9_ .()+-]{1,80}", model):
+        profile["model"] = model
+    if re.fullmatch(r"[a-zA-Z0-9_./:+-]{1,200}", device.build):
+        profile["build"] = device.build
+    return profile
+
+
+def baseline_for(device, path):
+    baseline = load_record(path)
+    validate(baseline, "before")
+    if baseline["synthetic"] or baseline["device_build"] != device_build(device):
+        raise CheckupError("The baseline belongs to a different physical device or Android build.")
+    return baseline
+
+
+def boot_marker(device):
+    try:
+        value = device.shell("cat", "/proc/sys/kernel/random/boot_id")
+    except CheckupError:
+        return None
+    if re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", value):
+        return cleanup.digest(value.lower())
+    return None
+
+
+def verify_control(baseline, marker, confirmed):
+    original = baseline.get("boot_marker")
+    if original and marker:
+        if original == marker:
+            raise CheckupError("The device reports the same boot. Restart Android before measuring the control.")
+        return "device_reported_boot_change"
+    if not confirmed:
+        raise CheckupError("Android did not expose a boot marker. Use --confirm-reboot after a real restart.")
+    return "owner_confirmed"
+
+
+def capture(device, directory, phase, task, output, timings=None, *,
+            mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False):
+    collection = "terminal_timer" if timings is None else "owner_entered"
+    if phase == "before":
+        if baseline is not None or not isinstance(scenario, str) or not valid_scenario(scenario):
+            raise CheckupError("Describe the exact baseline task with --scenario.")
+        mode = mode or "manual"
+        trial_id = None
+    else:
+        if baseline is None or scenario is not None:
+            raise CheckupError("Give the original --baseline file for this measurement.")
+        mode = mode or baseline["mode"]
+        if (task, mode, collection) != (baseline["task"], baseline["mode"], baseline["collection"]):
+            raise CheckupError("Use the baseline task, timing mode and measurement method.")
+        scenario = baseline["scenario"]
+        trial_id = cleanup.digest(baseline)
+    answers = {}
+    for item in checks:
+        name, _, result = item.partition("=")
+        if name not in cleanup.OWNER_FUNCTIONS or result not in CHECK_RESULTS or name in answers:
+            raise CheckupError("Use one result per known function, in the form FUNCTION=works|fails|unchecked.")
+        answers[name] = result
+    if ad_events is not None and not 0 <= ad_events <= 100_000:
+        raise CheckupError("Use a nonnegative ad count for the recorded task.")
+    if confirm_reboot and phase != "control":
+        raise CheckupError("A reboot confirmation applies only to the control phase.")
+    receipt, required = cleanup.trial_checkpoint(device, directory, phase, trial_id)
+    if output.exists():
+        raise CheckupError("Choose a new file for the measurement record.")
+    marker = boot_marker(device)
+    control_verification = verify_control(baseline, marker, confirm_reboot) if phase == "control" else None
+    values = samples(time_task() if timings is None else timings)
+    try:
+        storage = checkup.storage_available(device.shell("df", "-k", "/data"))
+    except CheckupError:
+        storage = None
+    same = cleanup.Device(device.adb, (device.serial, device.transport))
+    if (same.identity != device.identity or marker != boot_marker(same)
+            or cleanup.trial_checkpoint(same, directory, phase, trial_id) != (receipt, required)):
+        raise CheckupError("The Android device or cleanup state changed during recording.")
+    record = {
+        "schema_version": 1, "synthetic": False, "phase": phase, "task": task, "mode": mode,
+        "device_build": device_build(device), "receipt": receipt, "baseline_digest": trial_id,
+        "scenario": scenario, "collection": collection,
+        "boot_marker": marker, "control_verification": control_verification,
+        "recorded_at_ns": time.time_ns(), "samples_ms": values,
+        "checks": {**dict.fromkeys(required, "unchecked"), **answers},
+        "storage_available_kib": storage, "ad_events": ad_events,
+    }
+    if phase == "before":
+        record["device_profile"] = describe_device(same)
+    with open(output, "x", encoding="utf-8", opener=_private_file) as file:
+        json.dump(record, file, indent=2)
+        file.write("\n")
+    return {"phase": phase, "sample_count": len(values), "collection": collection,
+            "checks": record["checks"]}
+
+
+def _private_file(path, flags):
+    return os.open(path, flags, 0o600)
+
+
+def load_record(path):
+    with path.open(encoding="utf-8") as file:
+        raw = file.read(65537)
+    if len(raw) > 65536:
+        raise CheckupError("Measurement files must be 64 KiB or smaller.")
+    try:
+        return json.loads(raw)
+    except ValueError as error:
+        raise CheckupError("The measurement file is not valid JSON.") from error
+
+
+def valid_scenario(value):
+    return isinstance(value, str) and 1 <= len(value) <= 160 and bool(value.strip()) and value.isprintable()
+
+
+def validate(record, phase):
+    valid = (
+        isinstance(record, dict) and type(record.get("schema_version")) is int
+        and record.get("schema_version") == 1 and record.get("phase") == phase
+        and type(record.get("synthetic")) is bool and record.get("task") in TASKS and record.get("mode") in MODES
+        and isinstance(record.get("device_build"), str)
+        and re.fullmatch(r"[a-f0-9]{64}", record["device_build"])
+        and type(record.get("recorded_at_ns")) is int and record["recorded_at_ns"] > 0
+        and valid_scenario(record.get("scenario"))
+        and record.get("collection") in ("terminal_timer", "owner_entered")
+        and isinstance(record.get("checks"), dict)
+        and all(key in cleanup.OWNER_FUNCTIONS and val in CHECK_RESULTS for key, val in record["checks"].items())
+    )
+    if not valid:
+        raise CheckupError(f"Invalid {phase} measurement record.")
+    for field in ("ad_events", "storage_available_kib"):
+        value = record.get(field)
+        if value is not None and (type(value) is not int or value < 0):
+            raise CheckupError(f"Invalid measurement field: {field}.")
+    receipt = record.get("receipt")
+    if phase in ("before", "control"):
+        valid_receipt = receipt is None
+    else:
+        valid_receipt = isinstance(receipt, str) and re.fullmatch(r"[a-f0-9]{32}", receipt)
+    if not valid_receipt:
+        raise CheckupError(f"Invalid cleanup receipt for the {phase} measurement.")
+    baseline = record.get("baseline_digest")
+    if phase == "before":
+        valid_baseline = baseline is None
+    else:
+        valid_baseline = isinstance(baseline, str) and re.fullmatch(r"[a-f0-9]{64}", baseline)
+    if not valid_baseline:
+        raise CheckupError(f"Invalid baseline reference for the {phase} measurement.")
+    marker = record.get("boot_marker")
+    control_verification = record.get("control_verification")
+    if marker is not None and (not isinstance(marker, str) or not re.fullmatch(r"[a-f0-9]{64}", marker)):
+        raise CheckupError("Invalid boot marker.")
+    if phase == "control" and control_verification not in CONTROL_VERIFICATIONS:
+        raise CheckupError("The control has no reboot evidence.")
+    if phase != "control" and control_verification is not None:
+        raise CheckupError("Unexpected reboot evidence.")
+    samples(record.get("samples_ms"))
+
+
+def stats(record):
+    values = record["samples_ms"]
+    return {"sample_count": len(values), "median_ms": median(values),
+            "min_ms": min(values), "max_ms": max(values)}
+
+
+def report(before, after, *, control=None, restored=None, include_device_profile=False):
+    records = {"before": before, "after": after}
+    if control is not None:
+        records["control"] = control
+    if restored is not None:
+        records["restored"] = restored
+    for phase, record in records.items():
+        validate(record, phase)
+        if any(record[key] != before[key] for key in
+               ("synthetic", "device_build", "task", "mode", "scenario", "collection")):
+            raise CheckupError("Measurements must use the same device, build, scenario and timing method.")
+        if phase != "before" and record["baseline_digest"] != cleanup.digest(before):
+            raise CheckupError("Measurements reference a different trial baseline.")
+    order = [records[phase]["recorded_at_ns"] for phase in PHASES if phase in records]
+    if order != sorted(set(order)) or restored is not None and restored["receipt"] != after["receipt"]:
+        raise CheckupError("Measurement order or rollback receipt does not match the trial.")
+    if control is not None:
+        expected = control["control_verification"]
+        if verify_control(before, control.get("boot_marker"), expected == "owner_confirmed") != expected:
+            raise CheckupError("Reboot evidence does not match the control measurement.")
+    reference = "control" if control is not None else "before"
+    timing = {phase: stats(record) for phase, record in records.items()}
+    a, b = timing[reference], timing["after"]
+    result = "unclear"
+    if b["max_ms"] < a["min_ms"]:
+        result = "faster"
+    elif b["min_ms"] > a["max_ms"]:
+        result = "slower"
+    timing.update(reference=reference, change_ms=b["median_ms"] - a["median_ms"], result=result)
+    if control is not None:
+        timing["control_verification"] = control["control_verification"]
+    names = sorted(set().union(*(record["checks"] for record in records.values())))
+    checks = {name: {phase: record["checks"].get(name, "unchecked") for phase, record in records.items()}
+              for name in names}
+    result_after = {row["after"] for row in checks.values()}
+    recommendation = "review_result"
+    if "fails" in {row.get("restored") for row in checks.values()}:
+        recommendation = "review_failed_functions_after_restore"
+    elif "fails" in result_after:
+        recommendation = "review_failed_functions"
+    elif "unchecked" in result_after | {row.get("restored") for row in checks.values()}:
+        recommendation = "check_required_functions"
+    effects = {}
+    for field in ("storage_available_kib", "ad_events"):
+        original, final = records[reference].get(field), after.get(field)
+        if original is not None and final is not None:
+            effects[field] = {"reference": original, "after": final, "change": final - original}
+    summary = {"synthetic": before["synthetic"], "task": before["task"], "mode": before["mode"],
+               "collection": before["collection"], "timing": timing, "functional_checks": checks,
+               "effects": effects, "recommendation": recommendation}
+    if include_device_profile:
+        profile = before.get("device_profile")
+        if not isinstance(profile, dict) or type(profile.get("api_level")) is not int or not 24 <= profile["api_level"] <= 36:
+            raise CheckupError("The baseline has no valid device profile to share.")
+        public = {"api_level": profile["api_level"]}
+        for field, pattern in (("model", r"[a-zA-Z0-9_ .()+-]{1,80}"),
+                               ("build", r"[a-zA-Z0-9_./:+-]{1,200}")):
+            value = profile.get(field)
+            if isinstance(value, str) and re.fullmatch(pattern, value):
+                public[field] = value
+        summary["device_profile"] = public
+    return summary
+
+
+def demo():
+    import batch
+
+    cleanup_example = batch.simulate_batch(24, False)
+    example = {"schema_version": 1, "synthetic": True, "task": "home", "mode": "manual",
+               "device_build": "0" * 64, "scenario": "Open a TV app", "collection": "owner_entered"}
+    before = {**example, "phase": "before", "receipt": None, "recorded_at_ns": 1,
+              "samples_ms": [900, 910, 920, 930, 940], "checks": {"remote-buttons": "works"}, "baseline_digest": None}
+    after = {**example, "phase": "after", "receipt": "0" * 32, "recorded_at_ns": 2,
+             "samples_ms": [700, 710, 720, 730, 740], "checks": {"remote-buttons": "fails"},
+             "baseline_digest": cleanup.digest(before)}
+    restored = {**before, "phase": "restored", "receipt": after["receipt"], "recorded_at_ns": 3,
+                "baseline_digest": after["baseline_digest"]}
+    return {"synthetic": True, "cleanup": cleanup_example,
+            "automatic_recovery_example": batch.simulate_batch(24, True),
+            "trial": report(before, after, restored=restored)}

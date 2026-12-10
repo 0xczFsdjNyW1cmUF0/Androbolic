@@ -2,6 +2,8 @@
 
 [← Androbolic](../README.md) · [Русский](android-batches.ru.md)
 
+See the [version-specific optimisation scenarios](landscape.md#version-specific-scenarios) for planned profiles and hardware checks.
+
 Run Androbolic from a Windows, macOS or Linux laptop. The [machine-readable matrix](../android-batches.json) has an explicit entry for each Android API from 24 to 37. Related versions can share a policy when their tested behavior is the same. A reported Android version is an input to planning, not evidence that an OEM firmware supports a tweak. Each batch lists release-specific priorities, and the full catalogue remains available separately.
 
 ~~~text

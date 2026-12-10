@@ -2,6 +2,8 @@
 
 [← Androbolic](../README.md) · [Русский](device-report.ru.md)
 
+For a recorded trial, start from `start.py trial-report`. Add `--include-device-profile` to include the model, Android API and build after reviewing them. Keep the private measurement files and recovery receipt local. [Measured cleanup](maintenance.md#measure-one-task)
+
 A good report helps someone with the same model understand what you observed. Copy the template below and keep only the relevant readings from your JSON snapshot. Use “not measured” when a reading is missing.
 
 > [!IMPORTANT]

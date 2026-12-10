@@ -23,6 +23,7 @@ from uuid import uuid4
 
 import batch
 import cleanup
+import trial
 from adb_tools import ADB_SERIAL, TRANSPORT_ID, CheckupError, TransportError, adb_supported, cache_dir, find_adb, run_adb
 from cleanup import state_dir as cleanup_state_dir
 
@@ -310,7 +311,7 @@ def connect(adb, selected, request_code=read_pairing_code, wait=25):
     return target
 
 
-def connect_choice(adb, choice, request_code=read_pairing_code, wait=25):
+def connect_choice(adb, choice, request_code=read_pairing_code, wait=25, *, ready_only=False):
     candidates = discover(adb, include_connected_services=True)
     selected = candidates.get(choice)
     if selected is None:
@@ -320,6 +321,10 @@ def connect_choice(adb, choice, request_code=read_pairing_code, wait=25):
             selected = approved[0]
     if selected is None:
         raise CheckupError("The selected device is no longer available. Scan again and choose from the new list.")
+    if ready_only:
+        if selected.status != "ready" or selected.device is None:
+            raise CheckupError("Finish USB authorisation or Wi-Fi pairing and select a connected device before timing.")
+        return selected.device.target
     return connect(adb, selected, request_code, wait)
 
 
@@ -342,23 +347,71 @@ def main():
     clean.add_argument("choice", help="the ID returned by discover")
     clean.add_argument("package", help="the package approved by the owner")
     clean.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    for action in (plan, clean):
+        action.add_argument("--trial", type=Path, help="bind this cleanup to a saved baseline measurement")
+        action.add_argument("--keep-package", action="append", default=[], metavar="PACKAGE",
+                            help="keep a required app enabled; repeat for each app")
+        action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS,
+                            help="record a function the owner needs to check; repeat for each function")
     rollback = commands.add_parser("rollback", help="restore the app's original enabled state")
     rollback.add_argument("choice", help="the ID returned by discover")
     rollback.add_argument("receipt", help="the active cleanup receipt")
     rollback.add_argument("--confirm-uncertain", action="store_true",
                           help="confirm no independent app change after an interrupted cleanup")
+    record = commands.add_parser("trial-record", help="save timings for one task on the selected Android")
+    record.add_argument("choice", help="the ID returned by discover")
+    record.add_argument("phase", choices=trial.PHASES)
+    record.add_argument("task", choices=trial.TASKS)
+    record.add_argument("output", type=Path, help="new local measurement file")
+    record.add_argument("--mode", choices=trial.MODES, help="timing mode; later phases inherit the baseline mode")
+    record.add_argument("--scenario", help="private description of the specific task for the baseline")
+    record.add_argument("--baseline", type=Path, help="original baseline measurement for later phases")
+    record.add_argument("--confirm-reboot", action="store_true",
+                        help="confirm a control restart if the Android boot marker cannot be read")
+    record.add_argument("--samples-ms", type=int, nargs="+", help="5–30 owner-measured times in milliseconds")
+    record.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
+                        help="report works, fails or unchecked; repeat for each function")
+    record.add_argument("--ad-events", type=int, help="ad events the owner observed during the same task")
+    report = commands.add_parser("trial-report", help="compare saved measurements without a connected device")
+    report.add_argument("before", type=Path)
+    report.add_argument("after", type=Path)
+    report.add_argument("--control", type=Path, help="optional reboot-only measurement")
+    report.add_argument("--restored", type=Path, help="optional measurement after rollback")
+    report.add_argument("--include-device-profile", action="store_true",
+                        help="include the recorded model, Android API and build in the report")
+    commands.add_parser("demo", help="show a synthetic cleanup, functional failure and rollback without ADB")
     args = parser.parse_args()
     try:
+        if args.command == "demo":
+            print(json.dumps(trial.demo(), indent=2))
+            return
+        if args.command == "trial-report":
+            print(json.dumps(trial.report(
+                trial.load_record(args.before), trial.load_record(args.after),
+                control=trial.load_record(args.control) if args.control else None,
+                restored=trial.load_record(args.restored) if args.restored else None,
+                include_device_profile=args.include_device_profile,
+            ), indent=2))
+            return
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
         if args.command == "inspect":
             result = inspect_choice(adb, args.choice)
-        elif args.command in ("cleanup-plan", "cleanup", "rollback"):
-            device = cleanup.Device(adb, connect_choice(adb, args.choice))
+        elif args.command in ("cleanup-plan", "cleanup", "rollback", "trial-record"):
+            device = cleanup.Device(adb, connect_choice(adb, args.choice, ready_only=args.command == "trial-record"))
             directory = cleanup_state_dir()
+            trial_path = getattr(args, "trial", None)
+            trial_id = cleanup.digest(trial.baseline_for(device, trial_path)) if trial_path else None
             if args.command == "cleanup-plan":
-                result = cleanup.cleanup_plan(device, directory, args.package)
+                result = cleanup.cleanup_plan(device, directory, args.package, args.keep_package, args.keep_function,
+                                              trial_id)
             elif args.command == "cleanup":
-                result = cleanup.apply(device, directory, args.package, args.confirm)
+                result = cleanup.apply(device, directory, args.package, args.confirm,
+                                       args.keep_package, args.keep_function, trial_id)
+            elif args.command == "trial-record":
+                baseline = trial.baseline_for(device, args.baseline) if args.baseline else None
+                result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,
+                                       mode=args.mode, checks=args.check_function, ad_events=args.ad_events,
+                                       baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot)
             else:
                 result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)
         else:
