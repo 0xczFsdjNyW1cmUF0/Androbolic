@@ -25,4 +25,4 @@ The symptom selector accepts **startup**, **home**, **app**, **storage**, **heat
 | **availability** | Requirements satisfied from input, unverified, unsupported, or excluded. A profile-supplied feature flag is planning evidence only. |
 | **live_writes** | Always false for the offline catalogue. The [guided cleanup](maintenance.md) uses its own device-specific plan. |
 
-Use **debloat.py plan** for actual package candidates and **checkup.py snapshot** for memory and storage measurements. Simulated disabling and rollback remain separate, using **debloat.py simulate**. Support claims for hardware require a named device and build, evidence and exact recovery. After a firmware change, collect a new profile.
+Use `start.py cleanup-plan ID` to see apps for live cleanup review, then request a plan for the exact package. The separate `debloat.py plan` command flags package names for investigation and marks them `review_only`. For memory and storage readings use `checkup.py snapshot`. After a firmware change, collect a new profile. [Live cleanup and offline demo](maintenance.md)

@@ -19,12 +19,11 @@ Start with what you can observe and compare the same task before and after a cha
 
 [Slow Android devices](https://support.google.com/android/answer/7667018) · [Slow Google TV devices](https://support.google.com/googletv/answer/12364830) · [Android startup measurement](https://developer.android.com/topic/performance/issues/launch-time) · [Thermal behaviour](https://support.google.com/pixelphone/answer/3333708)
 
-## Automatic, opt-in and expert actions
+## What Androbolic can change
 
-- **Default:** scan and measure. Then [prepare a cleanup plan](maintenance.md) for one optional third-party app. Check package roles, current Home and the build before asking the owner to approve the change. System and vendor packages need evidence for their exact firmware before any automation.
-- **Opt-in:** short UI animations, user-facing vendor recommendation toggles, selected third-party background restrictions and a removable alternate launcher. Check the exact available controls and observe the affected function after the change. Keep the original Home available.
-- **Expert:** manually scheduling system storage maintenance or per-app ART compilation, changing freezer behaviour or memory-pressure tuning, changing CPU/GPU policies, zRAM or block I/O settings. Where these are reviewed, base the plan on concrete supported capabilities and measure heat, storage and sustained performance. Keep firmware, bootloader, verified boot, SELinux, updates, thermal protection and vehicle functions outside the program.
-- **Outside automatic cleanup:** deleting data or logs, cache clears, removing apps and other actions that cannot be restored exactly. A recoverable staged copy and verified restoration would be a separate feature.
+- **Available now.** Scan, measure and [prepare a cleanup plan](maintenance.md) for one optional third-party app. The CLI checks package roles, Home and the build before the owner can approve the change.
+- **In the simulator.** Change window animation duration and test multi-step recovery.
+- **Under research.** Manufacturer recommendation switches, background restrictions, per-app ART work, freezer, memory pressure, scheduling, zRAM and storage I/O. Review exact firmware support, measure the effect and prove recovery before adding an action. [Roadmap](landscape.md)
 
 Android 8 limits background work for qualifying apps. Android 9 adds App Standby Buckets, with actual restrictions affected by OEM and power state. Android 11 supports the cached-app freezer where the kernel exposes cgroup v2 freezer, and updated memory-pressure handling through lmkd. Android 14 strengthens freezer behaviour and moves dexopt to ART Service. Android API level, firmware, kernel build and actual available capabilities must be separate fields. A kernel version alone is too coarse. Android generations can share kernel families, and features such as PSI can be backported.
 
@@ -32,10 +31,6 @@ Android 8 limits background work for qualifying apps. Android 9 adds App Standby
 
 ## Verified reversal is a release condition
 
-1. Before touching the device, persist an exact pre-change record and an actionable undo method. Distinguish an unset value from an explicit value, and a default package state from explicitly enabled. Associate each record with the build, physical device, target user and selected ADB transport.
-2. Keep one active transaction per device. For third-party cleanup, admit one app that passes the device checks and whose owner confirms it is optional on this device. System and vendor packages require a verified firmware-specific allowlist. Verify the effect and required functions before continuing.
-3. On failure or cancellation, undo completed actions in reverse order. Keep attempting independent recoveries if one fails. Re-read state after each restore, report unresolved operations and leave their recovery data available. On a head unit, test Home, media, Bluetooth and navigation while parked. The affected vehicle functions also need the owner's physical check.
-4. After loss of transport or timeout, the result is unknown until verified. A later connection must revalidate the device. Recovery must survive process failure and must not overwrite independent later changes or replay an already consumed receipt.
-5. The user must be able to undo an individual action or the entire batch. Any action without exact, tested recovery is outside the automatic plan.
+Live cleanup records the exact package state before sending the change. Androbolic tries automatic recovery if it can confirm that disabling the app succeeded but verification failed. If the connection drops or the command is interrupted after the write may have begun, use the [recovery instructions](maintenance.md#undo-or-recover-after-losing-the-connection). Reconnect the same device, review the active receipt and explicitly request rollback. If the outcome is uncertain, check whether anyone changed the app independently before confirming rollback.
 
-Live cleanup handles a single optional app with a local recovery receipt. The simulator exercises multi-step rollback. Check the home screen and remote buttons directly on TVs and record any essential function that still needs a check. [Measured cleanup](maintenance.md#measure-one-task) · [Linux zRAM](https://docs.kernel.org/admin-guide/blockdev/zram.html)
+For future multi-step changes, each recoverable action needs an exact pre-change record, a verification step and a recovery path. Test recovery of individual actions and the whole sequence before enabling a batch on real hardware. Check Home and remote buttons directly on TVs. On a head unit, check Home, media, Bluetooth and navigation while parked. [Measured cleanup](maintenance.md#measure-one-task)

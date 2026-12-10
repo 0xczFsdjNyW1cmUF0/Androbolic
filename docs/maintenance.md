@@ -2,13 +2,13 @@
 
 [← Androbolic](../README.md) · [Русский](maintenance.ru.md)
 
-Start with an optional app you recognise. Disabling it stops Android from launching that app for the main user and preserves its data. While it is disabled, its icon, notifications and integrations may disappear. The result you can undo is the Android package's enabled state.
+Start with an optional app you recognise. Androbolic disables it for the main Android user and keeps its data. While it is disabled, its icon, notifications and integrations may disappear. A local recovery record lets you restore the original enabled state.
 
 ## Clean up from your computer
 
-1. [Connect and select the device](setup.md#terminal-commands). Run the checkup to establish a baseline and pick a task to time, such as opening the same app.
+1. [Connect and select the device](setup.md#terminal-commands). Run the checkup. To measure a change, pick one task and [record its baseline before cleanup](#measure-one-task).
 2. Run `cleanup-plan` with the device ID to see third-party apps for review. Choose an exact package for an app you know and can do without. Run the package-specific plan and review its result.
-3. Use the resulting plan ID to approve the change. Android's package state and Home resolution are checked after the change. Try the same timed task and check the features you still need.
+3. Use the resulting plan ID to approve the change. Androbolic verifies that the app is disabled and Android still resolves the same Home screen. Test the functions you use and repeat the timed task if you took a baseline.
 
 ```text
 python3 start.py cleanup-plan ID
@@ -54,15 +54,26 @@ Replace `media=works` with the actual result. Use `media=fails` if playback stop
 
 For a reboot-only control, restart before applying cleanup, rediscover the device and record the `control` phase with `--baseline before.trial.json`. Add `--control control.trial.json` to the report. If the firmware withholds a boot marker, use `--confirm-reboot` after verifying the restart yourself. The report indicates how the restart was checked.
 
-The report includes medians, observed ranges and the source of the timings. Overlapping ranges show an unclear result. Optional `--ad-events COUNT` is the owner's count for the same task and observation window. Free space and ad counts appear separately from timing. Keep the measurement files and receipt local. The offline report omits device identifiers, private task descriptions and the receipt. To prepare a compatibility report, `--include-device-profile` adds the available model, Android API and build. Review these fields before sharing. [Device report template](device-report.md)
+The report includes medians, observed ranges and the source of the timings. Overlapping ranges or a detected reboot between the reference and the after measurement give an unclear result. Without boot markers, the report shows that boot comparability is unknown. Optional `--ad-events COUNT` records the ads you counted during the same task and observation window. Free space and ad counts appear separately from timing.
+
+Keep the measurement files and receipt local. The offline report omits device identifiers, private task descriptions and the receipt. For a compatibility report, `--include-device-profile` adds the available model, Android API and build. Review these fields before sharing. [Device report template](device-report.md)
 
 ## Try the demo without a device
+
+[Download the ZIP](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/archive/refs/heads/main.zip) and extract it, or use your existing checkout. Open a terminal in the project folder with Python 3.9 or later.
 
 ```text
 python3 start.py demo
 ```
 
-The demo shows a successful simulated package operation, a failed owner check for remote buttons, and recovery. A separate example shows an automatic rollback when Android's Home resolver no longer passes the check. Sample timings are synthetic.
+On Windows, run `py -3 start.py demo` or `python start.py demo`. The demo runs without ADB.
+
+| Simulated result | Before | After cleanup | After rollback |
+| --- | ---: | ---: | ---: |
+| Median time | 920 ms | 720 ms | 920 ms |
+| Remote buttons | Work | Fail | Work |
+
+This example shows why timing and function checks both matter. The second scenario shows automatic rollback when the Home check fails. The timings are synthetic.
 
 ### Package and animation simulator
 

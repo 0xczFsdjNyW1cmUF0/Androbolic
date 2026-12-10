@@ -2,7 +2,7 @@
 
 [← Androbolic](../README.md) · [Русский](device-report.ru.md)
 
-For a recorded trial, start from `start.py trial-report`. Add `--include-device-profile` to include the model, Android API and build after reviewing them. Keep the private measurement files and recovery receipt local. [Measured cleanup](maintenance.md#measure-one-task)
+For a recorded trial, start with `python3 start.py trial-report before.trial.json after.trial.json`. Add `--include-device-profile` to include the available model, Android API and build. Review the report before sharing. Keep the private measurement files and recovery receipt local. [Measured cleanup](maintenance.md#measure-one-task)
 
 A good report helps someone with the same model understand what you observed. Copy the template below and keep only the relevant readings from your JSON snapshot. Use “not measured” when a reading is missing.
 
@@ -20,8 +20,9 @@ A good report helps someone with the same model understand what you observed. Co
 | Before | Free storage, available memory and any comparable timings |
 | What changed | Describe the change made separately or record “diagnostics only” |
 | After | The same readings on the same physical device and software build |
-| Observations | What improved, what still happens and what remains uncertain |
 | Functions checked | Any affected features you personally verified |
+| Rollback, if used | What you restored and what you checked after recovery |
+| Decision | Keep the change or roll back, and what the timings and function checks showed |
 
 Confirming support for a model takes an identified firmware build, a repeatable scenario and observed results on hardware. A proposed change also needs a precise scope, a way to check the result and a recovery plan where possible. Reports are evidence. The owner approves actions separately.
 

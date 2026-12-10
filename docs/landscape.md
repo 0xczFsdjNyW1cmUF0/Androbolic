@@ -8,13 +8,13 @@ Androbolic helps the owner remove unnecessary work from an older Android. A clea
 
 - Discover a device, inspect it and prepare a plan for one eligible third-party app. The owner can mark required apps and functions. Recovery restores the recorded package state on the same device and Android build.
 - Record one user task before and after the approved change, compare repeated timings and record function checks. Reboot-only and post-rollback measurements are optional. [Measured cleanup](maintenance.md#measure-one-task)
-- Preview a cleanup, an affected function and recovery without a connected device. Start from the public link or use the installed agent skill. [Demo](maintenance.md#try-the-demo-without-a-device) · [Agent skill](setup.md#install-the-androbolic-skill)
+- Start device discovery from the public launch link. To preview cleanup and recovery without a device, run `start.py demo` or ask the installed agent skill to show the demo. [Demo](maintenance.md#try-the-demo-without-a-device) · [Agent skill](setup.md#install-the-androbolic-skill)
 
 ## Version-specific scenarios
 
-The inspection supplies a version-specific plan from the [Android matrix](android-batches.md). Android API, device type, firmware build, kernel capabilities and the owner's needs determine which change can be considered.
+The inspection supplies a version-specific plan from the [Android matrix](android-batches.md). The topics below guide further investigation. Any change under consideration depends on the device type, firmware, kernel capabilities and the owner's needs.
 
-| Android | Focus |
+| Android | Profile and research focus |
 | --- | --- |
 | 5–6, API 21–23 | Compatibility research for old tablets, TVs and head units. Current live cleanup starts at API 24. |
 | 7–8.1, API 24–27 | USB or confirmed vendor transport, app inventory, memory pressure and legacy ART checks. |
