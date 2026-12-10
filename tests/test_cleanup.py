@@ -22,6 +22,9 @@ class Android:
         self.port = "wire123"
         self.transport = "7"
         self.version = "11"
+        self.boot = "12345678-0000-0000-0000-000000000001"
+        self.build = "vendor/model/build:release"
+        self.model = "Test TV"
         self.system = False
         self.extra = "Domain verification status:\n  User 0:\n    Verification link handling allowed: true\n"
         self.fail_home = False
@@ -45,7 +48,7 @@ class Android:
         command = args[3:]
         if command[0] == "sh":
             _, _, script, _, serial, android_id, build, action, package, *guard = command
-            assert (serial, android_id, build) == (self.serial, "0123456789abcdef", "vendor/model/build:release")
+            assert (serial, android_id, build) == (self.serial, "0123456789abcdef", self.build)
             assert "get-current-user" in script and package == PACKAGE
             if self.replace_at_write:
                 self.version = "12"
@@ -94,9 +97,12 @@ class Android:
             if "-d" in command:
                 return "No activities found"
         return {
+            ("cat", "/proc/sys/kernel/random/boot_id"): self.boot,
+            ("df", "-k", "/data"): "/dev/test 5000000 3000000 2000000 60% /data",
             ("am", "get-current-user"): "0",
             ("getprop", "ro.serialno"): self.serial,
-            ("getprop", "ro.build.fingerprint"): "vendor/model/build:release",
+            ("getprop", "ro.build.fingerprint"): self.build,
+            ("getprop", "ro.product.model"): self.model,
             ("getprop", "ro.build.version.sdk"): "32",
             ("settings", "--user", "0", "get", "secure", "android_id"): "0123456789abcdef",
         }[command]

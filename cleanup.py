@@ -16,6 +16,10 @@ from adb_tools import CheckupError, TransportError
 
 
 ANDROID_ID = ("settings", "--user", "0", "get", "secure", "android_id")
+OWNER_FUNCTIONS = (
+    "home", "alarm", "notifications", "calls", "payments", "media", "bluetooth-audio",
+    "hdmi-input", "remote-buttons", "casting", "navigation", "camera", "steering-controls",
+)
 HOME_QUERY = ("--components", "--user", "0", "-a", "android.intent.action.MAIN",
               "-c", "android.intent.category.HOME")
 PROTECTED_COMPONENTS = re.compile(
@@ -148,7 +152,13 @@ def has_activity(device, package, *intent):
     return any(item.split("/", 1)[0] == package for item in debloat.HOME_COMPONENT.findall(output))
 
 
-def prepare(device, package):
+def prepare(device, package, keep_packages=(), keep_functions=(), trial_id=None):
+    kept = sorted(set(keep_packages))
+    checks = sorted(set(keep_functions))
+    if package in kept:
+        raise CheckupError("The owner marked this app as required.")
+    if set(checks) - set(OWNER_FUNCTIONS):
+        raise CheckupError("Unknown required function.")
     version, previous, details = app_state(device, package)
     if (protected_name(package) or PROTECTED_COMPONENTS.search(details)
             or package not in inventory(device, "-3") or package in inventory(device, "-s")):
@@ -165,9 +175,19 @@ def prepare(device, package):
                                     f"android.intent.category.{category}")
                        for category in ("LAUNCHER", "LEANBACK_LAUNCHER"))):
         raise CheckupError("Choose an optional app with a launcher icon that does not provide a Home screen.")
-    if previous not in (0, 1) or package not in inventory(device, "-e"):
+    enabled = inventory(device, "-e")
+    if previous not in (0, 1) or package not in enabled:
         raise CheckupError("Cleanup requires a currently enabled app.")
-    return {"package": package, "version": version, "previous": previous, "home": home, "build": device.build}
+    if set(kept) - enabled:
+        raise CheckupError("At least one required app could not be verified as enabled.")
+    plan = {"package": package, "version": version, "previous": previous, "home": home, "build": device.build}
+    if kept:
+        plan["keep_packages"] = kept
+    if checks:
+        plan["keep_functions"] = checks
+    if trial_id:
+        plan["trial_id"] = trial_id
+    return plan
 
 
 @contextmanager
@@ -203,7 +223,7 @@ def mark_restored(database, device):
     database.execute("DELETE FROM active_cleanup WHERE device=?", (device.key,))
 
 
-def cleanup_plan(device, directory, package=None):
+def cleanup_plan(device, directory, package=None, keep_packages=(), keep_functions=(), trial_id=None):
     with journal(directory) as database:
         row = active(database, device)
         last_restored = database.execute(
@@ -216,18 +236,22 @@ def cleanup_plan(device, directory, package=None):
         return {"active_receipt": row[0], "package": plan["package"],
                 "outcome": "verified" if plan.get("verified") else "unverified"}
     if package is None:
-        candidates = inventory(device, "-3") & inventory(device, "-e")
+        if trial_id:
+            raise CheckupError("Select the package to include in this cleanup trial.")
+        candidates = (inventory(device, "-3") & inventory(device, "-e")) - set(keep_packages)
         result = {"apps_to_review": sorted(app for app in candidates if not protected_name(app))}
         if last_restored:
             plan = json.loads(last_restored[0])
             result["last_restore"] = {"package": plan["package"], "previous_state": plan["previous"]}
         return result
-    plan = prepare(device, package)
+    plan = prepare(device, package, keep_packages, keep_functions, trial_id)
     return {
         "package": package,
         "action": "disable-user",
         "previous_state": "default" if plan["previous"] == 0 else "enabled",
         "plan_id": digest(device.key, device.transport, plan),
+        "protected_packages": plan.get("keep_packages", []),
+        "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked"),
     }
 
 
@@ -251,8 +275,8 @@ def restore_app(device, plan, *, allow_disabled_restore=True):
         raise CheckupError("Android did not restore the app's original enabled state.")
 
 
-def apply(device, directory, package, approval):
-    plan = prepare(device, package)
+def apply(device, directory, package, approval, keep_packages=(), keep_functions=(), trial_id=None):
+    plan = prepare(device, package, keep_packages, keep_functions, trial_id)
     if approval != digest(device.key, device.transport, plan):
         raise CheckupError("The cleanup plan changed. Generate a new plan and confirm it with the owner.")
     receipt = uuid4().hex
@@ -271,7 +295,7 @@ def apply(device, directory, package, approval):
             if not row or row[0] != receipt:
                 raise CheckupError("The cleanup receipt was closed before applying the plan.")
             try:
-                if prepare(device, package) != plan:
+                if prepare(device, package, keep_packages, keep_functions, trial_id) != plan:
                     raise CheckupError("The app changed before cleanup. Generate a new plan.")
             except (CheckupError, TransportError, KeyboardInterrupt):
                 database.execute("DELETE FROM active_cleanup WHERE receipt=?", (receipt,))
@@ -282,6 +306,8 @@ def apply(device, directory, package, approval):
                 if (app_state(device, package)[:2] != (plan["version"], 3)
                         or debloat.launcher(device.shell) != plan["home"]):
                     raise CheckupError("Could not verify that the app was disabled and Home still resolves.")
+                if keep_packages and set(keep_packages) - inventory(device, "-e"):
+                    raise CheckupError("A required app is no longer enabled.")
             except WriteRejected:
                 database.execute("DELETE FROM active_cleanup WHERE receipt=?", (receipt,))
                 database.commit()
@@ -298,7 +324,35 @@ def apply(device, directory, package, approval):
                 raise CheckupError("Cleanup verification failed. The original app state was restored.") from error
             database.execute("UPDATE active_cleanup SET plan=? WHERE receipt=?",
                              (json.dumps({**plan, "verified": True}), receipt))
-    return {"package": package, "status": "disabled", "receipt": receipt, "speedup_measured": False}
+    return {"package": package, "status": "disabled", "receipt": receipt, "speedup_measured": False,
+            "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked")}
+
+
+def trial_checkpoint(device, directory, phase, trial_id):
+    with journal(directory) as database:
+        row = active(database, device)
+        if phase in ("before", "control"):
+            if row:
+                raise CheckupError("Record the baseline before applying cleanup.")
+            return None, ()
+        if phase == "restored":
+            if row:
+                raise CheckupError("Finish rollback before measuring the restored state.")
+            row = database.execute("SELECT receipt, plan FROM restored_cleanup WHERE device=?", (device.key,)).fetchone()
+        if not row:
+            raise CheckupError("There is no cleanup receipt for this measurement phase.")
+        receipt, raw_plan = row
+        plan = json.loads(raw_plan)
+        if plan.get("trial_id") != trial_id:
+            raise CheckupError("The cleanup receipt belongs to a different baseline.")
+        if phase == "after" and not plan.get("verified"):
+            raise CheckupError("The applied cleanup has not been verified.")
+        expected = 3 if phase == "after" else plan["previous"]
+        if plan["build"] != device.build or app_state(device, plan["package"])[:2] != (plan["version"], expected):
+            raise CheckupError("The build or package state no longer matches the cleanup receipt.")
+        if plan.get("keep_packages") and set(plan["keep_packages"]) - inventory(device, "-e"):
+            raise CheckupError("A required app is no longer enabled. Check it before recording a measurement.")
+        return receipt, plan.get("keep_functions", [])
 
 
 def rollback(device, directory, receipt, confirm_uncertain=False):

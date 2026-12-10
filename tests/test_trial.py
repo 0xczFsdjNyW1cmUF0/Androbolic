@@ -1,0 +1,183 @@
+import contextlib
+import io
+import json
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import start
+from test_cleanup import Android, PACKAGE
+
+
+class TrialTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.device = Android()
+
+    def run_cli(self, command, *args, offline=False):
+        choice, = start.discover(self.device.adb)
+        argv = ["start.py", command, *([] if offline else [choice]), *map(str, args)]
+        output = io.StringIO()
+        adb = AssertionError("Offline commands must not start ADB.") if offline else None
+        with patch.object(start, "run_adb", self.device.adb), patch.object(
+            start, "ensure_adb", return_value="fake-adb", side_effect=adb
+        ), patch.object(start, "cleanup_state_dir", return_value=self.folder), patch.object(
+            sys, "argv", argv
+        ), contextlib.redirect_stdout(output):
+            start.main()
+        return json.loads(output.getvalue())
+
+    def record(self, phase, seconds, *checks, task="app-start", baseline=None):
+        path = self.folder / f"{phase}.json"
+        binding = ("--baseline", baseline) if baseline else ("--scenario", "Open the agreed app")
+        self.run_cli("trial-record", phase, task, path, *binding, *checks, "--samples-ms", *seconds)
+        return path
+
+    def apply(self, baseline):
+        plan = self.run_cli("cleanup-plan", PACKAGE, "--trial", baseline)
+        return self.run_cli("cleanup", PACKAGE, "--confirm", plan["plan_id"], "--trial", baseline)["receipt"]
+
+    def test_trial_associates_timings_with_exact_cleanup_and_restoration(self):
+        before = self.record("before", [1000, 1000, 1010, 1010, 1020], "--check-function", "home=works")
+        self.device.boot = "12345678-0000-0000-0000-000000000002"
+        control = self.record("control", [900, 905, 910, 915, 920], "--check-function", "home=works", baseline=before)
+        receipt = self.apply(before)
+        after = self.record("after", [600, 610, 610, 620, 620], "--check-function", "home=fails", baseline=before)
+        self.run_cli("rollback", receipt)
+        restored = self.record("restored", [900, 900, 910, 910, 920], "--check-function", "home=works", baseline=before)
+        summary = self.run_cli("trial-report", before, after, "--control", control,
+                               "--restored", restored, offline=True)
+        self.assertEqual(summary["timing"]["reference"], "control")
+        self.assertEqual(summary["timing"]["control_verification"], "device_reported_boot_change")
+        self.assertEqual(summary["timing"]["change_ms"], -300)
+        self.assertEqual(summary["timing"]["result"], "faster")
+        self.assertEqual(summary["timing"]["restored"]["median_ms"], 910)
+        self.assertEqual(summary["functional_checks"]["home"]["after"], "fails")
+        self.assertEqual(summary["recommendation"], "review_failed_functions")
+        self.assertNotIn(receipt, json.dumps(summary))
+        self.assertNotIn(self.device.serial, json.dumps(summary))
+        self.assertNotIn("device_profile", summary)
+        card = self.run_cli("trial-report", before, after, "--include-device-profile", offline=True)
+        self.assertEqual(card["device_profile"], {"model": "Test TV", "api_level": 32,
+                                                  "build": "vendor/model/build:release"})
+        self.assertNotIn(self.device.serial, json.dumps(card))
+
+    def test_control_rejects_an_unchanged_boot_and_can_label_an_unreadable_marker(self):
+        baseline = self.record("before", [100, 105, 110, 115, 120])
+        with self.assertRaises(SystemExit) as error:
+            self.record("control", [100, 105, 110, 115, 120], baseline=baseline)
+        self.assertEqual(error.exception.code, 1)
+        self.device.boot = ""
+        path = self.record("control", [100, 105, 110, 115, 120], "--confirm-reboot", baseline=baseline)
+        self.assertEqual(json.loads(path.read_text())["control_verification"], "owner_confirmed")
+
+    def test_a_reboot_after_reference_prevents_a_speedup_conclusion(self):
+        baseline = self.record("before", [1000, 1000, 1010, 1010, 1020])
+        self.device.boot = "12345678-0000-0000-0000-000000000002"
+        control = self.record("control", [900, 905, 910, 915, 920], baseline=baseline)
+        self.apply(baseline)
+        self.device.boot = "12345678-0000-0000-0000-000000000003"
+        after = self.record("after", [600, 610, 610, 620, 620], baseline=baseline)
+        for options in ((), ("--control", control)):
+            with self.subTest(control=bool(options)):
+                summary = self.run_cli("trial-report", baseline, after, *options, offline=True)
+                self.assertEqual(summary["timing"]["boot_comparability"], "different_boot")
+                self.assertEqual(summary["timing"]["result"], "unclear")
+
+    def test_device_profile_omits_properties_containing_device_identifiers(self):
+        self.device.model = f"Test TV {self.device.serial.lower()}"
+        self.device.build = "vendor/model/build:0123456789abcdef"
+        baseline = self.record("before", [100, 105, 110, 115, 120])
+        self.apply(baseline)
+        after = self.record("after", [100, 105, 110, 115, 120], baseline=baseline)
+        summary = self.run_cli("trial-report", baseline, after, "--include-device-profile", offline=True)
+        self.assertEqual(summary["device_profile"], {"api_level": 32})
+
+    def test_trial_report_exits_cleanly_on_an_invalid_encoding(self):
+        broken = self.folder / "before.json"
+        broken.write_bytes(b"\xff")
+        with self.assertRaises(SystemExit) as result:
+            self.run_cli("trial-report", broken, self.folder / "after.json", offline=True)
+        self.assertEqual(result.exception.code, 1)
+
+    def test_report_flags_a_function_that_fails_after_rollback(self):
+        before = self.record("before", [100, 105, 110, 115, 120])
+        receipt = self.apply(before)
+        after = self.record("after", [100, 105, 110, 115, 120], "--check-function", "home=works", baseline=before)
+        self.run_cli("rollback", receipt)
+        restored = self.record("restored", [100, 105, 110, 115, 120], "--check-function", "home=fails", baseline=before)
+        report = self.run_cli("trial-report", before, after, "--restored", restored, offline=True)
+        self.assertEqual(report["recommendation"], "review_failed_functions_after_restore")
+
+    def test_after_requires_a_verified_live_cleanup(self):
+        before = self.record("before", [1, 2, 3, 4, 5])
+        with self.assertRaises(SystemExit) as error:
+            self.record("after", [1, 2, 3, 4, 5], baseline=before)
+        self.assertEqual(error.exception.code, 1)
+        self.assertFalse((self.folder / "after.json").exists())
+
+    def test_trial_record_refuses_a_pairing_only_device_without_pairing_it(self):
+        calls = []
+
+        def pairing_adb(*args, **kwargs):
+            calls.append(args)
+            if args == ("devices", "-l"):
+                return "List of devices attached\n"
+            if args == ("mdns", "services"):
+                return "List of discovered mdns services\nadb-tv _adb-tls-pairing._tcp 192.0.2.10:33701\n"
+            self.fail(f"Unexpected ADB command during measurement: {args!r}")
+
+        choice, = start.discover(pairing_adb)
+        calls.clear()
+        argv = ["start.py", "trial-record", choice, "before", "app-start", str(self.folder / "before.json")]
+        with patch.object(start, "run_adb", pairing_adb), patch.object(
+            start, "ensure_adb", return_value="fake-adb"
+        ), patch.object(sys, "argv", argv), self.assertRaises(SystemExit) as result:
+            start.main()
+        self.assertEqual(result.exception.code, 1)
+        self.assertEqual(calls, [("devices", "-l"), ("mdns", "services")])
+        self.assertFalse((self.folder / "before.json").exists())
+
+    def test_report_rejects_another_baseline_for_the_same_task(self):
+        before = self.record("before", [1, 2, 3, 4, 5])
+        other = self.folder / "other.json"
+        self.run_cli("trial-record", "before", "app-start", other, "--scenario", "Open a different app",
+                     "--samples-ms", 1, 2, 3, 4, 5)
+        self.apply(before)
+        with self.assertRaises(SystemExit) as error:
+            self.record("after", [1, 2, 3, 4, 5], baseline=other)
+        self.assertEqual(error.exception.code, 1)
+        after = self.record("after", [1, 2, 3, 4, 5], baseline=before)
+        with self.assertRaises(SystemExit) as error:
+            self.run_cli("trial-report", other, after, offline=True)
+        self.assertEqual(error.exception.code, 1)
+
+    def test_plan_protects_owner_packages_and_binds_checks_to_confirmation(self):
+        with self.assertRaises(SystemExit) as error:
+            self.run_cli("cleanup-plan", PACKAGE, "--keep-package", PACKAGE)
+        self.assertEqual(error.exception.code, 1)
+        before = self.record("before", [1, 2, 3, 4, 5])
+        plan = self.run_cli("cleanup-plan", PACKAGE, "--keep-function", "bluetooth-audio", "--trial", before)
+        self.assertEqual(plan["owner_checks"]["bluetooth-audio"], "unchecked")
+        with self.assertRaises(SystemExit) as error:
+            self.run_cli("cleanup", PACKAGE, "--confirm", plan["plan_id"], "--trial", before)
+        self.assertEqual(error.exception.code, 1)
+        self.assertEqual(self.device.writes, [])
+        self.run_cli("cleanup", PACKAGE, "--confirm", plan["plan_id"], "--keep-function", "bluetooth-audio",
+                     "--trial", before)
+        after = self.record("after", [1, 2, 3, 4, 5], baseline=before)
+        self.assertEqual(json.loads(after.read_text())["checks"]["bluetooth-audio"], "unchecked")
+
+    def test_demo_runs_without_adb_and_labels_results(self):
+        result = self.run_cli("demo", offline=True)
+        self.assertTrue(result["synthetic"])
+        self.assertEqual(result["cleanup"]["final_state"]["package_state"], 0)
+        self.assertEqual(result["trial"]["recommendation"], "review_failed_functions")
+
+
+if __name__ == "__main__":
+    unittest.main()
