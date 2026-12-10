@@ -1,11 +1,17 @@
 import importlib
 import importlib.util
+import contextlib
+import io
+import json
+import os
+import sys
 import unittest
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import adb_tools
 from checkup import CheckupError
 
 
@@ -18,6 +24,43 @@ class GuidedStartTests(unittest.TestCase):
         self.assertIsNotNone(importlib.util.find_spec("start"), "guided startup CLI is missing")
         self.start = importlib.import_module("start")
 
+    def test_usb_transports_with_identical_serial_and_no_path_remain_distinct(self):
+        def adb(*args):
+            if args == ("devices", "-l"):
+                return HEADER + (
+                    "shared unauthorized transport_id:7\n"
+                    "shared unauthorized transport_id:8\n"
+                )
+            self.assertEqual(args, ("mdns", "services"))
+            return MDNS
+
+        choices = self.start.discover(adb)
+        self.assertEqual(len(choices), 2)
+        self.assertEqual({candidate.summary()["status"] for candidate in choices.values()}, {"authorize_usb"})
+
+    def test_discovery_keeps_listening_for_wifi_when_usb_is_ready(self):
+        seconds = 0
+
+        def adb(*args, **kwargs):
+            if args == ("devices", "-l"):
+                return HEADER + "usb device usb:1 model:TV transport_id:7\n"
+            self.assertEqual(args, ("mdns", "services"))
+            return MDNS + ("adb-phone _adb-tls-connect._tcp 192.0.2.10:12345\n" if seconds >= 3 else "")
+
+        def sleep(interval):
+            nonlocal seconds
+            seconds += interval
+
+        output = io.StringIO()
+        with patch.object(self.start, "run_adb", adb), patch.object(
+            self.start, "ensure_adb", return_value="fake"
+        ), patch.object(self.start.time, "sleep", side_effect=sleep), patch.object(
+            self.start.time, "monotonic", side_effect=lambda: seconds
+        ), patch.object(sys, "argv", ["start.py", "discover", "--wait", "8"]), contextlib.redirect_stdout(output):
+            self.start.main()
+        rows = json.loads(output.getvalue())["devices"]
+        self.assertEqual({row["connection"] for row in rows}, {"usb", "wifi"})
+
     def test_selected_usb_batch_ignores_other_connected_devices(self):
         def adb(*args, **kwargs):
             if args == ("devices", "-l"):
@@ -29,7 +72,8 @@ class GuidedStartTests(unittest.TestCase):
                 return MDNS
             if args == ("-t", "7", "get-state"):
                 return "device\n"
-            self.assertEqual(args[:3], ("-t", "7", "shell"))
+            self.assertEqual(args[:3], ("-s", "private_tv", "shell"))
+            self.assertEqual(kwargs, {"transport_id": "7"})
             return {
                 ("getprop", "ro.product.model"): "Living Room TV",
                 ("getprop", "ro.build.version.sdk"): "34",
@@ -142,7 +186,8 @@ class GuidedStartTests(unittest.TestCase):
                 return HEADER + f"selected {state} usb:1 transport_id:{transport}\n"
             if args == ("-t", "9", "get-state"):
                 return "device\n"
-            self.assertEqual(args[:3], ("-t", "9", "shell"))
+            self.assertEqual(args[:3], ("-s", "selected", "shell"))
+            self.assertEqual(kwargs, {"transport_id": "9"})
             return {("getprop", "ro.product.model"): "TV",
                     ("getprop", "ro.build.version.sdk"): "34"}.get(args[3:], "")
 
@@ -162,7 +207,8 @@ class GuidedStartTests(unittest.TestCase):
                 return HEADER + (f"{serial} device transport_id:5\n" if connected else "")
             if args == ("-t", "5", "get-state"):
                 return "device\n"
-            self.assertEqual(args[:3], ("-t", "5", "shell"))
+            self.assertEqual(args[:3], ("-s", serial, "shell"))
+            self.assertEqual(kwargs, {"transport_id": "5"})
             return {("getprop", "ro.product.model"): "TV",
                     ("getprop", "ro.build.version.sdk"): "34"}.get(args[3:], "")
 
@@ -184,9 +230,9 @@ class GuidedStartTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             cache = Path(directory) / "cache"
             with patch.object(self.start.shutil, "which", return_value=None), patch.dict(
-                self.start.os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}
+                os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}
             ), patch.object(self.start.Path, "home", return_value=Path(directory)), patch.object(
-                self.start, "run_adb", return_value="Android Debug Bridge version 1.0.41\nVersion 37.0.1-123\n"
+                adb_tools, "run_adb", return_value="Android Debug Bridge version 1.0.41\nVersion 37.0.1-123\n"
             ):
                 adb = self.start.ensure_adb(cache, system="Windows", download=download)
                 self.assertEqual(adb.read_bytes(), b"adb")
@@ -209,8 +255,8 @@ class GuidedStartTests(unittest.TestCase):
                 return "Version 29.0.6-1\n" if executable == outdated else "Version 37.0.1-123\n"
 
             with patch.object(self.start.shutil, "which", return_value=str(outdated)), patch.dict(
-                self.start.os.environ, {"ANDROID_HOME": str(sdk)}
-            ), patch.object(self.start, "run_adb", side_effect=version):
+                os.environ, {"ANDROID_HOME": str(sdk)}
+            ), patch.object(adb_tools, "run_adb", side_effect=version):
                 self.assertEqual(self.start.ensure_adb(root / "cache", system="Windows"), supported)
 
     def test_invalid_cached_adb_does_not_prevent_a_replacement(self):
@@ -229,9 +275,9 @@ class GuidedStartTests(unittest.TestCase):
                     archive.writestr("platform-tools/adb.exe", b"new")
 
             with patch.object(self.start.shutil, "which", return_value=None), patch.dict(
-                self.start.os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": "", "LOCALAPPDATA": str(root)}
+                os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": "", "LOCALAPPDATA": str(root)}
             ), patch.object(self.start.Path, "home", return_value=root), patch.object(
-                self.start, "run_adb", side_effect=version
+                adb_tools, "run_adb", side_effect=version
             ):
                 fresh = self.start.ensure_adb(cache, system="Windows", download=download)
                 self.assertEqual(fresh.read_bytes(), b"new")
@@ -253,7 +299,8 @@ class GuidedStartTests(unittest.TestCase):
                 return "connected\n"
             if args == ("-t", "5", "get-state"):
                 return "device\n"
-            self.assertEqual(args[:3], ("-t", "5", "shell"))
+            self.assertEqual(args[:3], ("-s", endpoint, "shell"))
+            self.assertEqual(kwargs, {"transport_id": "5"})
             return {("getprop", "ro.product.model"): "TV",
                     ("getprop", "ro.build.version.sdk"): "34"}.get(args[3:], "")
 

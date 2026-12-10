@@ -31,6 +31,8 @@ class DemoDevice:
             return "package:com.android.egg\npackage:com.miui.msa.global\n"
         if cmd[:3] == ("cmd", "package", "resolve-activity"):
             return self.home
+        if cmd[:3] == ("cmd", "package", "query-activities"):
+            return self.original_home
         if cmd == ("dumpsys", "package", "com.android.egg"):
             return f"User 0: installed=true hidden=false enabled={self.package_state}"
         if cmd == ("pm", "disable-user", "--user", "0", "com.android.egg"):

@@ -1,5 +1,9 @@
 # Android optimization and rollback policy
 
+[← Androbolic](../README.md) · [Русский](optimization-policy.ru.md)
+
+Start with what you can observe and compare the same task before and after a change.
+
 [Machine-readable catalogue and usage](feature-catalogue.md).
 
 ## Choose a fix based on the symptom

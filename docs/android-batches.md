@@ -1,4 +1,6 @@
-# Android version batches
+# Checks by Android version
+
+[← Androbolic](../README.md) · [Русский](android-batches.ru.md)
 
 Run Androbolic from a Windows, macOS or Linux laptop. The [machine-readable matrix](../android-batches.json) has an explicit entry for each Android API from 24 to 37. Related versions can share a policy when their tested behavior is the same. A reported Android version is an input to planning, not evidence that an OEM firmware supports a tweak. Each batch lists release-specific priorities, and the full catalogue remains available separately.
 
@@ -9,7 +11,7 @@ python3 batch.py plan --profile examples/device-profile.json
 python3 batch.py simulate --api-level 24 --launcher-failure
 ~~~
 
-On Windows, use **py -3** or **python**. **inspect** runs the read-only capability probe, snapshot and package review for one authorised device pinned to one local ADB transport. **plan** works offline. **simulate** writes only to a virtual device.
+On Windows, use `py -3` or `python`. The `inspect` command reads device capabilities, resource readings and installed packages when the ADB list has just one authorised device. The `plan` command works offline. The `simulate` command applies changes to a virtual device. [Connecting from the terminal](setup.md#terminal-commands)
 
 | API | Android | What changes in the batch |
 | --- | --- | --- |

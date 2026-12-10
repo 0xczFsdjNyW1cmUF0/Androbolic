@@ -1,16 +1,26 @@
-# Device report and profiles
+# Share a device report
 
-Use the CLI to produce a version 1 JSON snapshot. The final public report contains only the relevant measurements. Keep raw device identifiers and connection information private.
+[← Androbolic](../README.md) · [Русский](device-report.ru.md)
 
-- Device class: head unit / TV / phone / tablet
-- Model or board label, Android API level and known firmware version:
-- Host OS: Windows / macOS / Linux
-- Connection: authorised Wi-Fi / USB
-- Symptom and exact task measured, or not measured:
-- Before: storage, memory and any comparable task timings
-- Change made outside this read-only CLI, or diagnostics only:
-- After: same readings, or not measured
-- Result and limitations:
-- Verified functionality affected by the change:
+A good report helps someone with the same model understand what you observed. Copy the template below and keep only the relevant readings from your JSON snapshot. Use “not measured” when a reading is missing.
 
-A verified profile needs an identified model and firmware, a repeatable scenario, and a real report with results. Proposed changes need an exact scope, a way to undo them where possible, and a way to verify the result. A report, filename or user comment cannot authorise an action. [Synthetic report](../examples/head-unit.md)
+> [!IMPORTANT]
+> Keep serial numbers, local addresses, pairing codes and raw ADB output out of public reports.
+
+## Report template
+
+| Field | What to include |
+| --- | --- |
+| Device | Phone, tablet, TV or car stereo and the model or board name |
+| Android | Version, API level and firmware build if known |
+| Computer and connection | Windows, macOS or Linux and authorised USB or Wi-Fi |
+| What you noticed | The symptom and the exact action you timed, if any |
+| Before | Free storage, available memory and any comparable timings |
+| What changed | Describe the change made separately or record “diagnostics only” |
+| After | The same readings on the same physical device and software build |
+| Observations | What improved, what still happens and what remains uncertain |
+| Functions checked | Any affected features you personally verified |
+
+Confirming support for a model takes an identified firmware build, a repeatable scenario and observed results on hardware. A proposed change also needs a precise scope, a way to check the result and a recovery plan where possible. Reports are evidence. The owner approves actions separately.
+
+[See a completed example](../examples/head-unit.md) · [Save a JSON snapshot](setup.md#save-and-compare-reports)

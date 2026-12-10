@@ -1,0 +1,117 @@
+import importlib
+import importlib.util
+import os
+import struct
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+
+class FixtureSocket:
+    def __init__(self, response):
+        self.response = response
+        self.requests = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def settimeout(self, seconds):
+        pass
+
+    def sendall(self, request):
+        assert int(request[:4], 16) == len(request[4:])
+        self.requests.append(request[4:].decode())
+
+    def recv(self, size):
+        size = min(size, 3)
+        data, self.response = self.response[:size], self.response[size:]
+        return data
+
+
+class AdbToolsTests(unittest.TestCase):
+    def setUp(self):
+        self.assertIsNotNone(importlib.util.find_spec("adb_tools"), "shared ADB tools are missing")
+        self.adb = importlib.import_module("adb_tools")
+        # Windows can run a subprocess during platform.system() on its first call.
+        self.adb.platform.system()
+
+    def test_batch_does_not_send_shell_on_recycled_transport(self):
+        server = FixtureSocket(b"OKAY" + struct.pack("<Q", 9))
+        with patch.object(self.adb.socket, "create_connection", return_value=server):
+            with self.assertRaisesRegex(self.adb.TransportError, "changed"):
+                self.adb.run_adb("-s", "selected", "shell", "getprop", "ro.product.model", transport_id="7")
+        self.assertEqual(server.requests, ["host:tport:serial:selected"])
+
+    def test_pinned_shell_uses_the_same_socket_and_reads_only_success(self):
+        for status in (0, 1):
+            with self.subTest(status=status):
+                reply = b"OKAY" + struct.pack("<Q", 7) + b"OKAY" + f"TV\n\n__androbolic_status__{status}\n".encode()
+                server = FixtureSocket(reply)
+                identity = FixtureSocket(b"OKAY0008selected")
+                with patch.object(self.adb.socket, "create_connection", side_effect=[server, identity]) as connection:
+                    command = ("-s", "selected", "shell", "getprop", "ro.product.model")
+                    if status == 0:
+                        self.assertEqual(self.adb.run_adb(*command, transport_id="7"), "TV\n")
+                    else:
+                        with self.assertRaises(self.adb.CheckupError):
+                            self.adb.run_adb(*command, transport_id="7")
+                self.assertEqual([call.args[0] for call in connection.call_args_list],
+                                 [("127.0.0.1", 5037), ("127.0.0.1", 5037)])
+                self.assertEqual(server.requests[0], "host:tport:serial:selected")
+                self.assertTrue(server.requests[1].startswith("exec:getprop ro.product.model "))
+                self.assertEqual(identity.requests, ["host-transport-id:7:get-serialno"])
+
+    def test_numeric_id_and_serial_alias_do_not_select_another_transport(self):
+        bound = FixtureSocket(b"OKAY" + struct.pack("<Q", 7))
+        identity = FixtureSocket(b"OKAY0007another")
+        with patch.object(self.adb.socket, "create_connection", side_effect=[bound, identity]):
+            with self.assertRaisesRegex(self.adb.TransportError, "changed"):
+                self.adb.run_adb("-s", "selected", "shell", "getprop", "ro.product.model", transport_id="7")
+        self.assertEqual(bound.requests, ["host:tport:serial:selected"])
+
+    def test_standalone_checkup_reuses_the_launcher_cache_without_path(self):
+        from checkup import run_adb
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(self.adb.shutil, "which", return_value=None), patch.object(
+                self.adb.Path, "home", return_value=root
+            ), patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": "",
+                                       "LOCALAPPDATA": str(root), "XDG_CACHE_HOME": str(root)}), patch.object(
+                self.adb.subprocess, "run"
+            ) as process:
+                executable = self.adb.cache_dir() / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
+                executable.parent.mkdir(parents=True)
+                executable.touch()
+                process.return_value.stdout = "local adb"
+                self.assertEqual(run_adb("version"), "local adb")
+                self.assertEqual(Path(process.call_args.args[0][0]), executable)
+
+    def test_outdated_path_does_not_hide_cached_adb_from_standalone_commands(self):
+        from checkup import run_adb
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            outdated = root / "legacy-adb"
+            with patch.object(self.adb.shutil, "which", return_value=str(outdated)), patch.object(
+                self.adb.Path, "home", return_value=root
+            ), patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": "",
+                                       "LOCALAPPDATA": str(root), "XDG_CACHE_HOME": str(root)}), patch.object(
+                self.adb.subprocess, "run"
+            ) as process:
+                cached = self.adb.cache_dir() / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
+                cached.parent.mkdir(parents=True)
+                cached.touch()
+
+                def adb_process(args, **kwargs):
+                    if args[1] == "version":
+                        version = "29.0.6" if Path(args[0]) == outdated else "37.0.3"
+                        return self.adb.subprocess.CompletedProcess(args, 0, stdout=f"Version {version}\n")
+                    return self.adb.subprocess.CompletedProcess(args, 0, stdout=str(args[0]))
+
+                process.side_effect = adb_process
+                self.assertEqual(run_adb("devices"), str(cached))

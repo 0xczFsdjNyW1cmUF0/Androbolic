@@ -65,12 +65,13 @@ class AndroidBatchTests(unittest.TestCase):
         tool = self.module()
         seen = []
 
-        def adb(*args):
+        def adb(*args, transport_id=None):
             if args == ("devices", "-l"):
                 seen.append(args)
                 transport = "7" if len(seen) == 1 else "8"
                 return f"List of devices attached\nfixture\tdevice transport_id:{transport}\n"
-            self.assertEqual(args[:3], ("-t", "7", "shell"))
+            self.assertEqual(args[:3], ("-s", "fixture", "shell"))
+            self.assertEqual(transport_id, "7")
             cmd = args[3:]
             if cmd == ("getprop", "ro.build.version.sdk"):
                 return "34"
@@ -78,7 +79,7 @@ class AndroidBatchTests(unittest.TestCase):
                 return "0"
             if cmd[:3] == ("pm", "list", "packages"):
                 return "package:com.android.egg"
-            if cmd[:3] == ("cmd", "package", "resolve-activity"):
+            if cmd[:2] == ("cmd", "package") and cmd[2] in ("resolve-activity", "query-activities"):
                 return "com.demo.launcher/.Home"
             self.assertIn(cmd[0], ("getprop", "cat", "df", "uname"))
             return ""

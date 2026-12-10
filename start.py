@@ -5,7 +5,6 @@ import getpass
 import hashlib
 import ipaddress
 import json
-import os
 import platform
 import re
 import shutil
@@ -15,28 +14,20 @@ import time
 import urllib.request
 import warnings
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
 import batch
-from checkup import ADB_SERIAL, CheckupError, run_adb
+from adb_tools import ADB_SERIAL, TRANSPORT_ID, CheckupError, TransportError, adb_supported, cache_dir, find_adb, run_adb
 
 
 PAIR = "_adb-tls-pairing._tcp"
 TLS = "_adb-tls-connect._tcp"
 LEGACY = "_adb._tcp"
 INSTANCE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,253}"
-TRANSPORT = r"[1-9][0-9]{0,15}"
-
-
-def cache_dir():
-    if platform.system() == "Windows":
-        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Androbolic"
-    if platform.system() == "Darwin":
-        return Path.home() / "Library" / "Caches" / "Androbolic"
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "androbolic"
 
 
 def download_archive(url, destination):
@@ -44,36 +35,13 @@ def download_archive(url, destination):
         shutil.copyfileobj(response, file)
 
 
-def adb_supported(executable):
-    try:
-        version = run_adb("version", executable=executable)
-    except CheckupError:
-        return False
-    revision = re.search(r"^Version (?:[0-9]+:)?([0-9]+)\.([0-9]+)\.([0-9]+)\b", version, re.M)
-    return bool(revision and tuple(map(int, revision.groups())) >= (30, 0, 2))
-
-
 def ensure_adb(cache, system=None, download=download_archive):
     system = system or platform.system()
     executable = "adb.exe" if system == "Windows" else "adb"
     installed = cache / "platform-tools" / executable
-    on_path = shutil.which(executable)
-    if on_path and adb_supported(Path(on_path)):
-        return Path(on_path)
-
-    sdk_roots = [Path(os.environ[key]) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT")
-                 if os.environ.get(key)]
-    sdk_roots.append(Path.home() / ".local")
-    if system == "Windows" and os.environ.get("LOCALAPPDATA"):
-        sdk_roots.append(Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk")
-    elif system == "Darwin":
-        sdk_roots.append(Path.home() / "Library" / "Android" / "sdk")
-    elif system == "Linux":
-        sdk_roots.append(Path.home() / "Android" / "Sdk")
-    cached = [installed, *(entry / executable for entry in cache.glob("platform-tools-*"))]
-    for candidate in [*(root / "platform-tools" / executable for root in sdk_roots), *cached]:
-        if candidate.is_file() and adb_supported(candidate):
-            return candidate
+    candidate = find_adb(cache, system, supported_only=True)
+    if candidate is not None:
+        return candidate
 
     platform_suffix = {"Windows": "windows", "Darwin": "darwin", "Linux": "linux"}.get(system)
     if platform_suffix is None:
@@ -143,7 +111,7 @@ def transports(adb):
             continue
         attributes = dict(value.split(":", 1) for value in fields[2:] if ":" in value)
         number = attributes.get("transport_id", "")
-        if re.fullmatch(TRANSPORT, number):
+        if re.fullmatch(TRANSPORT_ID, number):
             result.append(Transport(fields[0], fields[1], number, attributes.get("usb", ""),
                                     attributes.get("model", "")))
     return result
@@ -198,21 +166,18 @@ class Candidate:
     label: str
     device: Transport = None
     service: Service = None
+    usb_approval_id: str = None
 
     @property
     def id(self):
         if self.device:
             # An unauthorised USB connection can get a new transport ID once approved.
-            if self.status == "authorize_usb":
+            if self.status == "authorize_usb" and self.usb_approval_id is not None:
                 return self.usb_approval_id
             identity = ("adb", *self.device.target)
         else:
             identity = ("mdns", self.service.kind, self.service.instance, self.service.endpoint)
         return choice_id(identity)
-
-    @property
-    def usb_approval_id(self):
-        return choice_id(("usb", self.device.serial, self.device.usb))
 
     def summary(self):
         return {"id": self.id, "label": self.label, "connection": self.link, "status": self.status}
@@ -228,6 +193,8 @@ def discover(adb, notes=None, *, include_connected_services=False):
     if advertised is None and notes is not None:
         notes.add("wifi_discovery_unavailable")
     listed = []
+    usb_paths = Counter((row.serial, row.usb) for row in devices if row.usb)
+    serial_counts = Counter(row.serial for row in devices)
     for device in devices:
         if device.usb or not any(marker in device.serial for marker in (":", "._adb")):
             link = "emulator" if device.serial.startswith("emulator-") else "usb"
@@ -235,10 +202,14 @@ def discover(adb, notes=None, *, include_connected_services=False):
             link = "wifi"
         model = device.model.replace("_", " ")
         label = model if model.isprintable() and len(model) <= 80 else "Android"
+        usb_key = (device.serial, device.usb)
+        approval_id = choice_id(("usb", *usb_key)) if link == "usb" and usb_paths[usb_key] == 1 else None
+        if link == "usb" and notes is not None and serial_counts[device.serial] > 1:
+            notes.add("duplicate_usb_serial")
         if device.state == "device":
-            listed.append(Candidate("ready", link, label, device=device))
+            listed.append(Candidate("ready", link, label, device=device, usb_approval_id=approval_id))
         elif link == "usb" and device.state == "unauthorized":
-            listed.append(Candidate("authorize_usb", link, label, device=device))
+            listed.append(Candidate("authorize_usb", link, label, device=device, usb_approval_id=approval_id))
         elif device.state == "offline" and notes is not None:
             notes.add("device_offline")
         elif device.state == "no" and notes is not None:
@@ -257,12 +228,12 @@ def discover(adb, notes=None, *, include_connected_services=False):
     return {item.id: item for item in listed}
 
 
-def poll(read, seconds):
+def poll(read, seconds, *, stop_on_result=True):
     deadline = time.monotonic() + seconds
     while True:
         value = read()
         remaining = deadline - time.monotonic()
-        if value or remaining <= 0:
+        if (stop_on_result and value) or remaining <= 0:
             return value
         time.sleep(min(1, remaining))
 
@@ -298,7 +269,7 @@ def connect(adb, selected, request_code=read_pairing_code, wait=25):
     def selected_transport():
         current = transports(adb)
         if device:
-            if selected.status == "ready":
+            if selected.status == "ready" or selected.usb_approval_id is None:
                 matches = [row for row in current if row.target == device.target]
             else:
                 matches = [row for row in current if (row.serial, row.usb) == (device.serial, device.usb)]
@@ -355,7 +326,7 @@ def main():
     commands = parser.add_subparsers(dest="command")
     scan = commands.add_parser("discover", help="find USB and Wi-Fi devices")
     scan.add_argument("--wait", type=int, default=8, metavar="SECONDS",
-                      help="time for ADB's discovery on an initially empty list (default: 8)")
+                      help="time to keep scanning for USB and Wi-Fi devices (default: 8)")
     inspect = commands.add_parser("inspect", help="connect to the chosen device and run read-only diagnostics")
     inspect.add_argument("choice", help="the ID returned by discover")
     args = parser.parse_args()
@@ -370,15 +341,11 @@ def main():
                 notes.clear()
                 return discover(adb, notes)
 
-            # Give mDNS a head start even when a USB transport is already online.
             wait = getattr(args, "wait", 8)
-            if wait > 0:
-                scan_devices()
-                time.sleep(min(2, wait))
-            found = poll(scan_devices, max(0, wait - 2))
+            found = poll(scan_devices, wait, stop_on_result=False)
             result = {"devices": [item.summary() for item in found.values()], "notes": sorted(notes)}
         print(json.dumps(result, indent=2))
-    except (CheckupError, EOFError) as error:
+    except (CheckupError, TransportError, EOFError) as error:
         parser.exit(1, f"Androbolic: {error}\n")
     except KeyboardInterrupt:
         parser.exit(130, "Androbolic: cancelled.\n")

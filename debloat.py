@@ -27,6 +27,7 @@ PROTECTED_NAMES = {
 }
 PROTECTED_PREFIXES = ("com.syu.", "com.tw.", "com.microntek.")
 PACKAGE_LINE = re.compile(r"^package:([a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+)$", re.ASCII)
+HOME_COMPONENT = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.]*/[a-zA-Z0-9_.$]+$", re.M)
 
 
 def target(adb):
@@ -49,14 +50,16 @@ def packages(shell, *flags):
 
 
 def launcher(shell):
-    output = shell(
-        "cmd", "package", "resolve-activity", "--brief", "--user", "0",
-        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME",
+    arguments = (
+        "--components", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME",
     )
-    activities = re.findall(r"^([a-zA-Z][a-zA-Z0-9_.]*)/[a-zA-Z0-9_.$]+$", output, re.M)
-    if len(activities) != 1:
+    resolved = HOME_COMPONENT.findall(shell("cmd", "package", "resolve-activity", *arguments))
+    if len(resolved) != 1 or resolved[0].rsplit(".", 1)[-1] == "FallbackHome":
         raise CheckupError("Could not verify the current launcher.")
-    return activities[0]
+    candidates = HOME_COMPONENT.findall(shell("cmd", "package", "query-activities", *arguments))
+    if resolved[0] not in candidates:
+        raise CheckupError("Could not verify the current launcher.")
+    return resolved[0]
 
 
 def plan(adb):
@@ -64,7 +67,7 @@ def plan(adb):
     installed = packages(shell)
     system = packages(shell, "-s")
     try:
-        home = launcher(shell)
+        home = launcher(shell).split("/", 1)[0]
     except CheckupError:
         home = None
     protected = 0
@@ -206,7 +209,7 @@ def disable(adb, package, confirmation, receipt):
         raise CheckupError("Choose the supported trial package and explicitly confirm its exact name.")
     serial, shell = target(adb)
     home = launcher(shell)
-    if package == home:
+    if package == home.split("/", 1)[0]:
         raise CheckupError("The package is the current launcher.")
     if package not in packages(shell, "-s"):
         raise CheckupError("The trial package is not installed as a system package.")
