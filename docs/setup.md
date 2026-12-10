@@ -2,13 +2,13 @@
 
 [← Androbolic](../README.md) · [Русский](setup.ru.md)
 
-Use a Windows, macOS or Linux computer and an Android phone, tablet, TV or car stereo you own or manage. You only need to choose the device and approve the connection if Android asks.
+Use a Windows, macOS or Linux computer and an Android device you own or manage. For a first connection, a USB data cable is the simplest option. Use Wi-Fi if your device has Wireless debugging and both devices are on the same local network.
 
 ## Start with a local assistant
 
-1. Send the [Androbolic launch link](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md) to a coding assistant that can run commands **on your computer**. A chat running only in the cloud cannot reach your USB ports or local Wi-Fi.
-2. Pick your device from the numbered list. If the list is empty, the assistant can check again after you enable debugging or connect a data cable.
-3. If Android requests permission, approve it on the device. For first-time Wi-Fi pairing, enter the six-digit code at the local terminal prompt. Keep the code out of the chat.
+1. Send the [Androbolic launch link](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md) to an assistant that can run commands **on your computer**. It opens or downloads the project, prepares Android Debug Bridge (ADB) and starts discovery.
+2. Pick your device by number. If Android asks for permission, approve it on the device. For first-time Wi-Fi pairing, enter the six-digit code in the local terminal.
+3. Tell the assistant what feels slow and what must keep working. It checks the device and can show you a cleanup plan to review. [What cleanup changes](maintenance.md)
 
 > [!IMPORTANT]
 > Work on a car stereo only while parked. Approve debugging only on devices you own or administer.
@@ -42,19 +42,19 @@ python3 start.py discover
 python3 start.py inspect ID
 ```
 
-The launcher can download [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) when ADB is missing. The standalone commands also look in the launcher cache.
+The launcher needs ADB from [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 30.0.2 or later. It can download a compatible version on Windows, macOS and x86-64 Linux. For other Linux architectures, install a compatible package from your distribution and make it available on your PATH. Run `adb version` to check the revision on the `Version` line.
 
 Continue with [cleanup and undo](maintenance.md#clean-up-from-your-computer). After first-time Wi-Fi pairing, run discovery again to get the ID for the connected device. Standalone checks such as `batch.py inspect` and `checkup.py snapshot` require exactly one entry in ADB's device list with status `device`.
 
 ## Install the Androbolic skill
 
-The public launch link works without installing a skill. For repeated use, open an Androbolic checkout and install the skill with a GitHub CLI version that supports `gh skill`:
+For repeated use, install the skill directly from GitHub with a GitHub CLI version that supports `gh skill`. Run this from the Git checkout where you want to use the skill.
 
 ```text
-gh skill install . androbolic --from-local --agent codex --scope user
+gh skill install 0xczFsdjNyW1cmUF0/Androbolic androbolic --agent codex --scope project
 ```
 
-In another Codex chat, invoke `$androbolic` and say what you want to clean up, measure or restore. For Claude Code, use `--agent claude-code` when installing, then invoke `/androbolic`. The client still needs local command access and an authorised Android connection for live work. Use `start.py demo` to try the workflow without both. [Skill instructions](../skills/androbolic/SKILL.md) · [GitHub CLI manual](https://cli.github.com/manual/gh_skill_install)
+Open a new Codex chat in that checkout and invoke `$androbolic`. Try “Show me the demo” or “Help me disable an app and check whether it helped.” Use `--scope user` during installation if you want the skill in all your local projects. [Skill instructions](../skills/androbolic/SKILL.md) · [GitHub CLI manual](https://cli.github.com/manual/gh_skill_install)
 
 ## Save and compare reports
 
@@ -64,7 +64,7 @@ python3 checkup.py snapshot --output after.snapshot.json
 python3 checkup.py compare before.snapshot.json after.snapshot.json
 ```
 
-Take the second snapshot after the change you want to measure. Use the same physical device and software version for both snapshots. The offline comparison checks the software profile and reports changes in available resources in KiB.
+Take both snapshots on the same physical device and software build. The offline comparison checks the reported manufacturer, model, Android version and API level. It shows changes in storage and memory. To check responsiveness, [time the same action before and after the change](maintenance.md#measure-one-task).
 
 ## Local agent workflow
 

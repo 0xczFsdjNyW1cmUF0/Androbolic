@@ -2,58 +2,43 @@
 
 <h1 align="center">Androbolic</h1>
 
-<p align="center"><strong>Give an older Android a lighter workload by turning off apps you no longer need.</strong></p>
+<p align="center"><strong>Clean up an older Android. Keep the apps and features you rely on.</strong></p>
+
+Turn off an app you no longer use, keep its data, and bring it back if you need it. Androbolic works from your computer with Android phones, tablets, TVs, TV boxes and aftermarket car stereos that have debugging enabled.
+
+**First run.** The launch link is all you need. Paste it into a coding assistant that can run commands on your computer, such as local Codex. The assistant gets the project, prepares the tools and shows a numbered list of devices.
+
+```text
+https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md
+```
+
+**Repeat use.** Install the optional [`$androbolic` skill](docs/setup.md#install-the-androbolic-skill) to start the same workflow by name in a new Codex chat.
 
 <p align="center">
-  <img src="docs/images/androbolic-cover.webp" width="900" alt="Illustration of a phone, TV and car stereo with diagnostic graphs">
+  <img src="docs/images/androbolic-cover.webp" width="780" alt="Phone, TV and car stereo shown in an X-ray style">
 </p>
 
-<p align="center">
-  <a href="docs/setup.md">Quick start</a> ·
-  <a href="docs/maintenance.md#try-the-demo-without-a-device">Demo without a device</a> ·
-  <a href="docs/maintenance.md">Cleanup and undo</a>
-</p>
+## Your first cleanup
 
-Androbolic helps you find apps that may contribute to a slow Android phone, TV or car stereo. It can disable an optional app after you approve it and restore its previous enabled state. Connect over USB or Wi-Fi from Windows, macOS or Linux.
+1. **Pick your Android.** Connect by USB or Wi-Fi. Select the device from the assistant's list and approve debugging if Android prompts you.
+2. **Choose what can go.** Tell the assistant what feels slow and what must keep working. Review the plan before approving an app you recognise. Androbolic disables it for the main Android user and keeps its data.
+3. **Check the result.** Open the same app or screen again and check what matters to you, such as playback or the remote. You can time the task before and after. If you want the disabled app back, ask for a rollback.
 
-> [!NOTE]
-> This first cleanup mode handles one app Android classifies as third-party. It preserves app data. System and manufacturer packages flagged by the diagnostic scan require separate investigation.
+Works from Windows, macOS and Linux, without an Android app or root access. [Connection help](docs/setup.md) · [Terminal commands](docs/setup.md#terminal-commands)
 
-## Run your first cleanup
+## What you can do today
 
-1. Copy the [launch link](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md) into a coding assistant that can run commands **on your computer**, such as local Codex. The assistant prepares the tools and looks for devices.
-2. Pick your device from the list. Android may ask you to allow USB debugging or enter a six-digit Wi-Fi pairing code in a local terminal.
-3. Tell the assistant which apps or functions you need to keep and what feels slow. Review the plan before approving an optional app. After cleanup, repeat the same task and check the functions you use. Ask the assistant to roll back if you want the app back.
-
-[Getting connected and troubleshooting](docs/setup.md) · [Running the commands yourself](docs/setup.md#terminal-commands)
-
-## Explore the results
-
-| I want to… | Read |
+| Available | What it gets you |
 | --- | --- |
-| See what a report looks like | [Example for a car stereo](examples/head-unit.md) |
-| Disable an app or undo cleanup | [Cleanup and undo](docs/maintenance.md) |
-| Investigate lag, heat or low storage | [Checks by symptom](docs/optimization-policy.md) |
-| Look up a version or technical feature | [Android versions](docs/android-batches.md) · [Feature catalogue](docs/feature-catalogue.md) |
-| Share the findings for my device | [Device report template](docs/device-report.md) |
-| Measure one task before and after cleanup | [Measured cleanup](docs/maintenance.md#measure-one-task) |
-| Install the Androbolic agent skill | [Skill setup](docs/setup.md#install-the-androbolic-skill) |
-| See what is planned for ads, preloads and system tuning | [Optimisation roadmap](docs/landscape.md) |
+| **Disable one optional app** | Live cleanup for eligible third-party apps on Android 7–16 (API 24–36). Androbolic records the app's original enabled state for rollback. |
+| **Check whether the change helped** | Compare repeated timings for one task and record which functions still work. Results depend on the device, the app and what you measure. |
+| **Try it without an Android device** | The offline demo shows a cleanup, a failed function check and recovery. Run `python3 start.py demo` from the project folder, or use `py -3 start.py demo` on Windows. [Get the project and run the demo](docs/maintenance.md#try-the-demo-without-a-device) |
 
-<details>
-<summary>Do I need to install an Android app or root my device?</summary>
+Android's built-in and manufacturer packages stay in review. Ad and recommendation controls, file cleanup and kernel tuning are on the [roadmap](docs/landscape.md).
 
-No app or root access is required on Android. Your computer uses Android Debug Bridge (ADB), Google's tool for talking to a device after you approve debugging. The guided launcher can prepare ADB for you.
+## Guides
 
-</details>
+- [Cleanup and rollback](docs/maintenance.md) · [How to measure a change](docs/maintenance.md#measure-one-task)
+- [Checks by Android version](docs/android-batches.md) · [Example device report](examples/head-unit.md)
 
-<details>
-<summary>Will it tell me why my device feels slow?</summary>
-
-The report helps narrow down where to look. Free storage and memory are measurements of available resources. To measure responsiveness, time the same task on the same device under comparable conditions.
-
-</details>
-
-## License
-
-[Apache License 2.0](LICENSE) covers Androbolic's original materials. [Third-party terms and reuse notes](docs/licensing.md)
+[Apache License 2.0](LICENSE) · [Licensing notes](docs/licensing.md)
