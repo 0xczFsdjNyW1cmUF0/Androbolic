@@ -24,7 +24,7 @@ A controlled comparison ran the same PowerShell command under both backends. Ele
 
 An anonymous clean clone of published `main` passed 62 tests and returned an empty physical device list with the default discovery window. In the MXC profile, a fresh agent received just the public launch link in an empty directory, cloned `main` at `4fecb737`, then found one read-only synthetic Android. After the test owner's numbered selection, the same agent ran `inspect`, listed cleanup candidates, prepared the package-specific plan and asked for final approval. The clean checkout and three turns were verified from the session events. No cleanup or rollback command was sent.
 
-The local suite passed 70 tests with `python -B -m unittest discover -s tests` on Windows. The new synthetic ADB coverage includes baseline binding, reboot evidence, function checks and package recovery. The offline demo also exercises automatic rollback on an injected Home failure. The skill passed the bundled validator. A fresh Codex session invoked the installed `$androbolic` from an isolated checkout and ran the demo without discovering a device.
+The local suite passed 73 tests with `python -B -m unittest discover -s tests` on Windows. The new synthetic ADB coverage includes baseline binding, reboot comparability, function checks and package recovery. The offline demo also exercises automatic rollback on an injected Home failure. The skill passed the bundled validator. A fresh Codex session invoked the installed `$androbolic` from an isolated checkout and ran the demo without discovering a device.
 
 ## Acceptance still open
 

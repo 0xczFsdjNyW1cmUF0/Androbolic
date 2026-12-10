@@ -17,6 +17,7 @@ TASKS = ("app-start", "app-switch", "home", "custom")
 MODES = ("cold", "warm", "manual")
 CHECK_RESULTS = ("works", "fails", "unchecked")
 CONTROL_VERIFICATIONS = ("device_reported_boot_change", "owner_confirmed")
+PROFILE_PATTERNS = {"model": r"[a-zA-Z0-9_ .()+-]{1,80}", "build": r"[a-zA-Z0-9_./:+-]{1,200}"}
 
 
 def samples(values):
@@ -51,10 +52,16 @@ def describe_device(device):
         model = device.shell("getprop", "ro.product.model")
     except CheckupError:
         model = ""
-    if re.fullmatch(r"[a-zA-Z0-9_ .()+-]{1,80}", model):
-        profile["model"] = model
-    if re.fullmatch(r"[a-zA-Z0-9_./:+-]{1,200}", device.build):
-        profile["build"] = device.build
+    hardware, android_id, _ = device.identity
+    identifiers = {hardware.lower(), android_id.lower(), device.serial.lower()}
+    host, separator, port = device.serial.rpartition(":")
+    if separator and port.isdecimal() and host:
+        identifiers.add(host.strip("[]").lower())
+    for field, value in (("model", model), ("build", device.build)):
+        if re.fullmatch(PROFILE_PATTERNS[field], value) and not any(
+            identifier in value.lower() for identifier in identifiers
+        ):
+            profile[field] = value
     return profile
 
 
@@ -150,12 +157,12 @@ def _private_file(path, flags):
 
 
 def load_record(path):
-    with path.open(encoding="utf-8") as file:
+    with path.open("rb") as file:
         raw = file.read(65537)
     if len(raw) > 65536:
         raise CheckupError("Measurement files must be 64 KiB or smaller.")
     try:
-        return json.loads(raw)
+        return json.loads(raw.decode("utf-8"))
     except ValueError as error:
         raise CheckupError("The measurement file is not valid JSON.") from error
 
@@ -237,12 +244,18 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     reference = "control" if control is not None else "before"
     timing = {phase: stats(record) for phase, record in records.items()}
     a, b = timing[reference], timing["after"]
+    reference_boot, after_boot = records[reference].get("boot_marker"), after.get("boot_marker")
+    boot_comparability = "unknown"
+    if reference_boot and after_boot:
+        boot_comparability = "same_boot" if reference_boot == after_boot else "different_boot"
     result = "unclear"
-    if b["max_ms"] < a["min_ms"]:
-        result = "faster"
-    elif b["min_ms"] > a["max_ms"]:
-        result = "slower"
-    timing.update(reference=reference, change_ms=b["median_ms"] - a["median_ms"], result=result)
+    if boot_comparability != "different_boot":
+        if b["max_ms"] < a["min_ms"]:
+            result = "faster"
+        elif b["min_ms"] > a["max_ms"]:
+            result = "slower"
+    timing.update(reference=reference, change_ms=b["median_ms"] - a["median_ms"], result=result,
+                  boot_comparability=boot_comparability)
     if control is not None:
         timing["control_verification"] = control["control_verification"]
     names = sorted(set().union(*(record["checks"] for record in records.values())))
@@ -269,8 +282,7 @@ def report(before, after, *, control=None, restored=None, include_device_profile
         if not isinstance(profile, dict) or type(profile.get("api_level")) is not int or not 24 <= profile["api_level"] <= 36:
             raise CheckupError("The baseline has no valid device profile to share.")
         public = {"api_level": profile["api_level"]}
-        for field, pattern in (("model", r"[a-zA-Z0-9_ .()+-]{1,80}"),
-                               ("build", r"[a-zA-Z0-9_./:+-]{1,200}")):
+        for field, pattern in PROFILE_PATTERNS.items():
             value = profile.get(field)
             if isinstance(value, str) and re.fullmatch(pattern, value):
                 public[field] = value

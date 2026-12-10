@@ -75,6 +75,35 @@ class TrialTests(unittest.TestCase):
         path = self.record("control", [100, 105, 110, 115, 120], "--confirm-reboot", baseline=baseline)
         self.assertEqual(json.loads(path.read_text())["control_verification"], "owner_confirmed")
 
+    def test_a_reboot_after_reference_prevents_a_speedup_conclusion(self):
+        baseline = self.record("before", [1000, 1000, 1010, 1010, 1020])
+        self.device.boot = "12345678-0000-0000-0000-000000000002"
+        control = self.record("control", [900, 905, 910, 915, 920], baseline=baseline)
+        self.apply(baseline)
+        self.device.boot = "12345678-0000-0000-0000-000000000003"
+        after = self.record("after", [600, 610, 610, 620, 620], baseline=baseline)
+        for options in ((), ("--control", control)):
+            with self.subTest(control=bool(options)):
+                summary = self.run_cli("trial-report", baseline, after, *options, offline=True)
+                self.assertEqual(summary["timing"]["boot_comparability"], "different_boot")
+                self.assertEqual(summary["timing"]["result"], "unclear")
+
+    def test_device_profile_omits_properties_containing_device_identifiers(self):
+        self.device.model = f"Test TV {self.device.serial.lower()}"
+        self.device.build = "vendor/model/build:0123456789abcdef"
+        baseline = self.record("before", [100, 105, 110, 115, 120])
+        self.apply(baseline)
+        after = self.record("after", [100, 105, 110, 115, 120], baseline=baseline)
+        summary = self.run_cli("trial-report", baseline, after, "--include-device-profile", offline=True)
+        self.assertEqual(summary["device_profile"], {"api_level": 32})
+
+    def test_trial_report_exits_cleanly_on_an_invalid_encoding(self):
+        broken = self.folder / "before.json"
+        broken.write_bytes(b"\xff")
+        with self.assertRaises(SystemExit) as result:
+            self.run_cli("trial-report", broken, self.folder / "after.json", offline=True)
+        self.assertEqual(result.exception.code, 1)
+
     def test_report_flags_a_function_that_fails_after_rollback(self):
         before = self.record("before", [100, 105, 110, 115, 120])
         receipt = self.apply(before)
