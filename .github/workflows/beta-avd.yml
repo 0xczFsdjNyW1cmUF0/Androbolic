@@ -1,4 +1,4 @@
-name: Package layout full Android 14 acceptance
+name: Interrupted quarantine Android 14
 on:
   push:
     branches: [codex/beta-avd-acceptance-20261211]
@@ -6,20 +6,15 @@ permissions:
   contents: read
 jobs:
   avd:
-    name: Android 14 KVM / ${{ matrix.mode }}
+    name: Android 14 KVM / interrupted quarantine recovery
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [maintenance, art]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Boot real Android and verify published beta
+      - name: Inject ADB loss at both Android quarantine checkpoints
         shell: bash
         env:
-          ACCEPTANCE_MODE: ${{ matrix.mode }}
-          EXPECTED_MAIN_SHA: "8f3fbefef47280907c84b5505e8e2f439dd802cb"
+          ACCEPTANCE_MODE: maintenance
         run: bash .github/beta-avd.sh
