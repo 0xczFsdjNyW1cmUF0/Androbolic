@@ -5,12 +5,13 @@ import shlex
 import shutil
 import struct
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from adb_tools import CheckupError, TransportError
+from adb_tools import CheckupError, EXIT_MARKER, TransportError, request
 from quarantine_provision import _INSTALL, ensure_helper
 
 
@@ -107,10 +108,32 @@ class QuarantineProvisionTests(unittest.TestCase):
         self.assertEqual(ensure_helper(self.device, self.ndk), expected)
         self.assertEqual(self.device.installed, self.binary)
         self.assertIsNone(self.device.staged)
-        self.assertEqual(self.device.history.count("append"), 3)
         self.assertEqual(ensure_helper(self.device, self.ndk), expected)
         self.assertEqual(self.device.history.count("publish"), 1)
         self.assertEqual(self.device.history.count("prepare"), 2)
+
+    def test_every_install_chunk_fits_the_transport_service_limit(self):
+        class Ack:
+            def sendall(self, data):
+                pass
+
+            def settimeout(self, seconds):
+                pass
+
+            def recv(self, size):
+                return b"OKAY"[:size]
+
+        self.device.identity = ("fixture-device", "0123456789abcdef",
+                                "google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.036.A4/11211172:userdebug/dev-keys")
+        original = self.device.shell
+
+        def bounded(*args):
+            service = "exec:" + shlex.join(args) + " 2>/dev/null; printf '\\n" + EXIT_MARKER + "%s\\n' \"$?\""
+            self.assertTrue(request(Ack(), service, time.monotonic() + 1))
+            return original(*args)
+
+        self.device.shell = bounded
+        self.assertEqual(ensure_helper(self.device, self.ndk), hashlib.sha256(self.binary).hexdigest())
 
     def test_rejects_wrong_binary_architecture_before_transport_mutation(self):
         self.binary = fixture_elf(machine=62)

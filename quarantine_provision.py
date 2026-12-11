@@ -25,7 +25,8 @@ _HOSTS = {"Windows": "windows-x86_64", "Darwin": "darwin-x86_64", "Linux": "linu
 _SOURCE = Path(__file__).resolve().parent / "native" / "android_quarantine.c"
 _MIN_API = 26
 _MAX_BINARY = 256 * 1024
-_CHUNK = 2048
+# Allow space for base64 expansion, the installer script and ADB framing.
+_CHUNK = 1024
 _OK = "AQ1 PROVISION OK"
 _MISSING = "AQ1 HELPER MISSING"
 _PROBE_OK = "AQ1 READY"

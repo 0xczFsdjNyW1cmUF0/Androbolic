@@ -35,11 +35,13 @@ _RUN_HELPER = (
     f'helper={HELPER_PATH}\n'
     '[ -f "$helper" ] && [ -x "$helper" ] && [ ! -L "$helper" ] || reject\n'
     'exec 3<"$helper"\n'
-    '[ "$(readlink /proc/self/fd/3)" = "$helper" ] || reject\n'
+    '[ -f /proc/self/fd/3 ] && [ "$helper" -ef /proc/self/fd/3 ] && [ ! -L "$helper" ] || reject\n'
     'checksum="$(sha256sum <&3)" || reject\n'
     '[ "${checksum%% *}" = "$4" ] || reject\n'
     'shift 4\n'
-    'exec /proc/self/fd/3 "$@"'
+    # Explicitly inherit the checked descriptor via stdin. The native
+    # helper takes its input from argv and never reads the inherited stdin.
+    'exec /proc/self/fd/0 "$@" <&3'
 )
 
 

@@ -2,6 +2,10 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
+## 0.1.0-beta.2
+
+- Fixed the Android Downloads backup and quarantine helper verification when the shell closes extra file descriptors. Helper installation now sends smaller requests over the selected ADB transport.
+
 ## 0.1.0-beta.1
 
 - Added ordered Android group application and reverse recovery with one-use plan confirmation, a durable receipt and separate archive for a verified firmware change.
