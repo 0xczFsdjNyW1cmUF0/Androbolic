@@ -298,18 +298,39 @@ static int matching_prefix(int source, int destination, off_t length) {
     return 1;
 }
 
+#define RESERVATION_SIZE 64
+
+static size_t reservation_marker(char marker[RESERVATION_SIZE], int from,
+                                 const char *source, const char *destination) {
+    return (size_t)snprintf(marker, RESERVATION_SIZE, "AQ1 reservation %s %d\n",
+                            from == 1 ? source : destination, from);
+}
+
+static int is_reservation(int fd, const struct stat *info, int from,
+                          const char *source, const char *destination) {
+    char marker[RESERVATION_SIZE], observed[RESERVATION_SIZE];
+    size_t length = reservation_marker(marker, from, source, destination);
+    return S_ISREG(info->st_mode) && info->st_size == (off_t)length &&
+           pread(fd, observed, length, 0) == (ssize_t)length &&
+           memcmp(marker, observed, length) == 0;
+}
+
 static int reserve_copy(const int dirs[2], int from, const char *source, int to, const char *destination,
-                        char *const expected[5]) {
+                        char *const expected[5], int probe) {
     if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
     struct stat before, file;
     int input = open_expected(dirs[from], source, expected, &before);
     if (input < 0) return report("AQ1 ERROR CHANGED");
     close(input);
-    int output = openat(dirs[to], destination,
-                        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    int flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC |
+                (probe ? O_RDONLY : O_RDWR | O_CREAT | O_EXCL);
+    int output = openat(dirs[to], destination, flags, 0600);
     if (output < 0) return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
-    int ready = fstat(output, &file) == 0 && S_ISREG(file.st_mode) && file.st_size == 0 &&
-                fsync(output) == 0 && fsync(dirs[to]) == 0 &&
+    char marker[RESERVATION_SIZE];
+    size_t length = reservation_marker(marker, from, source, destination);
+    int ready = (probe || write_all(output, (const unsigned char *)marker, length)) &&
+                fstat(output, &file) == 0 && is_reservation(output, &file, from, source, destination) &&
+                (probe || (fsync(output) == 0 && fsync(dirs[to]) == 0)) &&
                 named_unchanged(dirs[to], destination, &file) &&
                 named_unchanged(dirs[from], source, &before) && roots_unchanged(dirs);
     close(output);
@@ -329,15 +350,19 @@ static int copy_file(const int dirs[2], int from, const char *source, int to, co
     int output = openat(dirs[to], destination, flags, 0600);
     if (output < 0) return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
     char inode[32];
-    int pinned = fstat(output, &opened) == 0 && S_ISREG(opened.st_mode) &&
-                 opened.st_size >= 0 && opened.st_size <= before.st_size;
+    int pinned = fstat(output, &opened) == 0 && S_ISREG(opened.st_mode);
     if (pinned && reservation) {
         snprintf(inode, sizeof(inode), "%ju", (uintmax_t)opened.st_ino);
         pinned = strcmp(inode, reservation) == 0;
+        if (pinned && is_reservation(output, &opened, from, source, destination)) {
+            pinned = named_unchanged(dirs[to], destination, &opened) &&
+                     ftruncate(output, 0) == 0 && fstat(output, &opened) == 0;
+        }
     }
     struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, before.st_mtim};
     char digest[65];
-    int verified = pinned && lseek(input, 0, SEEK_SET) == 0 &&
+    int verified = pinned && opened.st_size >= 0 && opened.st_size <= before.st_size &&
+                   lseek(input, 0, SEEK_SET) == 0 &&
                    matching_prefix(input, output, opened.st_size) &&
                    named_unchanged(dirs[to], destination, &opened) &&
                    feed_hash(input, output, before.st_size - opened.st_size) &&
@@ -510,12 +535,13 @@ int main(int argc, char **argv) {
     int rename = argc == 6 && strcmp(argv[1], "rename") == 0;
     int copy = argc == 11 && strcmp(argv[1], "copy") == 0;
     int reserve = argc == 11 && strcmp(argv[1], "reserve-copy") == 0;
+    int probe = argc == 11 && strcmp(argv[1], "probe-reservation") == 0;
     int fill = argc == 12 && strcmp(argv[1], "fill-copy") == 0;
     int remove = argc == 16 && strcmp(argv[1], "remove-copy") == 0;
     int retire = argc == 16 && strcmp(argv[1], "retire-copy") == 0;
     int finish = argc == 16 && strcmp(argv[1], "finish-retirement") == 0;
     int clean = argc == 3 && strcmp(argv[1], "recovery-clean") == 0 && exact_hex(argv[2], 32);
-    int transfer = rename || copy || reserve || fill || remove || retire || finish;
+    int transfer = rename || copy || reserve || probe || fill || remove || retire || finish;
     if (!prepare && !clean && !stamp && !transfer) return report("AQ1 ERROR UNSAFE");
     int from = prepare || clean ? -1 : location(argv[2], argv[3]);
     int to = transfer ? location(argv[4], argv[5]) : -1;
@@ -547,7 +573,7 @@ int main(int argc, char **argv) {
     if (prepare) return report(roots_unchanged(dirs) ? "AQ1 PREPARED" : "AQ1 ERROR CHANGED");
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return report("AQ1 ERROR FAILED");
     if (clean) return recovery_clean(dirs[1], argv[2]);
-    if (reserve) return reserve_copy(dirs, from, argv[3], to, argv[5], argv + 6);
+    if (reserve || probe) return reserve_copy(dirs, from, argv[3], to, argv[5], argv + 6, probe);
     if (copy || fill) return copy_file(dirs, from, argv[3], to, argv[5], argv + 6, fill ? argv[11] : NULL);
     if (finish) return finish_retirement(dirs, from, argv[3], to, argv[5], argv + 6, argv + 11);
     if (remove || retire) return remove_copy(dirs, from, argv[3], to, argv[5], argv + 6, argv + 11, retire);

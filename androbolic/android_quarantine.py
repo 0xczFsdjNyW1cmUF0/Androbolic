@@ -138,15 +138,21 @@ class AndroidQuarantineBackend:
                 return False
             raise
 
-    def reserve_copy(self, source, destination, expected):
+    def _reservation(self, action, source, destination, expected):
         before, after = _location(source), _location(destination)
         if before[0] == after[0]:
             raise CheckupError("A reservation must cross the fixed quarantine and Downloads directories.")
-        response = self._call("reserve-copy", *before, *after, *self._stamp_args(expected))
+        response = self._call(action, *before, *after, *self._stamp_args(expected))
         match = re.fullmatch(r"AQ1 RESERVED ([1-9][0-9]{0,19})", response)
         if not match or int(match[1]) >= 2**64:
             raise CheckupError("Could not verify ownership of the new quarantine copy.")
         return int(match[1])
+
+    def reserve_copy(self, source, destination, expected):
+        return self._reservation("reserve-copy", source, destination, expected)
+
+    def probe_reservation(self, source, destination, expected):
+        return self._reservation("probe-reservation", source, destination, expected)
 
     def fill_copy(self, source, destination, expected, inode):
         before, after = _location(source), _location(destination)

@@ -295,7 +295,12 @@ class Quarantine:
     def _reservation(db, receipt, restoring):
         row = db.execute("SELECT inode FROM quarantine_reservation WHERE receipt=? AND restoring=?",
                          (receipt, restoring)).fetchone()
-        return int(row["inode"]) if row else None
+        return int(row["inode"]) if row and row["inode"] else None
+
+    @staticmethod
+    def _reservation_started(db, receipt, restoring):
+        return db.execute("SELECT 1 FROM quarantine_reservation WHERE receipt=? AND restoring=?",
+                          (receipt, restoring)).fetchone() is not None
 
     @staticmethod
     def _same_contents(first, second):
@@ -309,6 +314,9 @@ class Quarantine:
 
     def _reserve_copy(self, receipt, identity, source, destination, expected, restoring):
         with self._journal(write=True) as db:
+            self._require_active(db, identity, receipt)
+            db.execute("INSERT OR IGNORE INTO quarantine_reservation VALUES (?, ?, '')", (receipt, restoring))
+        with self._journal(write=True) as db:
             current = self._require_active(db, identity, receipt)
             try:
                 if not restoring and not _backup_matches(Path(current["backup"]), expected):
@@ -316,30 +324,46 @@ class Quarantine:
                 if self.backend.stamp(source) != expected or self.backend.stamp(destination) is not None:
                     raise CheckupError("The quarantine source or destination changed.")
                 inode = self.backend.reserve_copy(source, destination, expected)
-                db.execute("INSERT INTO quarantine_reservation VALUES (?, ?, ?)",
-                           (receipt, restoring, str(inode)))
+                self._save_reservation(db, receipt, restoring, inode)
             except (CheckupError, OSError):
                 self._record(db, receipt, "uncertain")
                 return None
         return inode
 
+    @staticmethod
+    def _save_reservation(db, receipt, restoring, inode):
+        db.execute("""INSERT INTO quarantine_reservation VALUES (?, ?, ?)
+                      ON CONFLICT(receipt, restoring) DO UPDATE SET inode=excluded.inode""",
+                   (receipt, restoring, str(inode)))
+
     def _recover_copy_stamps(self, receipt, identity):
         with self._journal(write=True) as db:
             current = self._require_active(db, identity, receipt)
             source, destination = source_file(current["name"]), _destination(receipt)
+            if not db.execute("SELECT 1 FROM quarantine_copy WHERE receipt=?", (receipt,)).fetchone():
+                return
             original = Stamp(**json.loads(current["stamp"]))
             for restoring in (False, True):
+                if not self._reservation_started(db, receipt, restoring):
+                    continue
                 inode = self._reservation(db, receipt, restoring)
                 column = "restored_stamp" if restoring else "quarantine_stamp"
-                if inode is None or self._copy_stamp(db, receipt, column) is not None:
+                if self._copy_stamp(db, receipt, column) is not None:
                     continue
                 start, end = (destination, source) if restoring else (source, destination)
                 expected = self._copy_stamp(db, receipt, "quarantine_stamp") if restoring else original
-                if expected is None or self.backend.stamp(start) != expected:
-                    raise CheckupError("The original file of the interrupted copy changed.")
                 observed = self.backend.stamp(end)
                 if observed is None:
                     continue
+                if expected is None or self.backend.stamp(start) != expected:
+                    if inode is not None:
+                        raise CheckupError("The original file of the interrupted copy changed.")
+                    continue
+                if inode is None:
+                    if not getattr(self.backend, "supports_recovery", lambda: False)():
+                        continue
+                    inode = self.backend.probe_reservation(start, end, expected)
+                    self._save_reservation(db, receipt, restoring, inode)
                 if observed.inode != inode:
                     raise CheckupError("The receiving file of the interrupted copy changed.")
                 copied = self.backend.fill_copy(start, end, expected, inode)
@@ -349,7 +373,7 @@ class Quarantine:
                 self._save_copy(db, receipt, copied, restoring=restoring)
 
     def _holds_clear(self, db, receipt):
-        return (self._reservation(db, receipt, False) is None
+        return (not any(self._reservation_started(db, receipt, direction) for direction in (False, True))
                 or self.backend.recovery_clean(receipt))
 
     def _copy_move(self, receipt, identity, source, destination, expected, *, restoring=False):

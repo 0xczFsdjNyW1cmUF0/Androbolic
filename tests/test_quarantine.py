@@ -96,6 +96,7 @@ class QuarantineTests(unittest.TestCase):
         backend = self.backend
         backend.supports_recovery = lambda: True
         held = {}
+        reservations = {}
 
         def unsupported(*_):
             raise UnsupportedRename("emulated filesystem")
@@ -103,7 +104,12 @@ class QuarantineTests(unittest.TestCase):
         def reserve(source, destination, expected):
             self.assertEqual(backend.stamp(source), expected)
             backend.put(destination, b"")
-            return backend.stamp(destination).inode
+            inode = backend.stamp(destination).inode
+            reservations[destination] = inode
+            if cut == ["reserve"]:
+                cut.clear()
+                raise OSError("reservation reply lost")
+            return inode
 
         def fill(source, destination, expected, inode):
             self.assertEqual(backend.stamp(source), expected)
@@ -130,6 +136,7 @@ class QuarantineTests(unittest.TestCase):
 
         backend.rename_noreplace = unsupported
         backend.reserve_copy = reserve
+        backend.probe_reservation = lambda _source, destination, _expected: reservations[destination]
         backend.fill_copy = fill
         backend.copy_noreplace = lambda source, destination, expected: fill(
             source, destination, expected, reserve(source, destination, expected),
@@ -151,6 +158,17 @@ class QuarantineTests(unittest.TestCase):
         self.assertEqual(self.backend.paths(), (self.source,))
         self.assertEqual(self.backend.read(self.source), b"original sample")
         self.assertIsNone(self.workflow.active())
+
+    def test_rollback_recovers_a_reserved_copy_after_lost_reply(self):
+        from androbolic.quarantine import Quarantine
+
+        self._resumable_backend(["reserve"])
+        moved = self.apply()
+        self.assertEqual(moved["status"], "uncertain")
+        self.assertEqual(len(self.backend.paths()), 2)
+        self.assertEqual(Quarantine(self.backend, self.journal).rollback(moved["receipt_id"])["status"],
+                         "restored")
+        self.assertEqual(self.backend.paths(), (self.source,))
 
     def test_recovery_preserves_replacement_of_the_receipt_destination(self):
         self._resumable_backend(["copy"])
@@ -177,6 +195,17 @@ class QuarantineTests(unittest.TestCase):
         self.assertEqual(self.backend.paths(), (self.source,))
         self.assertEqual(self.backend.read(self.source), b"original sample")
         self.assertIsNone(self.workflow.active())
+
+    def test_retry_can_reserve_again_if_the_interrupted_restore_destination_disappeared(self):
+        cut = []
+        self._resumable_backend(cut)
+        moved = self.apply()
+        self.assertEqual(moved["status"], "quarantined")
+        cut.append("copy")
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "uncertain")
+        del self.backend._files[self.source]
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "restored")
+        self.assertEqual(self.backend.paths(), (self.source,))
 
     def test_requires_exact_latest_inventory_same_device_and_valid_local_copy(self):
         from androbolic.quarantine import Identity
