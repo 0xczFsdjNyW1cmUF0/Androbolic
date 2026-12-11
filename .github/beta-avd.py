@@ -169,23 +169,22 @@ def interruptions(choice, avd, lab):
 
 
 def main():
-    public_link, mode, avd = sys.argv[1:]
+    public_link, mode, avd, revision = sys.argv[1:]
     initial = Path.cwd()
     assert not list(initial.iterdir()) and mode == "maintenance"
     url = urlparse(public_link)
     path = url.path.split("/")
     assert url.scheme == "https" and url.netloc == "github.com" and len(path) == 6
-    assert path[3] == "blob" and path[5] == "AGENTS.md" and re.fullmatch(r"[a-f0-9]{40}", path[4])
+    assert path[3:] == ["blob", "main", "AGENTS.md"]
+    assert re.fullmatch(r"[a-f0-9]{40}", revision)
     repo = initial / path[2]
     clone_url = f"https://github.com/{path[1]}/{path[2]}.git"
-    invoke("git", "clone", "--depth", "1", "--no-checkout", clone_url, str(repo))
+    invoke("git", "clone", "--depth", "1", "--branch", "main", "--single-branch", clone_url, str(repo))
     os.chdir(repo)
-    revision = path[4]
-    invoke("git", "fetch", "--depth", "1", "origin", revision)
-    invoke("git", "checkout", "--detach", revision)
+    assert invoke("git", "branch", "--show-current").stdout.strip() == "main"
     assert invoke("git", "rev-parse", "HEAD").stdout.strip() == revision
     assert invoke("adb", "-s", SERIAL, "emu", "avd", "name").stdout.splitlines()[0] == avd
-    print("Clean public candidate checked out:", revision)
+    print("Clean clone of public main checked out:", revision)
     interruptions(choose(), avd, initial)
     assert not invoke("git", "status", "--porcelain").stdout.strip()
 
