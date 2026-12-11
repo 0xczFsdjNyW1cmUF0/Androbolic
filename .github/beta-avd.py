@@ -156,9 +156,25 @@ def quarantine(choice, lab):
     assert shell("sha256sum", auto[0]).stdout.split()[0] == auto[0].rsplit("-", 1)[1]
     moved = cli("quarantine", choice, "--backup", str(backup), "--ndk", ndk,
                 "--confirm", plan["plan_id"], "--", FILENAME)
-    assert moved["status"] == "quarantined" and moved["reclaimed_bytes"] == 0
     receipt = moved["receipt_id"]
     destination = f"/storage/emulated/0/.androbolic-quarantine/{receipt}"
+    if moved["status"] != "quarantined":
+        helper = auto[0]
+        print("Quarantine CLI status:", moved["status"])
+        for scope, name in (("downloads", FILENAME), ("quarantine", receipt)):
+            response = shell(helper, "stamp", scope, name, check=False)
+            print("Native readback:", scope, response.returncode, response.stdout.strip())
+        probe_name = "androbolic-move-probe.bin"
+        probe_receipt = "e" * 32
+        invoke("adb", "-s", SERIAL, "push", str(file), f"{DOWNLOAD}/{probe_name}")
+        response = shell(helper, "rename", "downloads", probe_name, "quarantine", probe_receipt, check=False)
+        print("Native move probe:", response.returncode, response.stdout.strip())
+        if response.stdout.strip() == "AQ1 MOVED":
+            response = shell(helper, "rename", "quarantine", probe_receipt, "downloads", probe_name, check=False)
+            print("Native rollback probe:", response.returncode, response.stdout.strip())
+        recovery = cli("quarantine-rollback", choice, receipt)
+        print("Published CLI rollback diagnostics:", recovery["status"])
+    assert moved["status"] == "quarantined" and moved["reclaimed_bytes"] == 0
     try:
         assert shell("test", "-e", source, check=False).returncode == 1
         assert shell("sha256sum", destination).stdout.split()[0] == expected
