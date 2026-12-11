@@ -1,10 +1,10 @@
 import base64
 import hashlib
-import os
 import shlex
 import shutil
 import struct
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -170,14 +170,8 @@ class QuarantineProvisionTests(unittest.TestCase):
         self.assertIsNone(self.device.installed)
 
 
-def fixture_bash():
-    if os.name == "nt":
-        path = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/bin/bash.exe"
-        return str(path) if path.is_file() else None
-    return shutil.which("bash")
-
-
-@unittest.skipUnless(fixture_bash(), "staging script fixture needs Bash")
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("bash") and shutil.which("cc"),
+                     "native staging fixture needs Linux, Bash and cc")
 class ProvisionShellTests(unittest.TestCase):
     def test_publishes_only_after_full_digest_match_and_preserves_a_directory_collision(self):
         stub = (
@@ -188,12 +182,18 @@ class ProvisionShellTests(unittest.TestCase):
         )
         with TemporaryDirectory() as work:
             local = Path(work)
-            bash = fixture_bash()
+            bash = shutil.which("bash")
             remote = subprocess.check_output(
                 [bash, "-c", 'cd "$1" && pwd -P', "fixture", local.as_posix()], text=True, timeout=15,
             ).strip()
             shell = stub + _INSTALL.replace("/data/local/tmp", shlex.quote(remote))
-            payload = b"fixture helper"
+            native = local / "native"
+            source = Path(__file__).resolve().parents[1] / "native" / "android_quarantine.c"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            f'-DAQ_TEST_INSTALL_ROOT="{remote}"', str(source), "-o", str(native)],
+                           check=True, timeout=30)
+            payload = native.read_bytes()
+            native.unlink()
             hash_value = hashlib.sha256(payload).hexdigest()
             destination = local / f"androbolic-quarantine-{hash_value}"
 
@@ -215,6 +215,10 @@ class ProvisionShellTests(unittest.TestCase):
             self.assertEqual(invoke("publish"), failed)
             self.assertEqual(list(destination.iterdir()), [])
             destination.rmdir()
+            destination.write_bytes(b"existing file")
+            self.assertEqual(invoke("publish"), failed)
+            self.assertEqual(destination.read_bytes(), b"existing file")
+            destination.unlink()
             self.assertEqual(invoke("publish"), ok)
             self.assertEqual(destination.read_bytes(), payload)
             self.assertEqual(invoke("discard"), ok)

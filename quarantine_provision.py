@@ -52,9 +52,11 @@ _INSTALL = (
     'printf "%s" "$7" | base64 -d >> "$candidate" || reject ;;\n'
     '      publish)\n'
     '        [ -f "$candidate" ] && [ ! -L "$candidate" ] || reject\n'
-    '        hash="$(sha256sum < "$candidate")" || reject\n'
-    '        [ "${hash%% *}" = "$6" ] && chmod 0500 "$candidate" || reject\n'
-    '        (cd -P /data/local/tmp && [ "$(pwd -P)" = /data/local/tmp ] && ln "$candidate" .) || reject ;;\n'
+    '        exec 3<"$candidate"\n'
+    '        [ "$candidate" -ef /proc/self/fd/3 ] && [ ! -L "$candidate" ] || reject\n'
+    '        hash="$(sha256sum <&3)" || reject\n'
+    '        [ "${hash%% *}" = "$6" ] && chmod 0500 /proc/self/fd/0 <&3 || reject\n'
+    '        [ "$(/proc/self/fd/0 publish "$5" "$6" <&3)" = "AQ1 PUBLISHED" ] || reject ;;\n'
     '      discard)\n'
     '        rm -f "$candidate" && rmdir "$stage" || reject ;;\n'
     '      *) reject ;;\n'
@@ -136,7 +138,7 @@ def _install(device, payload, checksum):
         response = device.shell("sh", "-c", _INSTALL, "androbolic-install-quarantine",
                                 *device.identity, operation, session, checksum, *args)
         if response != _OK:
-            raise CheckupError("The selected Android device could not prepare the verified quarantine helper.")
+            raise CheckupError(f"Could not prepare the verified Android quarantine helper ({operation}).")
 
     probe = run_helper(device, checksum, "version", provisioned=True)
     if probe == _PROBE_OK:

@@ -4,7 +4,7 @@
 
 ## 0.1.0-beta.2
 
-- Fixed the Android Downloads backup and quarantine helper verification when the shell closes extra file descriptors. Helper installation now sends smaller requests over the selected ADB transport.
+- Fixed the Android Downloads backup and quarantine helper verification when the shell closes extra file descriptors. Helper installation now sends smaller requests over the selected ADB transport. Verified helpers are published atomically without hard links or replacing an existing file.
 
 ## 0.1.0-beta.1
 

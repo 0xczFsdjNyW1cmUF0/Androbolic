@@ -2,7 +2,7 @@
 /* Fixed-path Android quarantine helper. Build this source with the Android NDK.
  * The caller must pin the verified binary, target transport, build and user 0.
  * The prepare command can create only the fixed quarantine directory.
- * AQ_TEST_ROOT is available only for synthetic non-Android host tests.
+ * Test roots are available only for synthetic non-Android host tests.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -16,7 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#if defined(__ANDROID__) && defined(AQ_TEST_ROOT)
+#if defined(__ANDROID__) && (defined(AQ_TEST_ROOT) || defined(AQ_TEST_INSTALL_ROOT))
 #error The test storage root is forbidden in an Android build
 #endif
 #if !defined(SYS_renameat2) && defined(__NR_renameat2)
@@ -34,20 +34,26 @@ static int report(const char *message) {
     return 0;
 }
 
-static int open_storage(void) {
-#ifdef AQ_TEST_ROOT
-    return open(AQ_TEST_ROOT, DIR_FLAGS);
-#else
-    const char *parts[] = {"storage", "emulated", "0"};
-    int current = open("/", DIR_FLAGS);
-    for (size_t i = 0; current >= 0 && i < sizeof(parts) / sizeof(parts[0]); ++i) {
-        int next = openat(current, parts[i], DIR_FLAGS);
+#if !defined(AQ_TEST_ROOT) || !defined(AQ_TEST_INSTALL_ROOT)
+static int open_fixed_root(const char *const *parts, size_t count, int flags) {
+    int current = open("/", flags);
+    for (size_t i = 0; current >= 0 && i < count; ++i) {
+        int next = openat(current, parts[i], flags);
         int error = errno;
         close(current);
         errno = error;
         current = next;
     }
     return current;
+}
+#endif
+
+static int open_storage(void) {
+#ifdef AQ_TEST_ROOT
+    return open(AQ_TEST_ROOT, DIR_FLAGS);
+#else
+    const char *parts[] = {"storage", "emulated", "0"};
+    return open_fixed_root(parts, sizeof(parts) / sizeof(parts[0]), DIR_FLAGS);
 #endif
 }
 
@@ -55,15 +61,17 @@ static int lowercase_hex(unsigned char byte) {
     return (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f');
 }
 
+static int exact_hex(const char *value, size_t length) {
+    if (strlen(value) != length) return 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (!lowercase_hex((unsigned char)value[i])) return 0;
+    }
+    return 1;
+}
+
 static int location(const char *scope, const char *name) {
     size_t size = strlen(name);
-    if (strcmp(scope, "quarantine") == 0) {
-        if (size != 32) return -1;
-        for (size_t i = 0; i < size; ++i) {
-            if (!lowercase_hex((unsigned char)name[i])) return -1;
-        }
-        return 1;
-    }
+    if (strcmp(scope, "quarantine") == 0) return exact_hex(name, 32) ? 1 : -1;
     if (strcmp(scope, "downloads") != 0 || !size || size > 255 || name[0] == '.') return -1;
     for (size_t i = 0; i < size; ++i) {
         unsigned char byte = (unsigned char)name[i];
@@ -239,8 +247,44 @@ static int move_file(const int dirs[2], int from, const char *source, int to, co
 #endif
 }
 
+/* Android's shell cannot hard-link files. Publish the exact staged executable
+ * via renameat2, which leaves an existing destination intact even on collision. */
+static int publish_helper(const char *session, const char *checksum) {
+#ifdef SYS_renameat2
+    if (!exact_hex(session, 32) || !exact_hex(checksum, 64)) return report("AQ1 ERROR UNSAFE");
+    char stage[sizeof(".androbolic-quarantine-") + 32];
+    char name[sizeof("androbolic-quarantine-") + 64];
+    snprintf(stage, sizeof(stage), ".androbolic-quarantine-%s", session);
+    snprintf(name, sizeof(name), "androbolic-quarantine-%s", checksum);
+#ifdef AQ_TEST_INSTALL_ROOT
+    int root = open(AQ_TEST_INSTALL_ROOT, DIR_FLAGS);
+#else
+    const char *parts[] = {"data", "local", "tmp"};
+    int root = open_fixed_root(parts, sizeof(parts) / sizeof(parts[0]), DIR_FLAGS | O_PATH);
+#endif
+    if (root < 0) return report("AQ1 ERROR UNAVAILABLE");
+    int staged = openat(root, stage, DIR_FLAGS);
+    struct stat candidate, executable, published;
+    if (staged < 0 || fstatat(staged, name, &candidate, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(candidate.st_mode) || (candidate.st_mode & 0777) != 0500 ||
+        stat("/proc/self/exe", &executable) != 0 || !same_file(&candidate, &executable)) {
+        return report("AQ1 ERROR UNSAFE");
+    }
+    if (syscall(SYS_renameat2, staged, name, root, name, (unsigned int)RENAME_NOREPLACE) != 0) {
+        return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
+    }
+    return report(fstatat(root, name, &published, AT_SYMLINK_NOFOLLOW) == 0 &&
+                  same_file(&candidate, &published) ? "AQ1 PUBLISHED" : "AQ1 ERROR CHANGED");
+#else
+    (void)session;
+    (void)checksum;
+    return report("AQ1 ERROR UNSUPPORTED");
+#endif
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "version") == 0) return report("AQ1 READY");
+    if (argc == 4 && strcmp(argv[1], "publish") == 0) return publish_helper(argv[2], argv[3]);
     int prepare = argc == 2 && strcmp(argv[1], "prepare") == 0;
     int stamp = argc == 4 && strcmp(argv[1], "stamp") == 0;
     int rename = argc == 6 && strcmp(argv[1], "rename") == 0;
