@@ -70,7 +70,8 @@ original = AndroidQuarantineBackend._call
 def cut(self, *call):
     response = original(self, *call)
     if call[0] == command:
-        assert response.startswith("AQ1 STAMP ") if command == "fill-copy" else response == "AQ1 RETIRED"
+        expected = {"reserve-copy": "AQ1 RESERVED ", "fill-copy": "AQ1 STAMP ", "retire-copy": "AQ1 RETIRED"}
+        assert response.startswith(expected[command])
         connection = subprocess.run(["adb", "-s", "emulator-5554", "reconnect"], capture_output=True, timeout=10)
         assert connection.returncode == 0
         print("INJECTED TRANSPORT LOSS:", command, file=sys.stderr, flush=True)
@@ -111,7 +112,7 @@ def interruptions(choice, avd, lab):
     quarantine = "/storage/emulated/0/.androbolic-quarantine"
     ndk = str(Path(os.environ["ANDROID_HOME"]) / "ndk/27.3.13750724")
     shell("mkdir", "-p", DOWNLOAD)
-    for command in ("fill-copy", "retire-copy"):
+    for command in ("reserve-copy", "fill-copy", "retire-copy"):
         name = f"androbolic-interrupted-{command}.txt"
         fixture = lab / name
         fixture.write_bytes((name.encode() + b"\x00\xff\n") * 2048)
@@ -124,13 +125,19 @@ def interruptions(choice, avd, lab):
         plan = cli("quarantine-plan", choice, "--backup", str(backup), "--ndk", ndk, "--", name)
         apply_args = ("quarantine", choice, "--backup", str(backup), "--ndk", ndk,
                       "--confirm", plan["plan_id"], "--", name)
-        if command == "fill-copy":
+        if command != "retire-copy":
             result = cut_cli(command, *apply_args)
             receipt = result["receipt_id"]
             choice = reconnect(avd)
             assert result["status"] == "uncertain"
-            assert digest(source) == digest(f"{quarantine}/{receipt}") == expected
-            print("Observed both complete copies after the lost copy reply.")
+            assert digest(source) == expected
+            if command == "fill-copy":
+                assert digest(f"{quarantine}/{receipt}") == expected
+                print("Observed both complete copies after the lost copy reply.")
+            else:
+                marker = shell("cat", f"{quarantine}/{receipt}").stdout.strip()
+                assert marker == f"AQ1 reservation {receipt} 0"
+                print("Observed the durable reservation after its reply was lost.")
         else:
             result = cli(*apply_args)
             assert result["status"] == "quarantined"
