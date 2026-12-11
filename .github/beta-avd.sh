@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+harness=$(realpath "$(dirname "$0")/beta-avd.py")
+lab=$(mktemp -d)
+export ANDROID_AVD_HOME="$lab/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+export ANDROID_SDK_ROOT="${ANDROID_HOME:?Runner Android SDK is required}"
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+public_link=https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md
+
+test -c /dev/kvm
+sudo chown root:"$(id -gn)" /dev/kvm
+sudo chmod 0660 /dev/kvm
+python3 - <<'PY'
+import fcntl, os
+with open('/dev/kvm','r+b',buffering=0) as kvm:
+    v=fcntl.ioctl(kvm,0xAE00)
+    assert v==12, v
+    os.close(fcntl.ioctl(kvm,0xAE01,0))
+    print('KVM API 12 and KVM_CREATE_VM passed',flush=True)
+PY
+
+packages=( 'system-images;android-34;google_apis;x86_64' 'platforms;android-34' 'build-tools;34.0.0' )
+if [[ "$ACCEPTANCE_MODE" == maintenance ]]; then packages+=( 'ndk;27.3.13750724' ); fi
+sdkmanager --install "${packages[@]}"
+emulator -accel-check
+adb version
+avd=androbolic-maintenance-ci
+if [[ "$ACCEPTANCE_MODE" == art ]]; then avd=androbolic-art-ci; fi
+printf 'no\n' | avdmanager create avd --name "$avd" --package 'system-images;android-34;google_apis;x86_64' --device pixel_6
+sed -i -E '/^hw\.(cpu\.ncore|ramSize)=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+printf '\nhw.cpu.ncore=2\nhw.ramSize=3072\n' >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+
+finish() {
+  local status=$?
+  if ((status != 0)); then
+    echo 'Sanitized emulator progress:'
+    grep -Ei 'panic|clocksource|watchdog|could not|failed to|surfaceflinger|started service .adbd' "$lab/emulator.log" |
+      grep -viE 'pubkey|serialno|auth.*token' | tail -22 || true
+  fi
+  if [[ -n "${emulator_pid:-}" ]]; then kill "$emulator_pid" 2>/dev/null || true; fi
+}
+trap finish EXIT
+adb start-server
+emulator -avd "$avd" -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-audio -no-snapshot-load -show-kernel >"$lab/emulator.log" 2>&1 &
+emulator_pid=$!
+serial=emulator-5554
+ready=no
+for ((i=0;i<100;i++)); do
+  kill -0 "$emulator_pid"
+  boot=$(timeout 8 adb -s "$serial" shell -n getprop sys.boot_completed </dev/null 2>/dev/null | tr -d '\r' || true)
+  if [[ "$boot" == 1 ]] && timeout 12 adb -s "$serial" shell -n cmd package path com.android.shell | grep -q '^package:'; then
+    ready=yes
+    break
+  fi
+  sleep 5
+done
+[[ "$ready" == yes ]]
+[[ "$(adb -s "$serial" shell -n getprop ro.build.version.sdk | tr -d '\r')" == 34 ]]
+[[ "$(adb -s "$serial" emu avd name | sed -n '1{s/\r//;p;}')" == "$avd" ]]
+echo 'Boot complete: Android 14, working PackageManager, expected disposable AVD.'
+
+fixture="$lab/fixture"
+mkdir -p "$fixture/classes" "$fixture/dex"
+cd "$fixture"
+bt="$ANDROID_HOME/build-tools/34.0.0"
+jar="$ANDROID_HOME/platforms/android-34/android.jar"
+cat > AndroidManifest.xml <<'EOF'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.androbolic.acceptance" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+    <application android:label="Androbolic Test App" android:allowBackup="false">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+    </application>
+</manifest>
+EOF
+cat > MainActivity.java <<'EOF'
+package org.androbolic.acceptance;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.widget.TextView;
+
+public final class MainActivity extends Activity {
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        TextView label = new TextView(this);
+        label.setText("Androbolic acceptance fixture");
+        setContentView(label);
+    }
+}
+EOF
+javac --release 8 -cp "$jar" -d classes MainActivity.java
+"$bt/d8" --min-api 26 --lib "$jar" --output dex classes/org/androbolic/acceptance/MainActivity.class
+"$bt/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
+(cd dex && "$bt/aapt" add ../unsigned.apk classes.dex)
+"$bt/zipalign" -f 4 unsigned.apk aligned.apk
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable acceptance/' -keyout key.pem -out cert.pem 2>/dev/null
+openssl pkcs8 -topk8 -nocrypt -in key.pem -outform DER -out key.pk8
+"$bt/apksigner" sign --key key.pk8 --cert cert.pem --out fixture.apk aligned.apk
+"$bt/apksigner" verify fixture.apk
+timeout 90 adb -s "$serial" install --no-incremental --no-streaming fixture.apk
+
+mkdir "$lab/empty-start"
+cd "$lab/empty-start"
+python3 -u "$harness" "$public_link" "$ACCEPTANCE_MODE" "$avd"
