@@ -169,9 +169,15 @@ def quarantine(choice, lab):
         invoke("adb", "-s", SERIAL, "push", str(file), f"{DOWNLOAD}/{probe_name}")
         response = shell(helper, "rename", "downloads", probe_name, "quarantine", probe_receipt, check=False)
         print("Native move probe:", response.returncode, response.stdout.strip())
-        if response.stdout.strip() == "AQ1 MOVED":
-            response = shell(helper, "rename", "quarantine", probe_receipt, "downloads", probe_name, check=False)
-            print("Native rollback probe:", response.returncode, response.stdout.strip())
+        if response.stdout.strip() == "AQ1 ERROR UNSUPPORTED":
+            probe_stamp = shell(helper, "stamp", "downloads", probe_name).stdout.split()
+            probe = shell(helper, "copy", "downloads", probe_name, "quarantine", probe_receipt,
+                          *probe_stamp[2:], check=False)
+            print("Native exclusive-copy probe:", probe.returncode, probe.stdout.strip())
+            if probe.stdout.startswith("AQ1 STAMP "):
+                removed = shell(helper, "remove-copy", "downloads", probe_name, "quarantine", probe_receipt,
+                                *probe_stamp[2:], *probe.stdout.split()[2:], check=False)
+                print("Native guarded-removal probe:", removed.returncode, removed.stdout.strip())
         recovery = cli("quarantine-rollback", choice, receipt)
         print("Published CLI rollback diagnostics:", recovery["status"])
     assert moved["status"] == "quarantined" and moved["reclaimed_bytes"] == 0

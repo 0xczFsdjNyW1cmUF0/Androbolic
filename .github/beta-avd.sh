@@ -7,7 +7,7 @@ export ANDROID_AVD_HOME="$lab/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 export ANDROID_SDK_ROOT="${ANDROID_HOME:?Runner Android SDK is required}"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-public_link=https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/839eb8af7052ffc2ad0ef9e7eb01cb373d765f14/AGENTS.md
+public_link=https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/ee43fec37e0ca437b05786e08f6bfc89538b1382/AGENTS.md
 
 test -c /dev/kvm
 sudo chown root:"$(id -gn)" /dev/kvm
