@@ -2,6 +2,12 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
+## 0.1.0-beta.3
+
+- After an ADB disconnect, retrying quarantine rollback resumes a partial copy or reconciles two verified copies.
+- Rollback verifies the restored original before removing a leftover `.retired-*` file and its directory. The operation closes once the cleanup is verified.
+- If a copy cannot be identified safely, Androbolic preserves it for manual review. Keep the verified local backup until recovery is complete.
+
 ## 0.1.0-beta.2
 
 - Fixed the Android Downloads backup and quarantine helper verification when the shell closes extra file descriptors. Helper installation now sends smaller requests over the selected ADB transport. Verified helpers are published atomically without hard links or replacing an existing file.

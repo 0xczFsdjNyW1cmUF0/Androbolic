@@ -6,7 +6,7 @@
 
 Androbolic helps you clean up and tune an older Android phone, tablet, TV, streaming box or aftermarket head unit from your computer. Disable an app you no longer use, deal with crowded Downloads, or try a targeted system adjustment. Measure the same everyday task before and after, then keep the change or restore the original state.
 
-**Current stage:** [beta for compatibility testing](CHANGELOG.md). This build has been exercised on simulated devices. Supported hardware and repeatable performance gains are still to be verified. Check your local version with `python3 start.py --version` or `py -3 start.py --version` on Windows.
+**Current beta:** [0.1.0-beta.3](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.3). This update makes file quarantine recovery more reliable after an ADB disconnect. Recovery has been tested on an Android 14 emulator. Compatibility and repeatable speed gains on physical hardware still need verification. Check your local version with `python3 start.py --version` or `py -3 start.py --version` on Windows.
 
 **First run.** Send the launch link to an AI assistant that can open the repository and run commands on your computer. It prepares the tools and shows a numbered list of devices.
 
@@ -36,7 +36,7 @@ Works from Windows, macOS and Linux, without an Android app or root access. [Con
 | **Review factory apps and ads** | With reviewed evidence for the exact firmware and package, disable an optional factory app or a dedicated ad package for the primary user. [Factory cleanup and group recovery](docs/maintenance.md#apply-and-restore-a-group) |
 | **Measure the effect and undo it** | Compare repeated timings for one task and record which functions still work. Androbolic can restore the app's original enabled state and record the result of a repeat measurement. |
 | **Inspect system load and trial a change** | Read performance, kernel and ART data. Experimental trials include animation, background apps, cached-app freezing, strict Private DNS and compatible kernel settings. Each action has its own recovery record. |
-| **Quarantine a file from Downloads** | Save a verified copy to your computer. With a local Android NDK, Androbolic prepares the matching helper automatically, then moves the selected file after approval. [Storage guide](docs/maintenance.md#review-downloads-and-save-a-verified-copy) |
+| **Quarantine a file from Downloads** | Save a verified copy to your computer. With a local Android NDK, Androbolic prepares the matching helper automatically, then moves the selected file after approval. If the connection drops, reconnect to the same device and retry rollback. Keep the local backup until recovery is complete. [Storage guide](docs/maintenance.md#review-downloads-and-save-a-verified-copy) |
 | **Try ART compilation in a disposable emulator** | Compile one test app on Android 14–16 and restore the whole saved emulator snapshot. On ordinary Android devices, ART inspection is read-only. [ART trial](docs/maintenance.md#rehearse-art-on-a-disposable-emulator) |
 
 **Try the full sequence offline.** Run `python3 start.py lab` or `py -3 start.py lab` on Windows. The lab tests ad and OEM package changes, Private DNS, ART, cached apps, memory and I/O in a synthetic batch with reverse recovery. It also rehearses file quarantine and restoration. [Run the lab](docs/maintenance.md#run-the-batch-lab) · [Roadmap](docs/landscape.md)
