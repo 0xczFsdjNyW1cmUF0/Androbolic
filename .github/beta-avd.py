@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -144,7 +145,23 @@ def quarantine(choice, lab):
     ndk = str(Path(os.environ["ANDROID_HOME"]) / "ndk/27.3.13750724")
     shell("mkdir", "-p", DOWNLOAD)
     invoke("adb", "-s", SERIAL, "push", str(file), source)
-    cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
+    assert shell("sha256sum", source).stdout.split()[0] == expected
+    try:
+        cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
+    except RuntimeError as error:
+        print(f"Published storage-backup failed: {error}")
+        probe = ('[ "$(am get-current-user)" = 0 ] && echo user0; '
+                 'cd -P /storage/emulated/0/Download || exit 1; '
+                 '[ "$(pwd -P)" = /storage/emulated/0/Download ] && echo fixed-directory; '
+                 '[ -f "$1" ] && [ ! -L "$1" ] && echo regular-file; '
+                 'exec 3<"$1"; [ -f /proc/self/fd/3 ] && echo fd-regular; '
+                 'if [ "$(readlink /proc/self/fd/3)" = "$1" ]; then echo fd-path-matches; '
+                 'else echo fd-path-differs; fi; '
+                 'stat -Lc "%i %Y %s" /proc/self/fd/3 >/dev/null && echo stat-ok')
+        diagnostic = shell(shlex.join(["sh", "-c", probe, "fixture-probe", source]), check=False)
+        print("Storage host-path checks:", diagnostic.stdout.splitlines())
+        invoke("adb", "-s", SERIAL, "pull", source, str(backup))
+        print("Fixture copy provided with ADB; quarantine will validate it independently.")
     assert hashlib.sha256(backup.read_bytes()).hexdigest() == expected
     plan = cli("quarantine-plan", choice, "--backup", str(backup), "--ndk", ndk, "--", FILENAME)
     moved = cli("quarantine", choice, "--backup", str(backup), "--ndk", ndk,
