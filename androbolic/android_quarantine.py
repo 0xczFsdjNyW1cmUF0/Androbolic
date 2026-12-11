@@ -130,6 +130,44 @@ class AndroidQuarantineBackend:
         seconds, nanos = divmod(stamp.mtime, 1_000_000_000)
         return str(stamp.inode), str(seconds), str(nanos), str(stamp.size), stamp.sha256
 
+    def supports_recovery(self):
+        try:
+            return self._call("recovery-version") == "AQ1 RECOVERY"
+        except CheckupError as error:
+            if str(error) == _ERRORS["AQ1 ERROR UNSAFE"]:
+                return False
+            raise
+
+    def reserve_copy(self, source, destination, expected):
+        before, after = _location(source), _location(destination)
+        if before[0] == after[0]:
+            raise CheckupError("A reservation must cross the fixed quarantine and Downloads directories.")
+        response = self._call("reserve-copy", *before, *after, *self._stamp_args(expected))
+        match = re.fullmatch(r"AQ1 RESERVED ([1-9][0-9]{0,19})", response)
+        if not match or int(match[1]) >= 2**64:
+            raise CheckupError("Could not verify ownership of the new quarantine copy.")
+        return int(match[1])
+
+    def fill_copy(self, source, destination, expected, inode):
+        before, after = _location(source), _location(destination)
+        if before[0] == after[0] or not isinstance(inode, int) or not 0 < inode < 2**64:
+            raise CheckupError("Invalid quarantine copy reservation.")
+        return self._stamp(self._call("fill-copy", *before, *after, *self._stamp_args(expected), str(inode)))
+
+    def finish_retirement(self, source, destination, expected, survivor):
+        before, after = _location(source), _location(destination)
+        if before[0] == after[0]:
+            raise CheckupError("Quarantine retirement requires a verified file in the other directory.")
+        output = self._call("finish-retirement", *before, *after, *self._stamp_args(expected),
+                            *self._stamp_args(survivor))
+        if output != "AQ1 REMOVED":
+            raise CheckupError("Android quarantine could not confirm cleanup of the temporary file.")
+
+    def recovery_clean(self, receipt):
+        if not _RECEIPT.fullmatch(receipt):
+            raise CheckupError("Invalid quarantine receipt.")
+        return self._call("recovery-clean", receipt) == "AQ1 CLEAN"
+
     def copy_noreplace(self, source, destination, expected):
         before, after = _location(source), _location(destination)
         if before[0] == after[0]:
@@ -143,8 +181,13 @@ class AndroidQuarantineBackend:
         before, after = _location(source), _location(destination)
         if before[0] == after[0]:
             raise CheckupError("Quarantine removal requires a verified copy in the other directory.")
-        output = self._call("remove-copy", *before, *after, *self._stamp_args(expected),
-                            *self._stamp_args(survivor))
+        args = (*before, *after, *self._stamp_args(expected), *self._stamp_args(survivor))
+        if self.supports_recovery():
+            if self._call("retire-copy", *args) != "AQ1 RETIRED":
+                raise CheckupError("Android quarantine could not verify the retired file.")
+            self.finish_retirement(source, destination, expected, survivor)
+            return
+        output = self._call("remove-copy", *args)
         if output != "AQ1 REMOVED":
             raise CheckupError("Android quarantine could not confirm removal of the duplicate.")
 

@@ -147,7 +147,7 @@ On Android API 26–36, `quarantine-plan ID --backup LOCAL_COPY -- NAME` builds 
 
 Use the helper on a trusted device where another process cannot modify its contents during execution. Pause activity that writes or replaces the selected Downloads file. A concurrent replacement can make the move uncertain. The journal and local copy support recovery, and a destination collision leaves the existing file in place. Android ABI and storage compatibility remain to be checked on devices. [Native source](../native/) · [Android NDK build guide](https://developer.android.com/ndk/guides/cmake)
 
-Where Android storage rejects an atomic no-replace rename, quarantine creates the other file exclusively, checks its contents and modification time, and records the new file identity before removing the confirmed duplicate. Recovery can leave both files in place if a disconnect prevents verification. Use the existing receipt and keep the verified backup until recovery is complete.
+Where Android storage rejects an atomic no-replace rename, quarantine creates the other file exclusively, checks its contents and modification time, and records the new file identity before removing the confirmed duplicate. If a reply is lost after the copy was reserved, rollback can resume the same file and clear the verified temporary retirement directory. A missing reservation or a replaced file requires manual review; the tool preserves unverified files. Use the existing receipt and keep the verified backup until recovery is complete.
 
 ## Apply and restore a group
 

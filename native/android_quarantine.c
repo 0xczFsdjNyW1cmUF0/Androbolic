@@ -277,18 +277,70 @@ static int open_expected(int dir, const char *name, char *const stamp[5], struct
     return -1;
 }
 
-static int copy_file(const int dirs[2], int from, const char *source, int to, const char *destination,
-                     char *const expected[5]) {
+static int read_exact_bytes(int fd, unsigned char *buffer, size_t count) {
+    while (count != 0) {
+        ssize_t got = read_retry(fd, buffer, count);
+        if (got <= 0) return 0;
+        buffer += got;
+        count -= (size_t)got;
+    }
+    return 1;
+}
+
+static int matching_prefix(int source, int destination, off_t length) {
+    unsigned char first[8192], second[8192];
+    while (length > 0) {
+        size_t count = length < (off_t)sizeof(first) ? (size_t)length : sizeof(first);
+        if (!read_exact_bytes(source, first, count) || !read_exact_bytes(destination, second, count) ||
+            memcmp(first, second, count) != 0) return 0;
+        length -= (off_t)count;
+    }
+    return 1;
+}
+
+static int reserve_copy(const int dirs[2], int from, const char *source, int to, const char *destination,
+                        char *const expected[5]) {
     if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
-    struct stat before, copied, after;
+    struct stat before, file;
     int input = open_expected(dirs[from], source, expected, &before);
     if (input < 0) return report("AQ1 ERROR CHANGED");
+    close(input);
     int output = openat(dirs[to], destination,
                         O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     if (output < 0) return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
+    int ready = fstat(output, &file) == 0 && S_ISREG(file.st_mode) && file.st_size == 0 &&
+                fsync(output) == 0 && fsync(dirs[to]) == 0 &&
+                named_unchanged(dirs[to], destination, &file) &&
+                named_unchanged(dirs[from], source, &before) && roots_unchanged(dirs);
+    close(output);
+    if (!ready) return report("AQ1 ERROR CHANGED");
+    printf("AQ1 RESERVED %ju\n", (uintmax_t)file.st_ino);
+    return 0;
+}
+
+static int copy_file(const int dirs[2], int from, const char *source, int to, const char *destination,
+                     char *const expected[5], const char *reservation) {
+    if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
+    struct stat before, opened, copied, after;
+    int input = open_expected(dirs[from], source, expected, &before);
+    if (input < 0) return report("AQ1 ERROR CHANGED");
+    int flags = O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+    if (!reservation) flags |= O_CREAT | O_EXCL;
+    int output = openat(dirs[to], destination, flags, 0600);
+    if (output < 0) return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
+    char inode[32];
+    int pinned = fstat(output, &opened) == 0 && S_ISREG(opened.st_mode) &&
+                 opened.st_size >= 0 && opened.st_size <= before.st_size;
+    if (pinned && reservation) {
+        snprintf(inode, sizeof(inode), "%ju", (uintmax_t)opened.st_ino);
+        pinned = strcmp(inode, reservation) == 0;
+    }
     struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, before.st_mtim};
     char digest[65];
-    int verified = lseek(input, 0, SEEK_SET) == 0 && feed_hash(input, output, before.st_size) &&
+    int verified = pinned && lseek(input, 0, SEEK_SET) == 0 &&
+                   matching_prefix(input, output, opened.st_size) &&
+                   named_unchanged(dirs[to], destination, &opened) &&
+                   feed_hash(input, output, before.st_size - opened.st_size) &&
                    futimens(output, times) == 0 && fsync(output) == 0 &&
                    fstat(output, &copied) == 0 && copied.st_size == before.st_size &&
                    copied.st_mtim.tv_sec == before.st_mtim.tv_sec &&
@@ -305,13 +357,64 @@ static int copy_file(const int dirs[2], int from, const char *source, int to, co
     return 0;
 }
 
+#define HOLD_SIZE (sizeof(".retired--") + 32 + 1)
+
+static void hold_name(char name[HOLD_SIZE], const char *receipt, int from) {
+    snprintf(name, HOLD_SIZE, ".retired-%s-%d", receipt, from);
+}
+
+static int recovery_clean(int directory, const char *receipt) {
+    for (int scope = 0; scope < 2; ++scope) {
+        struct stat entry;
+        char hold[HOLD_SIZE];
+        hold_name(hold, receipt, scope);
+        if (fstatat(directory, hold, &entry, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
+            return report("AQ1 HOLD PRESENT");
+        }
+    }
+    return report("AQ1 CLEAN");
+}
+
+static int finish_retirement(const int dirs[2], int from, const char *source, int to, const char *destination,
+                             char *const expected[5], char *const survivor[5]) {
+    if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
+    for (size_t field = 1; field < 5; ++field) {
+        if (strcmp(expected[field], survivor[field])) return report("AQ1 ERROR UNSAFE");
+    }
+    char hold[HOLD_SIZE];
+    hold_name(hold, from == 1 ? source : destination, from);
+    int holder = openat(dirs[1], hold, DIR_FLAGS);
+    if (holder < 0) return report(errno == ENOENT ? "AQ1 REMOVED" : "AQ1 ERROR RETAINED");
+    struct stat copy, retired;
+    int other = open_expected(dirs[to], destination, survivor, &copy);
+    int removed = 0;
+    if (other >= 0 && same_directory(dirs[1], hold, holder) && fsync(dirs[to]) == 0 &&
+        named_unchanged(dirs[to], destination, &copy) && roots_unchanged(dirs)) {
+        int held = open_expected(holder, "source", expected, &retired);
+        if (held >= 0) {
+            if (!same_inode(&retired, &copy) && fsync(dirs[from]) == 0 && fsync(holder) == 0 &&
+                named_unchanged(holder, "source", &retired) &&
+                named_unchanged(dirs[to], destination, &copy) &&
+                same_directory(dirs[1], hold, holder) && roots_unchanged(dirs)) {
+                unlinkat(holder, "source", 0);
+            }
+            close(held);
+        }
+        /* rmdir fails closed for an unverified file or any other directory entry. */
+        removed = same_directory(dirs[1], hold, holder) &&
+                  unlinkat(dirs[1], hold, AT_REMOVEDIR) == 0 && fsync(dirs[1]) == 0;
+    }
+    if (other >= 0) close(other);
+    close(holder);
+    return report(removed ? "AQ1 REMOVED" : "AQ1 ERROR RETAINED");
+}
+
 /* A replacement that races the rename remains in the private hold instead
  * of being unlinked. Sync the verified destination before moving the source. */
 static int retire_source(const int dirs[2], int from, const char *source, int to, const char *destination,
-                         const struct stat *before, const struct stat *copy) {
-    const char *receipt = from == 1 ? source : destination;
-    char hold[sizeof(".retired--") + 32 + 1];
-    snprintf(hold, sizeof(hold), ".retired-%s-%d", receipt, from);
+                         const struct stat *before, const struct stat *copy, int defer) {
+    char hold[HOLD_SIZE];
+    hold_name(hold, from == 1 ? source : destination, from);
     if (fsync(dirs[to]) != 0 || !named_unchanged(dirs[to], destination, copy)) {
         return report("AQ1 ERROR FAILED");
     }
@@ -324,12 +427,19 @@ static int retire_source(const int dirs[2], int from, const char *source, int to
     int moved = same_directory(dirs[1], hold, holder) && roots_unchanged(dirs) &&
                 named_unchanged(dirs[from], source, before) &&
                 renameat(dirs[from], source, holder, "source") == 0;
-    int removed = moved && fstatat(holder, "source", &retired, AT_SYMLINK_NOFOLLOW) == 0 &&
-                  same_file(before, &retired) && named_unchanged(dirs[to], destination, copy) &&
-                  same_directory(dirs[1], hold, holder) && roots_unchanged(dirs) &&
-                  fsync(dirs[from]) == 0 && fsync(holder) == 0 && unlinkat(holder, "source", 0) == 0;
+    int verified = moved && fstatat(holder, "source", &retired, AT_SYMLINK_NOFOLLOW) == 0 &&
+                   same_file(before, &retired) && named_unchanged(dirs[to], destination, copy) &&
+                   same_directory(dirs[1], hold, holder) && roots_unchanged(dirs) &&
+                   fsync(dirs[from]) == 0 && fsync(holder) == 0 && fsync(dirs[1]) == 0;
+    if (verified && defer) {
+        close(holder);
+        return report("AQ1 RETIRED");
+    }
+    int removed = verified && unlinkat(holder, "source", 0) == 0;
     if (removed || !moved) {
-        if (same_directory(dirs[1], hold, holder)) unlinkat(dirs[1], hold, AT_REMOVEDIR);
+        int cleared = same_directory(dirs[1], hold, holder) &&
+                      unlinkat(dirs[1], hold, AT_REMOVEDIR) == 0 && fsync(dirs[1]) == 0;
+        removed = removed && cleared;
     }
     close(holder);
     if (removed) return report("AQ1 REMOVED");
@@ -337,7 +447,7 @@ static int retire_source(const int dirs[2], int from, const char *source, int to
 }
 
 static int remove_copy(const int dirs[2], int from, const char *source, int to, const char *destination,
-                       char *const expected[5], char *const survivor[5]) {
+                       char *const expected[5], char *const survivor[5], int defer) {
     if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
     for (size_t field = 1; field < 5; ++field) {
         if (strcmp(expected[field], survivor[field])) return report("AQ1 ERROR UNSAFE");
@@ -349,7 +459,7 @@ static int remove_copy(const int dirs[2], int from, const char *source, int to, 
     int verified = other >= 0 && !same_inode(&before, &copy) && roots_unchanged(dirs) &&
                    named_unchanged(dirs[to], destination, &copy) &&
                    named_unchanged(dirs[from], source, &before);
-    int result = verified ? retire_source(dirs, from, source, to, destination, &before, &copy)
+    int result = verified ? retire_source(dirs, from, source, to, destination, &before, &copy, defer)
                           : report("AQ1 ERROR CHANGED");
     close(input);
     if (other >= 0) close(other);
@@ -393,17 +503,23 @@ static int publish_helper(const char *session, const char *checksum) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "version") == 0) return report("AQ1 READY");
+    if (argc == 2 && strcmp(argv[1], "recovery-version") == 0) return report("AQ1 RECOVERY");
     if (argc == 4 && strcmp(argv[1], "publish") == 0) return publish_helper(argv[2], argv[3]);
     int prepare = argc == 2 && strcmp(argv[1], "prepare") == 0;
     int stamp = argc == 4 && strcmp(argv[1], "stamp") == 0;
     int rename = argc == 6 && strcmp(argv[1], "rename") == 0;
     int copy = argc == 11 && strcmp(argv[1], "copy") == 0;
+    int reserve = argc == 11 && strcmp(argv[1], "reserve-copy") == 0;
+    int fill = argc == 12 && strcmp(argv[1], "fill-copy") == 0;
     int remove = argc == 16 && strcmp(argv[1], "remove-copy") == 0;
-    int transfer = rename || copy || remove;
-    if (!prepare && !stamp && !transfer) return report("AQ1 ERROR UNSAFE");
-    int from = prepare ? -1 : location(argv[2], argv[3]);
+    int retire = argc == 16 && strcmp(argv[1], "retire-copy") == 0;
+    int finish = argc == 16 && strcmp(argv[1], "finish-retirement") == 0;
+    int clean = argc == 3 && strcmp(argv[1], "recovery-clean") == 0 && exact_hex(argv[2], 32);
+    int transfer = rename || copy || reserve || fill || remove || retire || finish;
+    if (!prepare && !clean && !stamp && !transfer) return report("AQ1 ERROR UNSAFE");
+    int from = prepare || clean ? -1 : location(argv[2], argv[3]);
     int to = transfer ? location(argv[4], argv[5]) : -1;
-    if (!prepare && (from < 0 || (transfer && (to < 0 || from == to)))) return report("AQ1 ERROR UNSAFE");
+    if (!prepare && !clean && (from < 0 || (transfer && (to < 0 || from == to)))) return report("AQ1 ERROR UNSAFE");
 
     int root = open_storage();
     if (root < 0) return report("AQ1 ERROR UNSAFE");
@@ -430,7 +546,10 @@ int main(int argc, char **argv) {
     if (downloads.st_dev != quarantine.st_dev) return report("AQ1 ERROR UNSUPPORTED");
     if (prepare) return report(roots_unchanged(dirs) ? "AQ1 PREPARED" : "AQ1 ERROR CHANGED");
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return report("AQ1 ERROR FAILED");
-    if (copy) return copy_file(dirs, from, argv[3], to, argv[5], argv + 6);
-    if (remove) return remove_copy(dirs, from, argv[3], to, argv[5], argv + 6, argv + 11);
+    if (clean) return recovery_clean(dirs[1], argv[2]);
+    if (reserve) return reserve_copy(dirs, from, argv[3], to, argv[5], argv + 6);
+    if (copy || fill) return copy_file(dirs, from, argv[3], to, argv[5], argv + 6, fill ? argv[11] : NULL);
+    if (finish) return finish_retirement(dirs, from, argv[3], to, argv[5], argv + 6, argv + 11);
+    if (remove || retire) return remove_copy(dirs, from, argv[3], to, argv[5], argv + 6, argv + 11, retire);
     return stamp ? print_stamp(dirs, from, argv[3]) : move_file(dirs, from, argv[3], to, argv[5]);
 }
