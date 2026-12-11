@@ -22,15 +22,18 @@ OPEN_FILE = (
     'file="./${1##*/}"\n'
     '[ -f "$file" ] && [ ! -L "$file" ] || exit 1\n'
     'exec 3<"$file"\n'
-    '[ -f /proc/self/fd/3 ] && [ "$(readlink /proc/self/fd/3)" = "$1" ] || exit 1\n'
+    # Android mksh may close fd 3 for external commands. The builtin test
+    # can compare the open inode, regardless of its mount alias.
+    '[ -f /proc/self/fd/3 ] && [ "$file" -ef /proc/self/fd/3 ] && [ ! -L "$file" ] || exit 1\n'
 )
 FILE_STAMP = OPEN_FILE + (
-    'stamp="$(stat -Lc "%i %Y %s" /proc/self/fd/3)" || exit 1\n'
+    'stamp="$(stat -Lc "%i %Y %s" /proc/self/fd/0 <&3)" || exit 1\n'
     'set -- "$@" $stamp\n'
     '[ "$#" = 4 ] && [ "$4" -le 268435456 ] || exit 1\n'
     'digest="$(sha256sum <&3)" || exit 1\n'
-    '[ "$(stat -Lc "%i %Y %s" /proc/self/fd/3)" = "$stamp" ] && '
-    '[ "$(stat -c "%i %Y %s" "$file")" = "$stamp" ] && [ ! -L "$file" ] || exit 1\n'
+    '[ "$(stat -Lc "%i %Y %s" /proc/self/fd/0 <&3)" = "$stamp" ] && '
+    '[ "$(stat -c "%i %Y %s" "$file")" = "$stamp" ] && '
+    '[ "$file" -ef /proc/self/fd/3 ] && [ ! -L "$file" ] || exit 1\n'
     'printf "%s %s\\n" "$stamp" "${digest%% *}"'
 )
 READ_BLOCK = OPEN_FILE + (

@@ -2,7 +2,7 @@
 /* Fixed-path Android quarantine helper. Build this source with the Android NDK.
  * The caller must pin the verified binary, target transport, build and user 0.
  * The prepare command can create only the fixed quarantine directory.
- * AQ_TEST_ROOT is available only for synthetic non-Android host tests.
+ * Test roots are available only for synthetic non-Android host tests.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -16,7 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#if defined(__ANDROID__) && defined(AQ_TEST_ROOT)
+#if defined(__ANDROID__) && (defined(AQ_TEST_ROOT) || defined(AQ_TEST_INSTALL_ROOT))
 #error The test storage root is forbidden in an Android build
 #endif
 #if !defined(SYS_renameat2) && defined(__NR_renameat2)
@@ -34,20 +34,26 @@ static int report(const char *message) {
     return 0;
 }
 
-static int open_storage(void) {
-#ifdef AQ_TEST_ROOT
-    return open(AQ_TEST_ROOT, DIR_FLAGS);
-#else
-    const char *parts[] = {"storage", "emulated", "0"};
-    int current = open("/", DIR_FLAGS);
-    for (size_t i = 0; current >= 0 && i < sizeof(parts) / sizeof(parts[0]); ++i) {
-        int next = openat(current, parts[i], DIR_FLAGS);
+#if !defined(AQ_TEST_ROOT) || !defined(AQ_TEST_INSTALL_ROOT)
+static int open_fixed_root(const char *const *parts, size_t count, int flags) {
+    int current = open("/", flags);
+    for (size_t i = 0; current >= 0 && i < count; ++i) {
+        int next = openat(current, parts[i], flags);
         int error = errno;
         close(current);
         errno = error;
         current = next;
     }
     return current;
+}
+#endif
+
+static int open_storage(void) {
+#ifdef AQ_TEST_ROOT
+    return open(AQ_TEST_ROOT, DIR_FLAGS);
+#else
+    const char *parts[] = {"storage", "emulated", "0"};
+    return open_fixed_root(parts, sizeof(parts) / sizeof(parts[0]), DIR_FLAGS);
 #endif
 }
 
@@ -55,15 +61,17 @@ static int lowercase_hex(unsigned char byte) {
     return (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f');
 }
 
+static int exact_hex(const char *value, size_t length) {
+    if (strlen(value) != length) return 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (!lowercase_hex((unsigned char)value[i])) return 0;
+    }
+    return 1;
+}
+
 static int location(const char *scope, const char *name) {
     size_t size = strlen(name);
-    if (strcmp(scope, "quarantine") == 0) {
-        if (size != 32) return -1;
-        for (size_t i = 0; i < size; ++i) {
-            if (!lowercase_hex((unsigned char)name[i])) return -1;
-        }
-        return 1;
-    }
+    if (strcmp(scope, "quarantine") == 0) return exact_hex(name, 32) ? 1 : -1;
     if (strcmp(scope, "downloads") != 0 || !size || size > 255 || name[0] == '.') return -1;
     for (size_t i = 0; i < size; ++i) {
         unsigned char byte = (unsigned char)name[i];
@@ -239,15 +247,163 @@ static int move_file(const int dirs[2], int from, const char *source, int to, co
 #endif
 }
 
+/* The fallback is split into copy and removal. The caller must commit the
+ * destination's exact stamp before it can request removal of the source. */
+static int named_unchanged(int dir, const char *name, const struct stat *expected) {
+    struct stat named;
+    return fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) == 0 && same_stamp(expected, &named);
+}
+
+static int open_expected(int dir, const char *name, char *const stamp[5], struct stat *saved) {
+    int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    char actual[4][32], digest[65];
+    struct stat after;
+    if (fstat(fd, saved) == 0 && S_ISREG(saved->st_mode) &&
+        saved->st_size >= 0 && saved->st_size <= MAX_FILE_BYTES) {
+        snprintf(actual[0], sizeof(actual[0]), "%ju", (uintmax_t)saved->st_ino);
+        snprintf(actual[1], sizeof(actual[1]), "%jd", (intmax_t)saved->st_mtim.tv_sec);
+        snprintf(actual[2], sizeof(actual[2]), "%ld", saved->st_mtim.tv_nsec);
+        snprintf(actual[3], sizeof(actual[3]), "%ju", (uintmax_t)saved->st_size);
+        if (!strcmp(actual[0], stamp[0]) && !strcmp(actual[1], stamp[1]) &&
+            !strcmp(actual[2], stamp[2]) && !strcmp(actual[3], stamp[3]) &&
+            exact_hex(stamp[4], 64) && file_digest(fd, saved->st_size, digest) &&
+            !strcmp(digest, stamp[4]) && fstat(fd, &after) == 0 && same_stamp(saved, &after) &&
+            named_unchanged(dir, name, saved)) {
+            return fd;
+        }
+    }
+    close(fd);
+    return -1;
+}
+
+static int copy_file(const int dirs[2], int from, const char *source, int to, const char *destination,
+                     char *const expected[5]) {
+    if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
+    struct stat before, copied, after;
+    int input = open_expected(dirs[from], source, expected, &before);
+    if (input < 0) return report("AQ1 ERROR CHANGED");
+    int output = openat(dirs[to], destination,
+                        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (output < 0) return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
+    struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, before.st_mtim};
+    char digest[65];
+    int verified = lseek(input, 0, SEEK_SET) == 0 && feed_hash(input, output, before.st_size) &&
+                   futimens(output, times) == 0 && fsync(output) == 0 &&
+                   fstat(output, &copied) == 0 && copied.st_size == before.st_size &&
+                   copied.st_mtim.tv_sec == before.st_mtim.tv_sec &&
+                   copied.st_mtim.tv_nsec == before.st_mtim.tv_nsec &&
+                   lseek(output, 0, SEEK_SET) == 0 && file_digest(output, copied.st_size, digest) &&
+                   !strcmp(digest, expected[4]) && fstat(output, &after) == 0 && same_stamp(&copied, &after) &&
+                   named_unchanged(dirs[to], destination, &copied) &&
+                   named_unchanged(dirs[from], source, &before) && roots_unchanged(dirs);
+    close(input);
+    close(output);
+    if (!verified) return report("AQ1 ERROR CHANGED");
+    printf("AQ1 STAMP %ju %jd %ld %ju %s\n", (uintmax_t)copied.st_ino, (intmax_t)copied.st_mtim.tv_sec,
+           copied.st_mtim.tv_nsec, (uintmax_t)copied.st_size, digest);
+    return 0;
+}
+
+/* A replacement that races the rename remains in the private hold instead
+ * of being unlinked. Sync the verified destination before moving the source. */
+static int retire_source(const int dirs[2], int from, const char *source, int to, const char *destination,
+                         const struct stat *before, const struct stat *copy) {
+    const char *receipt = from == 1 ? source : destination;
+    char hold[sizeof(".retired--") + 32 + 1];
+    snprintf(hold, sizeof(hold), ".retired-%s-%d", receipt, from);
+    if (fsync(dirs[to]) != 0 || !named_unchanged(dirs[to], destination, copy)) {
+        return report("AQ1 ERROR FAILED");
+    }
+    if (mkdirat(dirs[1], hold, 0700) != 0) {
+        return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
+    }
+    int holder = openat(dirs[1], hold, DIR_FLAGS);
+    if (holder < 0) return report("AQ1 ERROR FAILED");
+    struct stat retired;
+    int moved = same_directory(dirs[1], hold, holder) && roots_unchanged(dirs) &&
+                named_unchanged(dirs[from], source, before) &&
+                renameat(dirs[from], source, holder, "source") == 0;
+    int removed = moved && fstatat(holder, "source", &retired, AT_SYMLINK_NOFOLLOW) == 0 &&
+                  same_file(before, &retired) && named_unchanged(dirs[to], destination, copy) &&
+                  same_directory(dirs[1], hold, holder) && roots_unchanged(dirs) &&
+                  fsync(dirs[from]) == 0 && fsync(holder) == 0 && unlinkat(holder, "source", 0) == 0;
+    if (removed || !moved) {
+        if (same_directory(dirs[1], hold, holder)) unlinkat(dirs[1], hold, AT_REMOVEDIR);
+    }
+    close(holder);
+    if (removed) return report("AQ1 REMOVED");
+    return report(moved ? "AQ1 ERROR RETAINED" : "AQ1 ERROR CHANGED");
+}
+
+static int remove_copy(const int dirs[2], int from, const char *source, int to, const char *destination,
+                       char *const expected[5], char *const survivor[5]) {
+    if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
+    for (size_t field = 1; field < 5; ++field) {
+        if (strcmp(expected[field], survivor[field])) return report("AQ1 ERROR UNSAFE");
+    }
+    struct stat before, copy;
+    int input = open_expected(dirs[from], source, expected, &before);
+    if (input < 0) return report("AQ1 ERROR CHANGED");
+    int other = open_expected(dirs[to], destination, survivor, &copy);
+    int verified = other >= 0 && !same_inode(&before, &copy) && roots_unchanged(dirs) &&
+                   named_unchanged(dirs[to], destination, &copy) &&
+                   named_unchanged(dirs[from], source, &before);
+    int result = verified ? retire_source(dirs, from, source, to, destination, &before, &copy)
+                          : report("AQ1 ERROR CHANGED");
+    close(input);
+    if (other >= 0) close(other);
+    return result;
+}
+
+/* Android's shell cannot hard-link files. Publish the exact staged executable
+ * via renameat2, which leaves an existing destination intact even on collision. */
+static int publish_helper(const char *session, const char *checksum) {
+#ifdef SYS_renameat2
+    if (!exact_hex(session, 32) || !exact_hex(checksum, 64)) return report("AQ1 ERROR UNSAFE");
+    char stage[sizeof(".androbolic-quarantine-") + 32];
+    char name[sizeof("androbolic-quarantine-") + 64];
+    snprintf(stage, sizeof(stage), ".androbolic-quarantine-%s", session);
+    snprintf(name, sizeof(name), "androbolic-quarantine-%s", checksum);
+#ifdef AQ_TEST_INSTALL_ROOT
+    int root = open(AQ_TEST_INSTALL_ROOT, DIR_FLAGS);
+#else
+    const char *parts[] = {"data", "local", "tmp"};
+    int root = open_fixed_root(parts, sizeof(parts) / sizeof(parts[0]), DIR_FLAGS | O_PATH);
+#endif
+    if (root < 0) return report("AQ1 ERROR UNAVAILABLE");
+    int staged = openat(root, stage, DIR_FLAGS);
+    struct stat candidate, executable, published;
+    if (staged < 0 || fstatat(staged, name, &candidate, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(candidate.st_mode) || (candidate.st_mode & 0777) != 0500 ||
+        stat("/proc/self/exe", &executable) != 0 || !same_file(&candidate, &executable)) {
+        return report("AQ1 ERROR UNSAFE");
+    }
+    if (syscall(SYS_renameat2, staged, name, root, name, (unsigned int)RENAME_NOREPLACE) != 0) {
+        return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
+    }
+    return report(fstatat(root, name, &published, AT_SYMLINK_NOFOLLOW) == 0 &&
+                  same_file(&candidate, &published) ? "AQ1 PUBLISHED" : "AQ1 ERROR CHANGED");
+#else
+    (void)session;
+    (void)checksum;
+    return report("AQ1 ERROR UNSUPPORTED");
+#endif
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "version") == 0) return report("AQ1 READY");
+    if (argc == 4 && strcmp(argv[1], "publish") == 0) return publish_helper(argv[2], argv[3]);
     int prepare = argc == 2 && strcmp(argv[1], "prepare") == 0;
     int stamp = argc == 4 && strcmp(argv[1], "stamp") == 0;
     int rename = argc == 6 && strcmp(argv[1], "rename") == 0;
-    if (!prepare && !stamp && !rename) return report("AQ1 ERROR UNSAFE");
+    int copy = argc == 11 && strcmp(argv[1], "copy") == 0;
+    int remove = argc == 16 && strcmp(argv[1], "remove-copy") == 0;
+    int transfer = rename || copy || remove;
+    if (!prepare && !stamp && !transfer) return report("AQ1 ERROR UNSAFE");
     int from = prepare ? -1 : location(argv[2], argv[3]);
-    int to = rename ? location(argv[4], argv[5]) : -1;
-    if (!prepare && (from < 0 || (rename && (to < 0 || from == to)))) return report("AQ1 ERROR UNSAFE");
+    int to = transfer ? location(argv[4], argv[5]) : -1;
+    if (!prepare && (from < 0 || (transfer && (to < 0 || from == to)))) return report("AQ1 ERROR UNSAFE");
 
     int root = open_storage();
     if (root < 0) return report("AQ1 ERROR UNSAFE");
@@ -274,5 +430,7 @@ int main(int argc, char **argv) {
     if (downloads.st_dev != quarantine.st_dev) return report("AQ1 ERROR UNSUPPORTED");
     if (prepare) return report(roots_unchanged(dirs) ? "AQ1 PREPARED" : "AQ1 ERROR CHANGED");
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return report("AQ1 ERROR FAILED");
+    if (copy) return copy_file(dirs, from, argv[3], to, argv[5], argv + 6);
+    if (remove) return remove_copy(dirs, from, argv[3], to, argv[5], argv + 6, argv + 11);
     return stamp ? print_stamp(dirs, from, argv[3]) : move_file(dirs, from, argv[3], to, argv[5]);
 }

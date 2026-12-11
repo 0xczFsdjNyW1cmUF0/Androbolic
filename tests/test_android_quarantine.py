@@ -165,6 +165,39 @@ class NativeQuarantineFixtureTests(unittest.TestCase):
             self.assertEqual(invoke("rename", "quarantine", receipt, "downloads", document.name), "AQ1 MOVED")
             self.assertEqual(document.read_bytes(), data)
 
+            # Older emulated storage uses an exclusive copy, then a separately
+            # verified removal. An existing file or wrong stamp must survive.
+            expected = invoke("stamp", "downloads", document.name).split()[2:]
+            target.write_bytes(b"independent target")
+            self.assertEqual(invoke("copy", "downloads", document.name, "quarantine", receipt, *expected),
+                             "AQ1 ERROR COLLISION")
+            self.assertEqual(target.read_bytes(), b"independent target")
+            target.unlink()
+            result = invoke("copy", "downloads", document.name, "quarantine", receipt, *expected)
+            self.assertTrue(result.startswith("AQ1 STAMP "), result)
+            copied = result.split()[2:]
+            self.assertNotEqual(copied[0], expected[0])
+            self.assertEqual(copied[1:], expected[1:])
+            self.assertEqual((document.read_bytes(), target.read_bytes()), (data, data))
+            wrong = copied[:-1] + ["0" * 64]
+            self.assertEqual(invoke("remove-copy", "downloads", document.name, "quarantine", receipt,
+                                    *expected, *wrong), "AQ1 ERROR UNSAFE")
+            hold = quarantine / f".retired-{receipt}-0"
+            hold.mkdir()
+            self.assertEqual(invoke("remove-copy", "downloads", document.name, "quarantine", receipt,
+                                    *expected, *copied), "AQ1 ERROR COLLISION")
+            self.assertEqual((document.read_bytes(), target.read_bytes()), (data, data))
+            hold.rmdir()
+            self.assertEqual(invoke("remove-copy", "downloads", document.name, "quarantine", receipt,
+                                    *expected, *copied), "AQ1 REMOVED")
+            self.assertFalse(document.exists())
+            reverse = invoke("copy", "quarantine", receipt, "downloads", document.name, *copied)
+            self.assertTrue(reverse.startswith("AQ1 STAMP "), reverse)
+            self.assertEqual(invoke("remove-copy", "quarantine", receipt, "downloads", document.name,
+                                    *copied, *reverse.split()[2:]), "AQ1 REMOVED")
+            self.assertEqual(document.read_bytes(), data)
+            self.assertFalse(target.exists())
+
             symlink = downloads / "symlink.bin"
             symlink.symlink_to(document)
             self.assertEqual(invoke("stamp", "downloads", symlink.name), "AQ1 ERROR UNSAFE")

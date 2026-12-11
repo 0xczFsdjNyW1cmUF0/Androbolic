@@ -51,6 +51,44 @@ class QuarantineTests(unittest.TestCase):
         self.assertEqual(self.backend.read(self.source), b"original sample")
         self.assertIsNone(self.workflow.active())
 
+    def test_copy_fallback_records_new_inode_before_removal_and_restores_bytes(self):
+        from dataclasses import replace
+        from quarantine import Quarantine
+
+        # The real Android adapter will raise the same typed error for AQ1 UNSUPPORTED.
+        from quarantine import UnsupportedRename
+
+        def unsupported(*_):
+            raise UnsupportedRename("emulated filesystem")
+
+        def copy(source, destination, expected):
+            self.assertEqual(self.backend.stamp(source), expected)
+            self.backend.put(destination, self.backend.read(source))
+            observed, contents = self.backend._files[destination]
+            observed = replace(observed, mtime=expected.mtime)
+            self.backend._files[destination] = observed, contents
+            return observed
+
+        def remove(source, destination, expected, survivor):
+            self.assertEqual(self.backend.stamp(source), expected)
+            self.assertEqual(self.backend.stamp(destination), survivor)
+            with closing(sqlite3.connect(self.journal)) as connection:
+                column = "restored_stamp" if destination == self.source else "quarantine_stamp"
+                self.assertIsNotNone(connection.execute(f"SELECT {column} FROM quarantine_copy").fetchone()[0])
+            del self.backend._files[source]
+
+        self.backend.rename_noreplace = unsupported
+        self.backend.copy_noreplace = copy
+        self.backend.remove_verified_copy = remove
+        before = self.backend.stamp(self.source)
+        result = self.apply()
+        self.assertEqual(result["status"], "quarantined")
+        self.assertIsNone(self.backend.stamp(self.source))
+        self.assertEqual(Quarantine(self.backend, self.journal).rollback(result["receipt_id"])["status"], "restored")
+        self.assertEqual(self.backend.read(self.source), b"original sample")
+        self.assertNotEqual(self.backend.stamp(self.source).inode, before.inode)
+        self.assertEqual(self.backend.stamp(self.source).mtime, before.mtime)
+
     def test_requires_exact_latest_inventory_same_device_and_valid_local_copy(self):
         from quarantine import Identity
 
