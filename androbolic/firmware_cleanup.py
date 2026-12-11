@@ -3,13 +3,13 @@
 import re
 from pathlib import PurePosixPath
 
-import cleanup
-import debloat
-from adb_tools import CheckupError, TransportError
-from android_roles import role_holders
-from background_trial import _dedicated_uid
-from batch_journal import ChangeRejected
-from firmware_profiles import _valid_identity, evaluate_profile
+from . import cleanup
+from . import debloat
+from .adb_tools import CheckupError, TransportError
+from .android_roles import role_holders
+from .background_trial import _dedicated_uid
+from .batch_journal import ChangeRejected
+from .firmware_profiles import _valid_identity, evaluate_profile
 
 
 _KEY_PREFIX = "firmware:"

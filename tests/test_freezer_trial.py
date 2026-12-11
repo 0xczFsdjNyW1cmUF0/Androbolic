@@ -1,7 +1,7 @@
 import unittest
 
-from adb_tools import CheckupError, TransportError
-from freezer_trial import PreconditionChanged, archive_reason, matches, observe_runtime, prepare, write
+from androbolic.adb_tools import CheckupError, TransportError
+from androbolic.freezer_trial import PreconditionChanged, archive_reason, matches, observe_runtime, prepare, write
 
 
 class FixtureDevice:

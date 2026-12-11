@@ -2,8 +2,8 @@
 
 import re
 
-from adb_tools import CheckupError
-from debloat import PACKAGE_LINE, PROTECTED_NAMES, PROTECTED_PREFIXES
+from .adb_tools import CheckupError
+from .debloat import PACKAGE_LINE, PROTECTED_NAMES, PROTECTED_PREFIXES
 
 
 _REQUEST_FIELDS = {

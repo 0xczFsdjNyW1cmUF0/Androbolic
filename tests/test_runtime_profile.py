@@ -1,8 +1,8 @@
 import json
 import unittest
 
-from adb_tools import CheckupError, TransportError
-from runtime_profile import profile
+from androbolic.adb_tools import CheckupError, TransportError
+from androbolic.runtime_profile import profile
 
 
 PACKAGE = "org.example.reader"

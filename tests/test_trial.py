@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import start
+from androbolic import start
 from test_cleanup import Android, PACKAGE, cli
 
 

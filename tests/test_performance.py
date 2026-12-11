@@ -1,7 +1,7 @@
 import importlib.util
 import unittest
 
-from adb_tools import CheckupError, TransportError
+from androbolic.adb_tools import CheckupError, TransportError
 
 
 class FixtureDevice:
@@ -20,8 +20,8 @@ class FixtureDevice:
 
 class PerformanceTests(unittest.TestCase):
     def diagnose(self, device, symptom=None):
-        self.assertIsNotNone(importlib.util.find_spec("performance"), "Diagnostic module is missing")
-        from performance import diagnose
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.performance"), "Diagnostic module is missing")
+        from androbolic.performance import diagnose
 
         return diagnose(device.shell, device.api, symptom)
 
@@ -118,7 +118,7 @@ def kernel_batch(*records, cpu_status="observed", zram_status="observed"):
 
 class KernelProfileTests(unittest.TestCase):
     def profile(self, batch, **outputs):
-        from performance import kernel_profile
+        from androbolic.performance import kernel_profile
 
         reads = {
             ("uname", "-r"): outputs.get("release", "5.10.210-android12-9"),

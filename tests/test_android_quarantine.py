@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from adb_tools import CheckupError
-from quarantine import Identity, QUARANTINE_ROOT, Quarantine, Stamp, SyntheticBackend
-from storage_backup import DOWNLOADS, source_file
+from androbolic.adb_tools import CheckupError
+from androbolic.quarantine import Identity, QUARANTINE_ROOT, Quarantine, Stamp, SyntheticBackend
+from androbolic.storage_backup import DOWNLOADS, source_file
 
 
 class HelperFixture:
@@ -40,8 +40,8 @@ class HelperFixture:
 
 class AndroidQuarantineTests(unittest.TestCase):
     def backend(self, identity, invoke):
-        self.assertIsNotNone(importlib.util.find_spec("android_quarantine"), "Android quarantine adapter is missing")
-        from android_quarantine import AndroidQuarantineBackend
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.android_quarantine"), "Android quarantine adapter is missing")
+        from androbolic.android_quarantine import AndroidQuarantineBackend
 
         return AndroidQuarantineBackend(read_identity=identity, verified_helper=invoke)
 

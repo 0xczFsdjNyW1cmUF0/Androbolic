@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from adb_tools import CheckupError
-from storage_inventory import _SCAN
+from androbolic.adb_tools import CheckupError
+from androbolic.storage_inventory import _SCAN
 from test_cleanup import Android, cli
 from test_firmware_profiles import IDENTITY, PACKAGE, reviewed_profile
 from test_storage_backup import Fixture, CONTENTS

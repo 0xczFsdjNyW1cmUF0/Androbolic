@@ -2,13 +2,13 @@ import importlib
 import importlib.util
 import unittest
 
-from checkup import CheckupError
+from androbolic.checkup import CheckupError
 
 
 class AndroidBatchTests(unittest.TestCase):
     def module(self):
-        self.assertIsNotNone(importlib.util.find_spec("batch"), "version batch CLI is missing")
-        return importlib.import_module("batch")
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.batch"), "version batch CLI is missing")
+        return importlib.import_module("androbolic.batch")
 
     def test_explicit_matrix_covers_android_7_through_17(self):
         tool = self.module()

@@ -4,7 +4,7 @@
 
 See the [version-specific optimisation scenarios](landscape.md#version-specific-scenarios) for planned profiles and hardware checks.
 
-The [version matrix](../android-batches.json) has a plan for each Android API level from 24 to 37. Inspection reads the device profile, resource readings and package inventory. The plan also lists topics for further investigation on that Android version. [Full catalogue](feature-catalogue.md)
+The [version matrix](../androbolic/android-batches.json) has a plan for each Android API level from 24 to 37. Inspection reads the device profile, resource readings and package inventory. The plan also lists topics for further investigation on that Android version. [Full catalogue](feature-catalogue.md)
 
 ~~~text
 python3 batch.py inspect

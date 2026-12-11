@@ -7,9 +7,9 @@ import sys
 import time
 from statistics import median
 
-import checkup
-import cleanup
-from adb_tools import CheckupError
+from . import checkup
+from . import cleanup
+from .adb_tools import CheckupError
 
 
 PHASES = ("before", "control", "after", "restored")
@@ -291,9 +291,9 @@ def report(before, after, *, control=None, restored=None, include_device_profile
 
 
 def demo():
-    import batch
-    import quarantine
-    from simulator import simulate_app_cleanup, simulate_system_trial
+    from . import batch
+    from . import quarantine
+    from .simulator import simulate_app_cleanup, simulate_system_trial
 
     cleanup_example = batch.simulate_batch(24, False)
     example = {"schema_version": 1, "synthetic": True, "task": "home", "mode": "manual",

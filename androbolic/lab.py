@@ -4,11 +4,11 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import optimization_lab
-import privacy_lab
-import quarantine
-from adb_tools import CheckupError, TransportError
-from batch_journal import BatchJournal, ChangeRejected, _equal
+from . import optimization_lab
+from . import privacy_lab
+from . import quarantine
+from .adb_tools import CheckupError, TransportError
+from .batch_journal import BatchJournal, ChangeRejected, _equal
 
 
 _PRIVACY_REQUESTS = [

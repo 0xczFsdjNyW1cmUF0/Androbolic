@@ -15,8 +15,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from adb_tools import CheckupError
-from storage_backup import DOWNLOADS, MAX_BACKUP_BYTES, source_file
+from .adb_tools import CheckupError
+from .storage_backup import DOWNLOADS, MAX_BACKUP_BYTES, source_file
 
 
 QUARANTINE_ROOT = f"{DOWNLOADS.rsplit('/', 1)[0]}/.androbolic-quarantine"

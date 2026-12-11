@@ -1,7 +1,7 @@
 import unittest
 
-from adb_tools import CheckupError, TransportError
-from private_dns_trial import PreconditionChanged, archive_reason, matches, prepare, write
+from androbolic.adb_tools import CheckupError, TransportError
+from androbolic.private_dns_trial import PreconditionChanged, archive_reason, matches, prepare, write
 
 
 OLD = "Original.example.test"

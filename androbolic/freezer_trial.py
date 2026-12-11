@@ -1,7 +1,7 @@
 """Reversible experimental cached-app freezer override through Android Settings."""
 
-from adb_tools import CheckupError
-from runtime_profile import _freezer_observation, _read
+from .adb_tools import CheckupError
+from .runtime_profile import _freezer_observation, _read
 
 
 SETTING = "cached_apps_freezer"

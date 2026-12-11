@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from checkup import CheckupError
+from .checkup import CheckupError
 
 
 class DemoDevice:
@@ -101,7 +101,7 @@ class DemoDevice:
 
 
 def simulate_app_cleanup():
-    import cleanup
+    from . import cleanup
 
     android = DemoDevice(False)
     device = cleanup.Device(android, ("virtual-demo", "1"))
@@ -118,7 +118,7 @@ def simulate_app_cleanup():
 
 
 def simulate_system_trial():
-    import cleanup
+    from . import cleanup
 
     android = DemoDevice(False)
     device = cleanup.Device(android, ("virtual-demo", "1"))

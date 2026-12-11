@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from checkup import CheckupError
+from androbolic.checkup import CheckupError
 
 
 EGG = "com.android.egg"
@@ -86,8 +86,8 @@ class DebloatTests(unittest.TestCase):
             self.assertEqual(adb.state, 0)
 
     def module(self):
-        self.assertIsNotNone(importlib.util.find_spec("debloat"), "debloat CLI is missing")
-        return importlib.import_module("debloat")
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.debloat"), "debloat CLI is missing")
+        return importlib.import_module("androbolic.debloat")
 
     def test_inventory_leaves_vendor_ads_for_review_and_does_not_target_radio(self):
         adb = FakeAdb()

@@ -36,8 +36,8 @@ class KernelCliTests(unittest.TestCase):
                     "--samples-ms", 800, 810, 820, 830, 840)
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 command("governor-plan", choice, "policy0", "ondemand")
-            with patch("kernel_trial.prepare", prepare), patch("kernel_trial.write", write), patch(
-                "kernel_trial.matches", matches,
+            with patch("androbolic.kernel_trial.prepare", prepare), patch("androbolic.kernel_trial.write", write), patch(
+                "androbolic.kernel_trial.matches", matches,
             ):
                 plan = command("governor-plan", choice, "policy0", "ondemand", "--trial", baseline)
                 self.assertEqual(state, "schedutil")

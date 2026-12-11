@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import start
-from adb_tools import TransportError
+from androbolic import start
+from androbolic.adb_tools import TransportError
 
 
 PACKAGE = "org.example.game"

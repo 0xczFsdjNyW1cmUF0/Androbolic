@@ -3,6 +3,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,30 @@ class LabCliTests(unittest.TestCase):
         version = (ROOT / "VERSION").read_text(encoding="ascii").strip()
         self.assertRegex(version, r"^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[1-9][0-9]*)?$")
         self.assertEqual(self.run_cli("--version").strip(), f"Androbolic {version}")
+
+    def test_resource_paths_survive_the_package_layout(self):
+        from androbolic import batch, features, quarantine_provision
+
+        self.assertEqual(batch.MATRIX, ROOT / "androbolic" / "android-batches.json")
+        self.assertEqual(features.CATALOG, ROOT / "androbolic" / "features.json")
+        self.assertEqual(quarantine_provision._SOURCE, ROOT / "native" / "android_quarantine.c")
+        self.assertTrue(quarantine_provision._SOURCE.is_file())
+
+    def test_root_entry_points_work_from_another_directory(self):
+        probes = (
+            ("start.py", "--version"),
+            ("batch.py", "plan", "--api-level", "37"),
+            ("checkup.py", "--help"),
+            ("debloat.py", "simulate", "--launcher-failure"),
+            ("features.py", "catalog"),
+        )
+        with TemporaryDirectory() as work:
+            for script, *args in probes:
+                with self.subTest(script=script):
+                    output = subprocess.check_output(
+                        [sys.executable, "-B", str(ROOT / script), *args], cwd=work, text=True,
+                    )
+                    self.assertTrue(output.strip())
 
     def test_full_simulated_workflow_has_ordered_recovery_and_quarantine(self):
         result = json.loads(self.run_cli("lab"))

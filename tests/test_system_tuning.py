@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from adb_tools import CheckupError, TransportError
+from androbolic.adb_tools import CheckupError, TransportError
 from test_cleanup import Android, cli
 
 

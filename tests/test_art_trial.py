@@ -6,8 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from adb_tools import CheckupError, TransportError
-import art_trial
+from androbolic.adb_tools import CheckupError, TransportError
+from androbolic import art_trial
 
 
 PACKAGE = "org.example.reader"
@@ -113,8 +113,8 @@ class ArtTrialTests(unittest.TestCase):
 
                         yield Connection()
 
-                with patch("art_trial.Path.home", return_value=home), \
-                        patch("art_trial.socket.create_connection", side_effect=connect):
+                with patch("androbolic.art_trial.Path.home", return_value=home), \
+                        patch("androbolic.art_trial.socket.create_connection", side_effect=connect):
                     if avd == AVD:
                         with art_trial.emulator_console(5554, AVD) as snapshot:
                             snapshot("save", "androbolic_art_" + "a" * 32)

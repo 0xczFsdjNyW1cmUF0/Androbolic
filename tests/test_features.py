@@ -5,13 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from checkup import CheckupError
+from androbolic.checkup import CheckupError
 
 
 class FeatureTests(unittest.TestCase):
     def module(self):
-        self.assertIsNotNone(importlib.util.find_spec("features"), "feature CLI is missing")
-        return importlib.import_module("features")
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.features"), "feature CLI is missing")
+        return importlib.import_module("androbolic.features")
 
     def test_catalogue_spans_all_policy_tiers_and_never_arms_live_writes(self):
         tool = self.module()

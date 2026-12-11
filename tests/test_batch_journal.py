@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from adb_tools import CheckupError, TransportError
-from batch_journal import BatchJournal, ChangeRejected
+from androbolic.adb_tools import CheckupError, TransportError
+from androbolic.batch_journal import BatchJournal, ChangeRejected
 
 
 class Fixture:

@@ -33,8 +33,8 @@ class SpecializedCliTests(unittest.TestCase):
         def matches(device, plan, *, applied):
             return state == plan["value" if applied else "previous"]
 
-        with patch("private_dns_trial.prepare", prepare), patch("private_dns_trial.write", write), patch(
-            "private_dns_trial.matches", matches,
+        with patch("androbolic.private_dns_trial.prepare", prepare), patch("androbolic.private_dns_trial.write", write), patch(
+            "androbolic.private_dns_trial.matches", matches,
         ):
             plan = self.command("dns-plan", self.choice, "new.example.test")
             self.assertEqual(plan["owner_checks"]["network"], "unchecked")
@@ -64,8 +64,8 @@ class SpecializedCliTests(unittest.TestCase):
         baseline = self.folder / "before.json"
         self.command("trial-record", self.choice, "before", "app-switch", baseline, "--scenario", "Switch twice",
                      "--samples-ms", 800, 810, 820, 830, 840)
-        with patch("kernel_resources.prepare", prepare), patch("kernel_resources.write", write), patch(
-            "kernel_resources.matches", matches,
+        with patch("androbolic.kernel_resources.prepare", prepare), patch("androbolic.kernel_resources.write", write), patch(
+            "androbolic.kernel_resources.matches", matches,
         ):
             plan = self.command("resource-plan", self.choice, "swappiness", "vm", "20", "--trial", baseline)
             self.assertEqual(plan["previous_state"], 60)
@@ -88,8 +88,8 @@ class SpecializedCliTests(unittest.TestCase):
         def matches(device, plan, *, applied):
             return state == plan["value" if applied else "previous"]
 
-        with patch("freezer_trial.prepare", prepare), patch("freezer_trial.write", write), patch(
-            "freezer_trial.matches", matches,
+        with patch("androbolic.freezer_trial.prepare", prepare), patch("androbolic.freezer_trial.write", write), patch(
+            "androbolic.freezer_trial.matches", matches,
         ):
             planned = self.command("freezer-plan", self.choice, "disabled")
             self.assertEqual(state, "device_default")

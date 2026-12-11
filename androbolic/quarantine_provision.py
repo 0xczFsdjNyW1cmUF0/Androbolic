@@ -11,8 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from adb_tools import CheckupError, TransportError
-from android_quarantine import HELPER_PATH, run_helper
+from .adb_tools import CheckupError, TransportError
+from .android_quarantine import HELPER_PATH, run_helper
 
 
 _ABIS = {
@@ -22,7 +22,7 @@ _ABIS = {
     "x86": ("i686-linux-android", 1, 3),
 }
 _HOSTS = {"Windows": "windows-x86_64", "Darwin": "darwin-x86_64", "Linux": "linux-x86_64"}
-_SOURCE = Path(__file__).resolve().parent / "native" / "android_quarantine.c"
+_SOURCE = Path(__file__).resolve().parents[1] / "native" / "android_quarantine.c"
 _MIN_API = 26
 _MAX_BINARY = 256 * 1024
 # Allow space for base64 expansion, the installer script and ADB framing.

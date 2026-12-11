@@ -11,8 +11,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from android_quarantine import HELPER_PATH, _RUN_HELPER
-from storage_backup import DOWNLOADS, FILE_STAMP, READ_BLOCK
+from androbolic.android_quarantine import HELPER_PATH, _RUN_HELPER
+from androbolic.storage_backup import DOWNLOADS, FILE_STAMP, READ_BLOCK
 
 
 def bash_path():

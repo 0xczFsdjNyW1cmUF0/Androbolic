@@ -1,7 +1,7 @@
 import importlib.util
 import unittest
 
-from adb_tools import CheckupError, TransportError
+from androbolic.adb_tools import CheckupError, TransportError
 
 
 def inventory_output(*records, footer=None):
@@ -14,8 +14,8 @@ def inventory_output(*records, footer=None):
 
 class StorageInventoryTests(unittest.TestCase):
     def scan(self, shell, **kwargs):
-        self.assertIsNotNone(importlib.util.find_spec("storage_inventory"), "Storage inventory module is missing")
-        from storage_inventory import scan
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.storage_inventory"), "Storage inventory module is missing")
+        from androbolic.storage_inventory import scan
 
         return scan(shell, **kwargs)
 
@@ -85,7 +85,7 @@ class StorageInventoryTests(unittest.TestCase):
                 self.assertIsNone(result["matching_count"])
 
     def test_shared_basename_predicate_rejects_empty_and_accepts_printable_unicode(self):
-        from storage_inventory import supported_name
+        from androbolic.storage_inventory import supported_name
 
         self.assertFalse(supported_name(""))
         self.assertFalse(supported_name("synthetic\ud800.bin"))
