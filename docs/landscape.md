@@ -10,7 +10,7 @@ The offline lab rehearses a single ordered sequence for device-specific ad and p
 
 Experimental tools include symptom-based performance diagnostics and a reversible window-animation trial. Physical-device performance evidence remains open. [Run diagnostics and measure a trial](maintenance.md#performance-diagnostics-and-system-trial)
 
-- Review large Downloads files, verify a local copy and quarantine one selected file. The beta builds and installs the helper using a local Android NDK. On-device verification remains open. [Downloads](maintenance.md#review-downloads-and-save-a-verified-copy)
+- Review large Downloads files, verify a local copy and quarantine one selected file. The beta builds and installs the helper using a local Android NDK. The published beta passed move and recovery on Android 14 with KVM. [Downloads](maintenance.md#review-downloads-and-save-a-verified-copy)
 - Match preinstalled-package evidence to the exact firmware. A matching report stays read-only. [Firmware evidence](feature-catalogue.md#review-evidence-for-a-firmware-specific-package)
 - Record CPU frequency policies and zRAM counters before a kernel experiment. [Kernel profile](maintenance.md#performance-diagnostics-and-system-trial)
 - Trial one optional app's background restriction or one already-writable CPUFreq governor. The journal binds the change to its measured baseline when supplied. A governor trial requires the baseline. [Reversible trials](maintenance.md#performance-diagnostics-and-system-trial)
@@ -35,9 +35,14 @@ The inspection supplies a version-specific plan from the [Android matrix](androi
 
 Aftermarket head units have their own stationary checks for Home, media, Bluetooth, navigation, camera and the steering controls used by the owner. Factory Android Automotive, vehicle controllers and safety functions are outside project scope. Fire OS needs a distinct profile; verify the operating system before applying Android rules.
 
-## Next milestones
+## Beta.3 against the stable release plan
 
-1. **Validate the first hardware profiles.** Test an older phone, TV or box, and an aftermarket head unit. Record build, required functions, repeated timings and recovery after reconnecting and power cycling. Include negative or inconclusive results.
-2. **Cover selected preinstalled extras.** Verify OEM recommendations, ads, telemetry, and unused integrations on specific firmware. A rule records the exact package, build, purpose, dependencies, tested effects and recovery. Use a staged journal before extending real cleanup beyond one operation.
-3. **Add storage and privacy changes separately.** Show large files and leftovers, quarantine selected files with a verified restore path, and offer reversible recommendations or DNS changes where supported. Track bytes, ads and responsiveness independently.
-4. **Investigate deeper tuning on authorised lab devices.** Measure first, then test one supported change at a time for ART, app freezer, zRAM and memory pressure, scheduling or I/O. Use the same task and conditions and record the median and spread. Require repeatable benefit and recovery on the exact build and kernel. Keep thermal protections and boot settings outside changes. [Android timing guidance](https://developer.android.com/topic/performance/performance-measurement-examples) · [AOSP LMKD](https://source.android.com/docs/core/perf/lmkd) · [Linux zRAM](https://docs.kernel.org/admin-guide/blockdev/zram.html)
+| Workstream | Evidence in 0.1.0-beta.3 | What still needs work |
+| --- | --- | --- |
+| First run, app cleanup and group recovery | Clean clone from the public link, discovery, optional third-party app disable, exact rollback and a two-action group on Android 14 with KVM. | Validate old phone/tablet, TV/box and aftermarket head-unit profiles. Verify owner functions and recovery after reconnect and after a full power cycle. |
+| Factory apps, ads and integrations | Exact-firmware evidence review and an approved group operation exist. OEM recommendations and privacy toggles are lab scenarios. | Collect reviewed profiles from physical hardware. Validate purpose, dependencies, effect and reversal for each package. |
+| Downloads and privacy | Verified backup, helper installation, quarantine and recovery after a dropped reply passed on Android 14 with KVM. Strict Private DNS is a separate experimental recovery workflow. | Validate storage and DNS on each proposed hardware profile. Count ads and reclaimed bytes separately. |
+| System and kernel tuning | Diagnostics and guarded trials exist for animation, background restriction, freezer, CPUFreq, swappiness and eligible lab I/O. ART compilation and snapshot recovery passed on a disposable Android 14 emulator. | Repeat one supported change at a time on hardware and verify the original setting after rollback. Wider zRAM and scheduling policy remain research and are outside the current stable scope. |
+| Speed and reliability | The trial records before, after, optional reboot control and restored measurements. | Gather repeatable timing and recovery evidence on exact builds before advertising compatibility or performance. |
+
+[Published beta acceptance log](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/48884215132) · [Physical-device acceptance protocol](hardware-acceptance.md)

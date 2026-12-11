@@ -13,5 +13,6 @@
 - [Optimisation roadmap](../landscape.md)
 - [Licensing](../licensing.md)
 - [Measured cleanup and demo](../maintenance.md#measure-one-task)
+- [Physical-device acceptance protocol](../hardware-acceptance.md)
 - [Agent skill](../../skills/androbolic/SKILL.md)
 - [Device report template](../device-report.md)

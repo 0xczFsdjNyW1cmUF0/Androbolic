@@ -46,7 +46,8 @@ class FeatureTests(unittest.TestCase):
         profile = {"api_level": 35, "kernel_release": "6.6.1", "capabilities": {}}
         rows = {row["id"]: row for row in tool.build_plan(rules, profile)["features"]}
         self.assertEqual(rows["cached_app_freezer"]["availability"], "unverified")
-        self.assertEqual(rows["verified_package_disable"]["status"], "simulated")
+        self.assertEqual(rows["verified_package_disable"]["status"], "experimental")
+        self.assertEqual(rows["rollback_batch"]["status"], "experimental")
         self.assertEqual(rows["verified_package_disable"]["availability"], "unverified")
         self.assertIn("verified_profile", rows["verified_package_disable"]["unverified_checks"])
 
