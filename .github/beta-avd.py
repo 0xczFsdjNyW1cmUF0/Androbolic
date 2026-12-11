@@ -1,15 +1,12 @@
 """Live acceptance using the published checkout and an isolated runner AVD."""
-import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
 import sys
 import time
-from uuid import uuid4
 from urllib.parse import urlparse
 
 PACKAGE = "org.androbolic.acceptance"
@@ -152,33 +149,7 @@ def quarantine(choice, lab):
     copied = cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
     assert copied["status"] == "verified_copy" and copied["sha256"] == expected
     assert hashlib.sha256(backup.read_bytes()).hexdigest() == expected
-    try:
-        plan = cli("quarantine-plan", choice, "--backup", str(backup), "--ndk", ndk, "--", FILENAME)
-    except RuntimeError:
-        sys.dont_write_bytecode = True
-        sys.path.insert(0, str(Path.cwd()))
-        from quarantine_provision import _INSTALL
-        checks = iter(range(1, 50))
-        script = _INSTALL.replace('printf "AQ1 PROVISION FAILED"', 'printf "AQ1 PROVISION FAILED check=%s" "$1"')
-        script = re.sub(r"\|\| reject", lambda _match: f"|| reject {next(checks)}", script)
-        ids = [shell("getprop", "ro.serialno").stdout.strip(),
-               shell("settings", "--user", "0", "get", "secure", "android_id").stdout.strip(),
-               shell("getprop", "ro.build.fingerprint").stdout.strip()]
-        session = uuid4().hex
-        sample = b"temporary installer diagnostic"
-        checksum = hashlib.sha256(sample).hexdigest()
-        try:
-            for operation, extra in (("begin", []), ("append", [base64.b64encode(sample).decode()]), ("publish", [])):
-                output = shell(shlex.join(["sh", "-c", script, "diagnostic", *ids, operation,
-                                           session, checksum, *extra]), check=False)
-                response = output.stdout.strip()
-                print("Installer diagnostic:", operation, response if re.fullmatch(r"AQ1 PROVISION (OK|FAILED check=\d+)", response) else "unexpected",
-                      "exit", output.returncode)
-                if response != "AQ1 PROVISION OK":
-                    break
-        finally:
-            shell(shlex.join(["sh", "-c", script, "diagnostic", *ids, "discard", session, checksum]), check=False)
-        raise
+    plan = cli("quarantine-plan", choice, "--backup", str(backup), "--ndk", ndk, "--", FILENAME)
     auto = shell(helper_pattern).stdout.splitlines()
     assert len(auto) == 1, "quarantine-plan must automatically publish exactly one helper"
     assert re.fullmatch(r"/data/local/tmp/androbolic-quarantine-[a-f0-9]{64}", auto[0])
@@ -219,7 +190,8 @@ def art(choice, avd):
             try:
                 restored = cli("art-rollback", choice, avd, receipt, "--confirm", receipt)
             except RuntimeError:
-                invoke("adb", "-s", SERIAL, "wait-for-device", timeout=30)
+                invoke("adb", "reconnect", "offline", timeout=15, check=False)
+                invoke("adb", "-s", SERIAL, "wait-for-device", timeout=85)
                 assert invoke("adb", "-s", SERIAL, "emu", "avd", "name").stdout.splitlines()[0] == avd
                 choice = choose()
                 restored = cli("art-rollback", choice, avd, receipt, "--confirm", receipt)
