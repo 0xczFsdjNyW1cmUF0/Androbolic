@@ -22,10 +22,12 @@ with open('/dev/kvm','r+b',buffering=0) as kvm:
 PY
 
 packages=( 'emulator' 'system-images;android-34;google_apis;x86_64' 'platforms;android-34' 'build-tools;34.0.0' )
+if [[ "$ACCEPTANCE_MODE" == maintenance ]]; then packages+=( 'ndk;27.3.13750724' ); fi
 sdkmanager --install "${packages[@]}"
 emulator -accel-check
 adb version
 avd=androbolic-maintenance-ci
+if [[ "$ACCEPTANCE_MODE" == art ]]; then avd=androbolic-art-ci; fi
 printf 'no\n' | avdmanager create avd --name "$avd" --package 'system-images;android-34;google_apis;x86_64' --device pixel_6
 sed -i -E '/^hw\.(cpu\.ncore|ramSize)=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
 printf '\nhw.cpu.ncore=2\nhw.ramSize=3072\n' >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
