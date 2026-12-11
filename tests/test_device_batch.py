@@ -48,6 +48,107 @@ class DeviceBatchTests(unittest.TestCase):
         self.assertEqual(restored["status"], "restored")
         self.assertEqual((self.android.scale, self.android.state), ("1.0", 0))
 
+    def record_group_trial(self, phase, values, *options):
+        record = self.folder / (phase + ".trial.json")
+        self.command("trial-record", self.choice, phase, "app-start", record, *options, "--samples-ms", *values)
+        return record
+
+    def begin_measured_group(self):
+        before = self.record_group_trial("before", [900, 920, 930, 940, 950],
+                                         "--scenario", "Open the agreed app", "--check-function", "home=works")
+        options = ("--trial", before, "--keep-function", "home", "--keep-function", "notifications")
+        plan = self.command("group-plan", self.choice, self.manifest, *options)
+        group = self.command("group-apply", self.choice, self.manifest, *options, "--confirm", plan["plan_id"])
+        return before, group
+
+    def test_measured_group_records_before_after_and_restored_through_cli(self):
+        before, group = self.begin_measured_group()
+        self.assertEqual(group["status"], "applied")
+        self.assertEqual((self.android.scale, self.android.state), ("0.5", 3))
+        options = ("--baseline", before, "--group", group["receipt"], "--check-function", "home=works")
+        after = self.record_group_trial("after", [600, 610, 620, 630, 640], *options)
+        self.assertEqual(json.loads(after.read_text(encoding="utf-8"))["checks"]["notifications"], "unchecked")
+        self.android.transport = "15"
+        self.choice = self.command("discover", "--wait", "0")["devices"][0]["id"]
+        self.assertEqual(self.command("group-rollback", self.choice, group["receipt"])["status"], "restored")
+        self.assertEqual((self.android.scale, self.android.state), ("1.0", 0))
+        restored = self.record_group_trial("restored", [900, 920, 930, 940, 950], *options,
+                                           "--check-function", "notifications=works")
+        summary = self.command("trial-report", before, after, "--restored", restored)
+        self.assertEqual(summary["operation"], "group")
+        self.assertEqual(summary["timing"]["result"], "faster")
+        self.assertEqual(summary["timing"]["rollback_comparison"]["result"], "median_in_reference_range")
+        self.assertEqual(summary["functional_checks"]["notifications"]["restored"], "works")
+        self.assertNotIn(group["receipt"], json.dumps(summary))
+
+    def test_measured_group_rejects_drift_wrong_baseline_and_wrong_phase(self):
+        other = self.folder / "other.json"
+        self.command("trial-record", self.choice, "before", "app-start", other, "--scenario", "Other task",
+                     "--samples-ms", 1, 2, 3, 4, 5)
+        before, group = self.begin_measured_group()
+        receipt = group["receipt"]
+        for phase, baseline, chosen_receipt in (("after", other, receipt), ("restored", before, receipt),
+                                                ("after", before, "0" * 32)):
+            with self.subTest(phase=phase, baseline=baseline.name, receipt=chosen_receipt), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.record_group_trial(phase, [1, 2, 3, 4, 5], "--baseline", baseline, "--group", chosen_receipt)
+        self.android.scale = "0.75"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.record_group_trial("after", [1, 2, 3, 4, 5], "--baseline", before, "--group", receipt)
+        self.android.scale = "0.5"
+        self.assertEqual(self.command("group-rollback", self.choice, receipt)["status"], "restored")
+        self.android.scale = "0.75"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.record_group_trial("restored", [1, 2, 3, 4, 5], "--baseline", before, "--group", receipt)
+
+    def test_pending_group_does_not_accept_a_measurement(self):
+        self.android.disconnect = True
+        before, group = self.begin_measured_group()
+        self.assertEqual(group["status"], "pending")
+        self.android.disconnect = False
+        options = ("--baseline", before, "--group", group["receipt"])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.record_group_trial("after", [1, 2, 3, 4, 5], *options)
+        restored = self.command("group-rollback", self.choice, group["receipt"], "--confirm-uncertain")
+        self.assertEqual(restored["status"], "restored")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.record_group_trial("restored", [1, 2, 3, 4, 5], *options)
+
+    def test_active_group_blocks_baseline_and_restored_single_trial(self):
+        values = [900, 920, 930, 940, 950]
+        before = self.record_group_trial("before", values, "--scenario", "Open the agreed app")
+        plan = self.command("cleanup-plan", self.choice, PACKAGE, "--trial", before)
+        single = self.command("cleanup", self.choice, PACKAGE, "--trial", before, "--confirm", plan["plan_id"])
+        self.assertEqual(self.command("rollback", self.choice, single["receipt"])["status"], "restored")
+        self.manifest.write_text(json.dumps([{"kind": "animation", "action": "window-animation"}]),
+                                 encoding="utf-8")
+        group = self.apply(self.plan())
+        self.assertEqual(group["status"], "applied")
+        for phase, options, expected in (
+            ("before", ("--scenario", "New task"), "Record the baseline before"),
+            ("restored", ("--baseline", before), "Finish rollback before measuring"),
+        ):
+            output = self.folder / (phase + "-during-group.json")
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as failure:
+                self.command("trial-record", self.choice, phase, "app-start", output, *options,
+                             "--samples-ms", *values)
+            self.assertEqual(failure.exception.code, 1)
+            self.assertIn(expected, errors.getvalue())
+            self.assertFalse(output.exists())
+        self.assertEqual(self.command("group-rollback", self.choice, group["receipt"])["status"], "restored")
+
+    def test_only_latest_group_can_supply_a_restored_measurement(self):
+        before, first = self.begin_measured_group()
+        self.assertEqual(self.command("group-rollback", self.choice, first["receipt"])["status"], "restored")
+        second = self.apply(self.plan())
+        self.assertEqual(second["status"], "applied")
+        self.assertEqual(self.command("group-rollback", self.choice, second["receipt"])["status"], "restored")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+            self.record_group_trial("restored", [1, 2, 3, 4, 5], "--baseline", before, "--group", first["receipt"])
+        self.assertEqual(failure.exception.code, 1)
+        self.assertFalse((self.folder / "restored.trial.json").exists())
+
     def test_disconnect_pending_requires_confirmation_and_fresh_transport(self):
         plan = self.plan()
         self.android.disconnect = True

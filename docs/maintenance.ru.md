@@ -113,9 +113,25 @@ python3 start.py group-rollback ID RECEIPT
 
 Для другого необязательного заводского пакета используйте `preinstalled`. Оба режима требуют локальный профиль проверенных данных для точной сборки и пакета. Для рекламы профиль должен подтверждать снижение числа показов. Путь к профилю отсчитывается от папки JSON. Готовые профили производителей в сборку не входят. [Формат данных о прошивке](feature-catalogue.ru.md)
 
-Также доступны `package` и `background` с полем `package`, `private_dns` с полем `hostname`, `freezer` с полем `value`, `governor` с полями `policy` и `value`, а также `kernel_resource` с полями `action`, `selector` и `value`. Значения полей задаются строками. Повторите одинаковые `--keep-package`, `--keep-function` и, для ядра, `--trial` в обеих командах. Связанный отчёт замеров поддерживает одиночные операции. Эффект серии измеряйте отдельно.
+Также доступны `package` и `background` с полем `package`, `private_dns` с полем `hostname`, `freezer` с полем `value`, `governor` с полями `policy` и `value`, а также `kernel_resource` с полями `action`, `selector` и `value`. Значения полей задаются строками. Повторите одинаковые `--keep-package`, `--keep-function` и, для ядра, `--trial` в обеих командах. Для замеров серии передайте один и тот же исходный файл обеим командам.
 
 После обрыва снова выберите то же устройство и найдите запись через `group-status`. Androbolic возвращает выполненные шаги в обратном порядке. Используйте `--confirm-uncertain` только после проверки, что никто не менял затронутое состояние отдельно. Если откат заблокировало обновление прошивки, проверьте устройство и выполните `group-archive ID RECEIPT --confirm RECEIPT`. Запись останется в журнале. Команда архивации не меняет Android.
+
+### Замеры серии до изменения и после отката
+
+На всех этапах выполняйте [одно и то же действие одним способом](#как-замерить-одно-действие). Запишите исходный замер до начала серии. Согласуйте план до применения. Запись восстановления из результата применения укажите в обоих последующих замерах и при откате.
+
+```text
+python3 start.py trial-record ID before app-start before.trial.json --scenario "Открыть видеоплеер до отклика кнопок" --check-function home=works
+python3 start.py group-plan ID actions.json --trial before.trial.json --keep-function home
+python3 start.py group-apply ID actions.json --trial before.trial.json --keep-function home --confirm PLAN_ID
+python3 start.py trial-record ID after app-start after.trial.json --baseline before.trial.json --group RECEIPT --check-function home=works
+python3 start.py group-rollback ID RECEIPT
+python3 start.py trial-record ID restored app-start restored.trial.json --baseline before.trial.json --group RECEIPT --check-function home=works
+python3 start.py trial-report before.trial.json after.trial.json --restored restored.trial.json
+```
+
+Указывайте фактические результаты проверок нужных функций. При отказе сразу выполните откат и отметьте пропущенный замер в отчёте. Первоначальное применение серии должно завершиться полностью. Перед записью каждого замера программа сверяет состояние с журналом. Запишите замер после отката до начала следующей серии. Прерванную серию можно откатить по записи восстановления. Храните её и файлы замеров локально.
 
 ## Проба ART на отдельном эмуляторе
 

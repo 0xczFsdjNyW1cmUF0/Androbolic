@@ -68,6 +68,8 @@ class BatchJournal:
             if self.scope is not None:
                 db.execute("CREATE TABLE IF NOT EXISTS group_approval (target TEXT PRIMARY KEY, digest TEXT NOT NULL, "
                            "token TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS group_measurements (receipt TEXT PRIMARY KEY, "
+                       "baseline TEXT NOT NULL, checks TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0)")
             db.execute("BEGIN IMMEDIATE")
             try:
                 yield db
@@ -121,6 +123,7 @@ class BatchJournal:
                        "status TEXT NOT NULL, steps TEXT NOT NULL, reason TEXT NOT NULL)")
             db.execute("INSERT INTO archived_groups VALUES (?, ?, ?, ?, 'build_changed')",
                        (receipt, self._target(), row[1], row[2]))
+            db.execute("DELETE FROM group_measurements WHERE receipt=?", (receipt,))
             db.execute("DELETE FROM runs WHERE receipt=?", (receipt,))
         return {**self._result(receipt, "archived", steps), "reason": "build_changed"}
 
@@ -172,7 +175,7 @@ class BatchJournal:
     def _save(db, receipt, status, steps):
         db.execute("UPDATE runs SET status=?, steps=? WHERE receipt=?", (status, _encoded(steps), receipt))
 
-    def apply(self, steps, approval):
+    def apply(self, steps, approval, *, measurement=None):
         plan_id = self._plan(steps)
         if self.scope is None and plan_id != approval:
             raise CheckupError("The batch does not match the approved plan.")
@@ -193,6 +196,10 @@ class BatchJournal:
             saved = [{**step, "status": "ready"} for step in steps]
             db.execute("INSERT INTO runs VALUES (?, ?, 'applying', ?, ?)",
                        (receipt, self._target(), owner, _encoded(saved)))
+            if measurement is not None:
+                baseline, checks = measurement
+                db.execute("INSERT INTO group_measurements (receipt, baseline, checks) VALUES (?, ?, ?)",
+                           (receipt, baseline, _encoded(checks)))
         for index in range(len(steps)):
             with self._transaction() as db:
                 saved = self._owned(db, receipt, owner)
@@ -222,7 +229,38 @@ class BatchJournal:
             blocked = self._first_drift(saved, "applied", "after")
             status = "pending" if blocked else "applied"
             self._save(db, receipt, status, saved)
+            if measurement is not None and status == "applied":
+                db.execute("UPDATE group_measurements SET verified=1 WHERE receipt=?", (receipt,))
         return self._result(receipt, status, saved, blocked["id"] if blocked else None)
+
+    def measurement_checkpoint(self, receipt, phase, baseline, prepare):
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT runs.status, runs.steps, group_measurements.baseline, "
+                "group_measurements.checks, group_measurements.verified "
+                "FROM runs JOIN group_measurements USING (receipt) WHERE runs.target=? AND runs.receipt=?",
+                (self._target(), receipt),
+            ).fetchone()
+            if row is None:
+                raise CheckupError("No matching measured group receipt for this device.")
+            status, raw_steps, recorded_baseline, raw_checks, verified = row
+            if recorded_baseline != baseline:
+                raise CheckupError("The group receipt belongs to a different baseline.")
+            expected = "applied" if phase == "after" else "restored"
+            if status != expected or not verified or (phase == "restored" and self._current(db)):
+                raise CheckupError(f"The measured group must be fully applied and now {expected}.")
+            if phase == "restored":
+                latest = db.execute("SELECT receipt FROM runs WHERE target=? ORDER BY rowid DESC LIMIT 1",
+                                    (self._target(),)).fetchone()
+                if latest != (receipt,):
+                    raise CheckupError("A newer group was started after this rollback.")
+            if self.exclusive:
+                self.exclusive(db)
+            steps, checks = json.loads(raw_steps), json.loads(raw_checks)
+            prepare(steps, checks)
+            if self._first_drift(steps, None, "after" if phase == "after" else "before"):
+                raise CheckupError("The build or device state no longer matches the group receipt.")
+        return receipt, checks["functions"]
 
     def _change(self, step, *, reverse):
         expected, target = (step["after"], step["before"]) if reverse else (step["before"], step["after"])

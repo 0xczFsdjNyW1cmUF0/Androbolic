@@ -95,7 +95,11 @@ def verify_control(baseline, marker, confirmed):
 
 
 def capture(device, directory, phase, task, output, timings=None, *,
-            mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False):
+            mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False,
+            group_receipt=None):
+    if group_receipt is not None and (phase not in ("after", "restored")
+                                      or not re.fullmatch(r"[a-f0-9]{32}", group_receipt)):
+        raise CheckupError("Use a valid --group receipt only for the after or restored measurement.")
     collection = "terminal_timer" if timings is None else "owner_entered"
     if phase == "before":
         if baseline is not None or not isinstance(scenario, str) or not valid_scenario(scenario):
@@ -120,7 +124,14 @@ def capture(device, directory, phase, task, output, timings=None, *,
         raise CheckupError("Use a nonnegative ad count for the recorded task.")
     if confirm_reboot and phase != "control":
         raise CheckupError("A reboot confirmation applies only to the control phase.")
-    receipt, required = cleanup.trial_checkpoint(device, directory, phase, trial_id)
+    def checkpoint(current):
+        if group_receipt is None:
+            return cleanup.trial_checkpoint(current, directory, phase, trial_id)
+        from .device_batch import DeviceBatch
+
+        return DeviceBatch(current, directory, None).measurement_checkpoint(group_receipt, phase, trial_id)
+
+    receipt, required = checkpoint(device)
     if output.exists():
         raise CheckupError("Choose a new file for the measurement record.")
     marker = boot_marker(device)
@@ -132,7 +143,7 @@ def capture(device, directory, phase, task, output, timings=None, *,
         storage = None
     same = cleanup.Device(device.adb, (device.serial, device.transport))
     if (same.identity != device.identity or marker != boot_marker(same)
-            or cleanup.trial_checkpoint(same, directory, phase, trial_id) != (receipt, required)):
+            or checkpoint(same) != (receipt, required)):
         raise CheckupError("The Android device or cleanup state changed during recording.")
     record = {
         "schema_version": 1, "synthetic": False, "phase": phase, "task": task, "mode": mode,
@@ -143,6 +154,8 @@ def capture(device, directory, phase, task, output, timings=None, *,
         "checks": {**dict.fromkeys(required, "unchecked"), **answers},
         "storage_available_kib": storage, "ad_events": ad_events,
     }
+    if group_receipt is not None:
+        record["operation"] = "group"
     if phase == "before":
         record["device_profile"] = describe_device(same)
     with open(output, "x", encoding="utf-8", opener=_private_file) as file:
@@ -197,6 +210,9 @@ def validate(record, phase):
         valid_receipt = isinstance(receipt, str) and re.fullmatch(r"[a-f0-9]{32}", receipt)
     if not valid_receipt:
         raise CheckupError(f"Invalid cleanup receipt for the {phase} measurement.")
+    operation = record.get("operation")
+    if operation is not None and (operation != "group" or phase not in ("after", "restored")):
+        raise CheckupError(f"Invalid operation for the {phase} measurement.")
     baseline = record.get("baseline_digest")
     if phase == "before":
         valid_baseline = baseline is None
@@ -255,7 +271,9 @@ def report(before, after, *, control=None, restored=None, include_device_profile
         if phase != "before" and record["baseline_digest"] != cleanup.digest(before):
             raise CheckupError("Measurements reference a different trial baseline.")
     order = [records[phase]["recorded_at_ns"] for phase in PHASES if phase in records]
-    if order != sorted(set(order)) or restored is not None and restored["receipt"] != after["receipt"]:
+    if order != sorted(set(order)) or restored is not None and (
+        restored["receipt"] != after["receipt"] or restored.get("operation") != after.get("operation")
+    ):
         raise CheckupError("Measurement order or rollback receipt does not match the trial.")
     if control is not None:
         expected = control["control_verification"]
@@ -297,6 +315,8 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     summary = {"synthetic": before["synthetic"], "task": before["task"], "mode": before["mode"],
                "collection": before["collection"], "timing": timing, "functional_checks": checks,
                "effects": effects, "recommendation": recommendation}
+    if after.get("operation") == "group":
+        summary["operation"] = "group"
     if include_device_profile:
         profile = before.get("device_profile")
         if not isinstance(profile, dict) or type(profile.get("api_level")) is not int or not 24 <= profile["api_level"] <= 36:

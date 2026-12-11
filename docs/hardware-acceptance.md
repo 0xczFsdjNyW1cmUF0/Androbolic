@@ -24,7 +24,7 @@ An observed speedup needs comparable boots, a distinct faster range that clears 
 
 ## Verify the other supported workflows
 
-- **Grouped changes.** Apply a small approved group with individually reversible actions. Check the expected values, roll back in reverse order, confirm the original values and check that the group journal is idle. Use reviewed exact-firmware evidence for any optional factory or ad package.
+- **Grouped changes.** Apply a small approved group with individually reversible actions. Check the expected values, roll back in reverse order, confirm the original values and check that the group journal is idle. For timed comparisons, follow the [group measurement steps](maintenance.md#measure-a-group-before-and-after-rollback). Use reviewed exact-firmware evidence for any optional factory or ad package.
 - **File quarantine.** Create a disposable Downloads file and a verified local copy. Confirm the move, restore it, compare SHA-256, and confirm the journal and temporary files are clear. On a dedicated test device, repeat recovery after lost ADB acknowledgement with two verified copies and with a file under `.retired-*`. Reuse the same device and receipt. The published KVM run provides these injections for the emulator. On hardware, record the test as skipped if the intended state was never observed.
 - **Experimental tuning.** Once basic recovery passes, test one exposed and supported opt-in setting at a time. Repeat the same measurement and verify the exact original value and required functions after rollback. Keep the result tied to that firmware, kernel and setting.
 
