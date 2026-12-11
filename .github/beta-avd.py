@@ -17,10 +17,16 @@ BRANCH_SHA = "c58092fb40bcca49264c686b2f47bf1adcd0a52f"
 
 
 def invoke(*args, timeout=100, check=True):
-    return subprocess.run(
-        args, text=True, stdin=subprocess.DEVNULL, capture_output=True,
-        check=check, timeout=timeout,
-    )
+    label = Path(args[0]).name
+    try:
+        return subprocess.run(
+            args, text=True, stdin=subprocess.DEVNULL, capture_output=True,
+            check=check, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{label} timed out after {timeout} seconds") from None
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"{label} exited with code {error.returncode}") from None
 
 
 def shell(*args, check=True):
@@ -37,11 +43,19 @@ def cli(*args):
 
 
 def choose():
-    devices = cli("discover", "--wait", "0")["devices"]
-    assert len(devices) == 1 and devices[0]["status"] == "ready", "expected one ready AVD"
-    assert devices[0]["connection"] == "emulator"
+    listing = invoke("adb", "devices", "-l").stdout
+    direct = [line.split() for line in listing.splitlines() if line.startswith("emulator-")]
+    print("Direct ADB emulator states:", [(row[1], any(v.startswith("transport_id:") for v in row))
+                                         for row in direct if len(row) >= 2])
+    assert len(direct) == 1 and direct[0][:2] == [SERIAL, "device"]
+    result = cli("discover", "--wait", "5")
+    devices = result["devices"]
+    print("Public discovery:", [(row["connection"], row["status"]) for row in devices],
+          "notes:", result["notes"])
+    matching = [row for row in devices if row["status"] == "ready" and row["connection"] == "emulator"]
+    assert len(matching) == 1, "expected exactly one ready emulator from the public launcher"
     print("Public launcher listed one ready emulator; test harness selected it.")
-    return devices[0]["id"]
+    return matching[0]["id"]
 
 
 def package_state():
