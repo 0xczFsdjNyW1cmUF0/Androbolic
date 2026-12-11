@@ -5,6 +5,7 @@
 ## 0.1.0-beta.2
 
 - Fixed the Android Downloads backup and quarantine helper verification when the shell closes extra file descriptors. Helper installation now sends smaller requests over the selected ADB transport. Verified helpers are published atomically without hard links or replacing an existing file.
+- Added verified copy-and-remove recovery for Android storage that does not support no-replace rename.
 
 ## 0.1.0-beta.1
 

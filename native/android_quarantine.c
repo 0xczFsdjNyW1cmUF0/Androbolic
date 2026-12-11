@@ -247,6 +247,83 @@ static int move_file(const int dirs[2], int from, const char *source, int to, co
 #endif
 }
 
+/* The fallback is split into copy and removal. The caller must commit the
+ * destination's exact stamp before it can request removal of the source. */
+static int named_unchanged(int dir, const char *name, const struct stat *expected) {
+    struct stat named;
+    return fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) == 0 && same_stamp(expected, &named);
+}
+
+static int open_expected(int dir, const char *name, char *const stamp[5], struct stat *saved) {
+    int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    char actual[4][32], digest[65];
+    struct stat after;
+    if (fstat(fd, saved) == 0 && S_ISREG(saved->st_mode) &&
+        saved->st_size >= 0 && saved->st_size <= MAX_FILE_BYTES) {
+        snprintf(actual[0], sizeof(actual[0]), "%ju", (uintmax_t)saved->st_ino);
+        snprintf(actual[1], sizeof(actual[1]), "%jd", (intmax_t)saved->st_mtim.tv_sec);
+        snprintf(actual[2], sizeof(actual[2]), "%ld", saved->st_mtim.tv_nsec);
+        snprintf(actual[3], sizeof(actual[3]), "%ju", (uintmax_t)saved->st_size);
+        if (!strcmp(actual[0], stamp[0]) && !strcmp(actual[1], stamp[1]) &&
+            !strcmp(actual[2], stamp[2]) && !strcmp(actual[3], stamp[3]) &&
+            exact_hex(stamp[4], 64) && file_digest(fd, saved->st_size, digest) &&
+            !strcmp(digest, stamp[4]) && fstat(fd, &after) == 0 && same_stamp(saved, &after) &&
+            named_unchanged(dir, name, saved)) {
+            return fd;
+        }
+    }
+    close(fd);
+    return -1;
+}
+
+static int copy_file(const int dirs[2], int from, const char *source, int to, const char *destination,
+                     char *const expected[5]) {
+    if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
+    struct stat before, copied, after;
+    int input = open_expected(dirs[from], source, expected, &before);
+    if (input < 0) return report("AQ1 ERROR CHANGED");
+    int output = openat(dirs[to], destination,
+                        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (output < 0) return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
+    struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, before.st_mtim};
+    char digest[65];
+    int verified = lseek(input, 0, SEEK_SET) == 0 && feed_hash(input, output, before.st_size) &&
+                   futimens(output, times) == 0 && fsync(output) == 0 &&
+                   fstat(output, &copied) == 0 && copied.st_size == before.st_size &&
+                   copied.st_mtim.tv_sec == before.st_mtim.tv_sec &&
+                   copied.st_mtim.tv_nsec == before.st_mtim.tv_nsec &&
+                   lseek(output, 0, SEEK_SET) == 0 && file_digest(output, copied.st_size, digest) &&
+                   !strcmp(digest, expected[4]) && fstat(output, &after) == 0 && same_stamp(&copied, &after) &&
+                   named_unchanged(dirs[to], destination, &copied) &&
+                   named_unchanged(dirs[from], source, &before) && roots_unchanged(dirs);
+    close(input);
+    close(output);
+    if (!verified) return report("AQ1 ERROR CHANGED");
+    printf("AQ1 STAMP %ju %jd %ld %ju %s\n", (uintmax_t)copied.st_ino, (intmax_t)copied.st_mtim.tv_sec,
+           copied.st_mtim.tv_nsec, (uintmax_t)copied.st_size, digest);
+    return 0;
+}
+
+static int remove_copy(const int dirs[2], int from, const char *source, int to, const char *destination,
+                       char *const expected[5], char *const survivor[5]) {
+    if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
+    for (size_t field = 1; field < 5; ++field) {
+        if (strcmp(expected[field], survivor[field])) return report("AQ1 ERROR UNSAFE");
+    }
+    struct stat before, copy;
+    int input = open_expected(dirs[from], source, expected, &before);
+    if (input < 0) return report("AQ1 ERROR CHANGED");
+    int other = open_expected(dirs[to], destination, survivor, &copy);
+    int verified = other >= 0 && !same_inode(&before, &copy) && roots_unchanged(dirs) &&
+                   named_unchanged(dirs[to], destination, &copy) &&
+                   named_unchanged(dirs[from], source, &before);
+    int removed = verified && unlinkat(dirs[from], source, 0) == 0;
+    close(input);
+    if (other >= 0) close(other);
+    return report(removed ? "AQ1 REMOVED" : "AQ1 ERROR CHANGED");
+}
+
 /* Android's shell cannot hard-link files. Publish the exact staged executable
  * via renameat2, which leaves an existing destination intact even on collision. */
 static int publish_helper(const char *session, const char *checksum) {
@@ -288,10 +365,13 @@ int main(int argc, char **argv) {
     int prepare = argc == 2 && strcmp(argv[1], "prepare") == 0;
     int stamp = argc == 4 && strcmp(argv[1], "stamp") == 0;
     int rename = argc == 6 && strcmp(argv[1], "rename") == 0;
-    if (!prepare && !stamp && !rename) return report("AQ1 ERROR UNSAFE");
+    int copy = argc == 11 && strcmp(argv[1], "copy") == 0;
+    int remove = argc == 16 && strcmp(argv[1], "remove-copy") == 0;
+    int transfer = rename || copy || remove;
+    if (!prepare && !stamp && !transfer) return report("AQ1 ERROR UNSAFE");
     int from = prepare ? -1 : location(argv[2], argv[3]);
-    int to = rename ? location(argv[4], argv[5]) : -1;
-    if (!prepare && (from < 0 || (rename && (to < 0 || from == to)))) return report("AQ1 ERROR UNSAFE");
+    int to = transfer ? location(argv[4], argv[5]) : -1;
+    if (!prepare && (from < 0 || (transfer && (to < 0 || from == to)))) return report("AQ1 ERROR UNSAFE");
 
     int root = open_storage();
     if (root < 0) return report("AQ1 ERROR UNSAFE");
@@ -318,5 +398,7 @@ int main(int argc, char **argv) {
     if (downloads.st_dev != quarantine.st_dev) return report("AQ1 ERROR UNSUPPORTED");
     if (prepare) return report(roots_unchanged(dirs) ? "AQ1 PREPARED" : "AQ1 ERROR CHANGED");
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return report("AQ1 ERROR FAILED");
+    if (copy) return copy_file(dirs, from, argv[3], to, argv[5], argv + 6);
+    if (remove) return remove_copy(dirs, from, argv[3], to, argv[5], argv + 6, argv + 11);
     return stamp ? print_stamp(dirs, from, argv[3]) : move_file(dirs, from, argv[3], to, argv[5]);
 }

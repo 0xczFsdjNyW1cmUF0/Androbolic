@@ -1,7 +1,7 @@
 """Receipt-driven Downloads quarantine for a non-clobber backend.
 
-Backends pin the primary user and use a same-filesystem no-replace rename.
-Stamps are observations around an ordinary pathname rename.
+Backends pin the primary user and prefer a same-filesystem no-replace rename.
+When Android cannot rename without clobbering, journal each verified copy before removal.
 """
 
 import hashlib
@@ -20,6 +20,10 @@ from storage_backup import DOWNLOADS, MAX_BACKUP_BYTES, source_file
 
 
 QUARANTINE_ROOT = f"{DOWNLOADS.rsplit('/', 1)[0]}/.androbolic-quarantine"
+
+
+class UnsupportedRename(CheckupError):
+    """The device rejected the no-replace rename without moving the file."""
 
 
 @dataclass(frozen=True)
@@ -122,6 +126,11 @@ class Quarantine:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS quarantine_helper (
                     receipt TEXT PRIMARY KEY, checksum TEXT NOT NULL, provisioned INTEGER NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS quarantine_copy (
+                    receipt TEXT PRIMARY KEY, quarantine_stamp TEXT, restored_stamp TEXT
                 )
             """)
 
@@ -255,9 +264,60 @@ class Quarantine:
                     self.backend.rename_noreplace(source, destination)
                     if self._at_location(plan.identity, plan.stamp, present=destination, empty=source):
                         state = "quarantined"
+            except UnsupportedRename:
+                db.execute("INSERT INTO quarantine_copy (receipt) VALUES (?)", (receipt,))
+            except (CheckupError, OSError):
+                return self._record(db, receipt, "uncertain")
+            else:
+                return self._record(db, receipt, state)
+
+        return self._copy_move(receipt, plan.identity, source, destination, plan.stamp)
+
+    def _copy_stamp(self, db, receipt, column):
+        row = db.execute("SELECT quarantine_stamp, restored_stamp FROM quarantine_copy WHERE receipt=?",
+                         (receipt,)).fetchone()
+        return Stamp(**json.loads(row[column])) if row and row[column] else None
+
+    def _require_active(self, db, identity, receipt):
+        self._check_identity(identity)
+        current = self._active(db, identity.device)
+        if current is None or current["receipt"] != receipt or current["build"] != identity.build:
+            raise CheckupError("The quarantine receipt changed before the operation.")
+        return current
+
+    def _copy_move(self, receipt, identity, source, destination, expected, *, restoring=False):
+        column = "restored_stamp" if restoring else "quarantine_stamp"
+        finished = "restored" if restoring else "quarantined"
+        with self._journal(write=True) as db:
+            current = self._require_active(db, identity, receipt)
+            try:
+                if not restoring and not _backup_matches(Path(current["backup"]), expected):
+                    return self._record(db, receipt, "uncertain")
+                if self.backend.stamp(source) != expected or self.backend.stamp(destination) is not None:
+                    return self._record(db, receipt, "uncertain")
+                copied = self.backend.copy_noreplace(source, destination, expected)
+                if (copied.mtime, copied.size, copied.sha256) != (expected.mtime, expected.size, expected.sha256):
+                    return self._record(db, receipt, "uncertain")
+                if self.backend.stamp(source) != expected or self.backend.stamp(destination) != copied:
+                    return self._record(db, receipt, "uncertain")
+            except (CheckupError, OSError):
+                return self._record(db, receipt, "uncertain")
+            db.execute(f"UPDATE quarantine_copy SET {column}=? WHERE receipt=?",
+                       (json.dumps(asdict(copied)), receipt))
+
+        # Keep the new inode on disk before asking Android to remove its verified duplicate.
+        with self._journal(write=True) as db:
+            current = self._require_active(db, identity, receipt)
+            try:
+                if not restoring and not _backup_matches(Path(current["backup"]), expected):
+                    return self._record(db, receipt, "uncertain")
+                if self._copy_stamp(db, receipt, column) == copied:
+                    self.backend.remove_verified_copy(source, destination, expected, copied)
+                    if self._at_location(identity, copied, present=destination, empty=source):
+                        return self._record(db, receipt, finished)
             except (CheckupError, OSError):
                 pass
-            return self._record(db, receipt, state)
+            return self._record(db, receipt, "uncertain")
 
     def _at_location(self, identity, stamp, *, present, empty):
         self._check_identity(identity)
@@ -273,17 +333,37 @@ class Quarantine:
                 raise CheckupError("No matching active quarantine receipt for this device and build.")
             source, destination = source_file(current["name"]), _destination(receipt_id)
             stamp = Stamp(**json.loads(current["stamp"]))
-            state = "uncertain"
-            try:
-                if self._at_location(identity, stamp, present=source, empty=destination):
-                    state = "restored"
-                elif self._at_location(identity, stamp, present=destination, empty=source):
-                    self.backend.rename_noreplace(destination, source)
+            if db.execute("SELECT 1 FROM quarantine_copy WHERE receipt=?", (receipt_id,)).fetchone():
+                copied = self._copy_stamp(db, receipt_id, "quarantine_stamp")
+                restored = self._copy_stamp(db, receipt_id, "restored_stamp")
+                try:
+                    self._check_identity(identity)
+                    observed_source = self.backend.stamp(source)
+                    observed_destination = self.backend.stamp(destination)
+                    if observed_source is not None and observed_source in (stamp, restored):
+                        if observed_destination is None:
+                            return self._record(db, receipt_id, "restored")
+                        if copied is not None and observed_destination == copied:
+                            self.backend.remove_verified_copy(destination, source, copied, observed_source)
+                            if self._at_location(identity, observed_source, present=source, empty=destination):
+                                return self._record(db, receipt_id, "restored")
+                    if observed_source is not None or copied is None or observed_destination != copied:
+                        return self._record(db, receipt_id, "uncertain")
+                except (CheckupError, OSError):
+                    return self._record(db, receipt_id, "uncertain")
+            else:
+                state = "uncertain"
+                try:
                     if self._at_location(identity, stamp, present=source, empty=destination):
                         state = "restored"
-            except (CheckupError, OSError):
-                pass
-            return self._record(db, receipt_id, state)
+                    elif self._at_location(identity, stamp, present=destination, empty=source):
+                        self.backend.rename_noreplace(destination, source)
+                        if self._at_location(identity, stamp, present=source, empty=destination):
+                            state = "restored"
+                except (CheckupError, OSError):
+                    pass
+                return self._record(db, receipt_id, state)
+        return self._copy_move(receipt_id, identity, destination, source, copied, restoring=True)
 
 
 class SyntheticBackend:

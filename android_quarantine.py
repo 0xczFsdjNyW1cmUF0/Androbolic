@@ -8,7 +8,7 @@ This module does not locate, transfer, or invoke an unverified executable.
 import re
 
 from adb_tools import CheckupError
-from quarantine import Identity, QUARANTINE_ROOT, Stamp
+from quarantine import Identity, QUARANTINE_ROOT, Stamp, UnsupportedRename
 from storage_backup import DOWNLOADS, MAX_BACKUP_BYTES
 from storage_inventory import supported_name
 
@@ -18,7 +18,6 @@ _RECEIPT = re.compile(r"[a-f0-9]{32}")
 HELPER_PATH = "/data/local/tmp/androbolic-quarantine"
 _CHECKSUM = re.compile(r"[a-f0-9]{64}")
 _ERRORS = {
-    "AQ1 ERROR UNSUPPORTED": "This filesystem does not support the required no-replace rename.",
     "AQ1 ERROR UNSAFE": "The fixed Downloads or quarantine path could not be verified.",
     "AQ1 ERROR UNAVAILABLE": "The required Android storage directories or files are unavailable.",
     "AQ1 ERROR CHANGED": "The selected Android file or directory changed during the operation.",
@@ -112,16 +111,41 @@ class AndroidQuarantineBackend:
             raise CheckupError(_ERRORS[output])
         return output
 
-    def stamp(self, path):
-        output = self._call("stamp", *_location(path))
-        if output == "AQ1 MISSING":
-            return None
+    @staticmethod
+    def _stamp(output):
         stamp = _STAMP.fullmatch(output)
         if stamp:
             inode, seconds, nanos, size = (int(stamp[index]) for index in range(1, 5))
             if 0 < inode < 2**64 and -(2**63) <= seconds < 2**63 and nanos < 10**9 and size <= MAX_BACKUP_BYTES:
                 return Stamp(inode, seconds * 10**9 + nanos, size, stamp[5])
         raise CheckupError("Could not verify the selected Android file stamp.")
+
+    def stamp(self, path):
+        output = self._call("stamp", *_location(path))
+        return None if output == "AQ1 MISSING" else self._stamp(output)
+
+    @staticmethod
+    def _stamp_args(stamp):
+        seconds, nanos = divmod(stamp.mtime, 1_000_000_000)
+        return str(stamp.inode), str(seconds), str(nanos), str(stamp.size), stamp.sha256
+
+    def copy_noreplace(self, source, destination, expected):
+        before, after = _location(source), _location(destination)
+        if before[0] == after[0]:
+            raise CheckupError("A quarantine copy must cross the fixed Downloads and quarantine directories.")
+        output = self._call("copy", *before, *after, *self._stamp_args(expected))
+        if output == "AQ1 ERROR COLLISION":
+            raise FileExistsError("The destination already exists.")
+        return self._stamp(output)
+
+    def remove_verified_copy(self, source, destination, expected, survivor):
+        before, after = _location(source), _location(destination)
+        if before[0] == after[0]:
+            raise CheckupError("Quarantine removal requires a verified copy in the other directory.")
+        output = self._call("remove-copy", *before, *after, *self._stamp_args(expected),
+                            *self._stamp_args(survivor))
+        if output != "AQ1 REMOVED":
+            raise CheckupError("Android quarantine could not confirm removal of the duplicate.")
 
     def rename_noreplace(self, source, destination):
         before, after = _location(source), _location(destination)
@@ -130,5 +154,7 @@ class AndroidQuarantineBackend:
         output = self._call("rename", *before, *after)
         if output == "AQ1 ERROR COLLISION":
             raise FileExistsError("The destination already exists.")
+        if output == "AQ1 ERROR UNSUPPORTED":
+            raise UnsupportedRename("This Android filesystem does not support no-replace rename.")
         if output != "AQ1 MOVED":
             raise CheckupError("Android quarantine could not establish the move outcome.")
