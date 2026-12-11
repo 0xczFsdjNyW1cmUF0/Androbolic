@@ -169,9 +169,25 @@ python3 start.py group-rollback ID RECEIPT
 
 Use `preinstalled` for another optional factory package. Both require a local profile matching the exact firmware and package. Ads require evidence of fewer ad impressions. Relative profile paths resolve from the manifest directory. The supplied profile must be independently reviewed. A matching file alone cannot prove its claims. No vendor profiles ship with this build. [Firmware evidence format](feature-catalogue.md#review-evidence-for-a-firmware-specific-package)
 
-Other action kinds are `package` and `background` with a `package` field, `private_dns` with `hostname`, `freezer` with `value`, `governor` with `policy` and `value`, and `kernel_resource` with `action`, `selector` and `value` as strings. Supply the same `--keep-package`, `--keep-function` and, for kernel actions, `--trial` baseline on both commands. The integrated before/after timing report covers single operations. Measure group effects separately.
+Other action kinds are `package` and `background` with a `package` field, `private_dns` with `hostname`, `freezer` with `value`, `governor` with `policy` and `value`, and `kernel_resource` with `action`, `selector` and `value` as strings. Supply the same `--keep-package`, `--keep-function` and, for kernel actions, `--trial` baseline on both commands. Use the same baseline on both commands to measure a group.
 
 After loss of connection, select the same device again and use `group-status` to pick up the receipt. Undo confirmed writes in reverse order. Add `--confirm-uncertain` only after confirming nobody changed the affected settings independently. If a firmware update permanently blocks recovery, check the device and archive with `group-archive ID RECEIPT --confirm RECEIPT`. This preserves the record and performs no Android write.
+
+### Measure a group before and after rollback
+
+Use the [same task and timing method](#measure-one-task) in all phases. Save the baseline before starting the group. Approve the plan before applying it, then use the receipt returned by group application for both later measurements and rollback.
+
+```text
+python3 start.py trial-record ID before app-start before.trial.json --scenario "Open video app until controls respond" --check-function home=works
+python3 start.py group-plan ID actions.json --trial before.trial.json --keep-function home
+python3 start.py group-apply ID actions.json --trial before.trial.json --keep-function home --confirm PLAN_ID
+python3 start.py trial-record ID after app-start after.trial.json --baseline before.trial.json --group RECEIPT --check-function home=works
+python3 start.py group-rollback ID RECEIPT
+python3 start.py trial-record ID restored app-start restored.trial.json --baseline before.trial.json --group RECEIPT --check-function home=works
+python3 start.py trial-report before.trial.json after.trial.json --restored restored.trial.json
+```
+
+Record the actual result of each required function. If one fails, recover promptly and report any skipped timing phase. The group must have been fully applied and match the recorded state at each measurement. Record the restored phase before starting another group. An interrupted group can still be rolled back through its receipt. Keep the receipt and measurement files local.
 
 ## Rehearse ART on a disposable emulator
 

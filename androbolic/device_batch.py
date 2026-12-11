@@ -116,6 +116,14 @@ class DeviceBatch:
         current = self.device.shell("getprop", "ro.build.fingerprint")
         return len(originals) == 1 and current == self.device.build and current not in originals
 
+    def measurement_checkpoint(self, receipt, phase, baseline):
+        def prepare(steps, checks):
+            self.bind(steps)
+            self.kept = set(checks["packages"])
+            self._check_kept()
+
+        return self.journal.measurement_checkpoint(receipt, phase, baseline, prepare)
+
     def _check_kept(self):
         if self.kept and self.kept - cleanup.inventory(self.device, "-e"):
             raise ChangeRejected("At least one required package could not be verified as enabled.")
@@ -212,7 +220,9 @@ def run(device, directory, args):
             checks.update(step["before"]["plan"].get("keep_functions", ()))
     checks = dict.fromkeys(sorted(checks), "unchecked")
     if args.command == "group-apply":
-        return {**journal.apply(steps, args.confirm), "owner_checks": checks, "speedup_measured": False}
+        measurement = (trial_id, {"functions": list(checks), "packages": sorted(group.kept)}) if trial_id else None
+        return {**journal.apply(steps, args.confirm, measurement=measurement),
+                "owner_checks": checks, "speedup_measured": False}
     plan = journal.plan(steps)
     review = []
     for action, step in zip(actions, steps):

@@ -678,11 +678,11 @@ def trial_checkpoint(device, directory, phase, trial_id):
     with journal(directory) as database:
         row = active(database, device)
         if phase in ("before", "control"):
-            if row:
-                raise CheckupError("Record the baseline before applying cleanup.")
+            if row or active_on(database, device.key):
+                raise CheckupError("Record the baseline before applying cleanup or a group.")
             return None, ()
         if phase == "restored":
-            if row:
+            if row or active_on(database, device.key):
                 raise CheckupError("Finish rollback before measuring the restored state.")
             row = database.execute("SELECT receipt, plan FROM restored_cleanup WHERE device=?", (device.key,)).fetchone()
         if not row:

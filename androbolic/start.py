@@ -428,7 +428,7 @@ def main():
         action.add_argument("manifest", type=Path, help="local JSON file with ordered actions")
         action.add_argument("--keep-package", action="append", default=[])
         action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
-        action.add_argument("--trial", type=Path, help="baseline measurement for kernel actions")
+        action.add_argument("--trial", type=Path, help="group baseline measurement, required for kernel actions")
     group_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
     group_rollback.add_argument("receipt")
     group_rollback.add_argument("--confirm-uncertain", action="store_true")
@@ -509,6 +509,7 @@ def main():
     record.add_argument("--mode", choices=trial.MODES, help="timing mode; later phases inherit the baseline mode")
     record.add_argument("--scenario", help="private description of the specific task for the baseline")
     record.add_argument("--baseline", type=Path, help="original baseline measurement for later phases")
+    record.add_argument("--group", metavar="RECEIPT", help="group receipt for the after or restored measurement")
     record.add_argument("--confirm-reboot", action="store_true",
                         help="confirm a control restart if the Android boot marker cannot be read")
     record.add_argument("--samples-ms", type=int, nargs="+", help="5–30 owner-measured times in milliseconds")
@@ -688,7 +689,8 @@ def main():
                 baseline = trial.baseline_for(device, args.baseline) if args.baseline else None
                 result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,
                                        mode=args.mode, checks=args.check_function, ad_events=args.ad_events,
-                                       baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot)
+                                       baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot,
+                                       group_receipt=args.group)
             else:
                 result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)
         else:

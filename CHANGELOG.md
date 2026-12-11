@@ -6,6 +6,7 @@
 
 - Timing reports require matching boot markers for a faster or slower result and compare the restored median with the original reference range.
 - Added a physical-device protocol for performance, compatibility and rollback checks.
+- Group plans can bind a baseline and record timings after application and rollback under the same receipt. Each measurement checks the recorded group state.
 
 ## 0.1.0-beta.3
 
