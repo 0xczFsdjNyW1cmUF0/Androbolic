@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -14,7 +13,6 @@ PACKAGE = "org.androbolic.acceptance"
 SERIAL = "emulator-5554"
 FILENAME = "androbolic-acceptance.txt"
 DOWNLOAD = "/storage/emulated/0/Download"
-BRANCH_SHA = "c58092fb40bcca49264c686b2f47bf1adcd0a52f"
 
 
 def invoke(*args, timeout=100, check=True):
@@ -146,47 +144,17 @@ def quarantine(choice, lab):
     shell("mkdir", "-p", DOWNLOAD)
     invoke("adb", "-s", SERIAL, "push", str(file), source)
     assert shell("sha256sum", source).stdout.split()[0] == expected
-    try:
-        cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
-    except RuntimeError as error:
-        print(f"Published storage-backup failed: {error}")
-        probe = ('[ "$(am get-current-user)" = 0 ] && echo user0; '
-                 'cd -P /storage/emulated/0/Download || exit 1; '
-                 '[ "$(pwd -P)" = /storage/emulated/0/Download ] && echo fixed-directory; '
-                 '[ -f "$1" ] && [ ! -L "$1" ] && echo regular-file; '
-                 'exec 3<"$1"; [ -f /proc/self/fd/3 ] && echo fd-regular; '
-                 'if [ "$(readlink /proc/self/fd/3)" = "$1" ]; then echo fd-path-matches; '
-                 'else echo fd-path-differs; fi; '
-                 'stat -Lc "%i %Y %s" /proc/self/fd/3 >/dev/null && echo stat-ok')
-        diagnostic = shell(shlex.join(["sh", "-c", probe, "fixture-probe", source]), check=False)
-        print("Storage host-path checks:", diagnostic.stdout.splitlines())
-        invoke("adb", "-s", SERIAL, "pull", source, str(backup))
-        print("Fixture copy provided with ADB; quarantine will validate it independently.")
+    helper_pattern = "find /data/local/tmp -maxdepth 1 -type f -name 'androbolic-quarantine-*'"
+    assert not shell(helper_pattern).stdout.strip(), "fixture must start without a quarantine helper"
+    copied = cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
+    assert copied["status"] == "verified_copy" and copied["sha256"] == expected
     assert hashlib.sha256(backup.read_bytes()).hexdigest() == expected
-    helper_args = ["--ndk", ndk]
-    try:
-        plan = cli("quarantine-plan", choice, "--backup", str(backup), *helper_args, "--", FILENAME)
-    except RuntimeError as error:
-        if "The ADB service request is too large." not in str(error):
-            raise
-        print("Published automatic helper installation failed at the ADB request limit.")
-        sys.path.insert(0, str(Path.cwd()))
-        from quarantine_provision import _ABIS, _build, _compiler
-        payload = _build(_compiler(ndk), _ABIS["x86_64"])
-        digest = hashlib.sha256(payload).hexdigest()
-        binary = lab / "quarantine-helper"
-        binary.write_bytes(payload)
-        remote = "/data/local/tmp/androbolic-quarantine"
-        assert shell("test", "-e", remote, check=False).returncode == 1
-        invoke("adb", "-s", SERIAL, "push", str(binary), remote)
-        shell("chmod", "0500", remote)
-        assert shell("sha256sum", remote).stdout.split()[0] == digest
-        preparation = shell(remote, "prepare").stdout.strip()
-        assert preparation == "AQ1 PREPARED", f"Stock helper could not prepare storage: {preparation}"
-        helper_args = ["--helper-sha256", digest]
-        print("Published manual-helper mode selected with verified native binary.")
-        plan = cli("quarantine-plan", choice, "--backup", str(backup), *helper_args, "--", FILENAME)
-    moved = cli("quarantine", choice, "--backup", str(backup), *helper_args,
+    plan = cli("quarantine-plan", choice, "--backup", str(backup), "--ndk", ndk, "--", FILENAME)
+    auto = shell(helper_pattern).stdout.splitlines()
+    assert len(auto) == 1, "quarantine-plan must automatically publish exactly one helper"
+    assert re.fullmatch(r"/data/local/tmp/androbolic-quarantine-[a-f0-9]{64}", auto[0])
+    assert shell("sha256sum", auto[0]).stdout.split()[0] == auto[0].rsplit("-", 1)[1]
+    moved = cli("quarantine", choice, "--backup", str(backup), "--ndk", ndk,
                 "--confirm", plan["plan_id"], "--", FILENAME)
     assert moved["status"] == "quarantined" and moved["reclaimed_bytes"] == 0
     receipt = moved["receipt_id"]
@@ -200,7 +168,7 @@ def quarantine(choice, lab):
     assert shell("sha256sum", source).stdout.split()[0] == expected
     assert shell("test", "-e", destination, check=False).returncode == 1
     assert cli("quarantine-status", choice)["status"] == "idle"
-    print("PASS quarantine: exact hash verified in backup, quarantine and restored file, mode", helper_args[0])
+    print("PASS quarantine: built-in backup, automatic verified helper, move and exact SHA-256 after rollback.")
 
 
 def art(choice, avd):
@@ -238,14 +206,18 @@ def main():
     url = urlparse(public_link)
     path = url.path.split("/")
     assert url.scheme == "https" and url.netloc == "github.com" and len(path) == 6
-    assert path[3:] == ["blob", "main", "AGENTS.md"]
+    assert path[3] == "blob" and path[5] == "AGENTS.md"
+    revision = path[4]
+    assert re.fullmatch(r"[a-f0-9]{40}", revision)
     repo = initial / path[2]
     clone_url = f"https://github.com/{path[1]}/{path[2]}.git"
-    invoke("git", "clone", "--depth", "1", "--branch", "main", clone_url, str(repo))
+    invoke("git", "clone", "--depth", "1", "--no-checkout", clone_url, str(repo))
     os.chdir(repo)
-    assert invoke("git", "rev-parse", "HEAD").stdout.strip() == BRANCH_SHA
+    invoke("git", "fetch", "--depth", "1", "origin", revision)
+    invoke("git", "checkout", "--detach", revision)
+    assert invoke("git", "rev-parse", "HEAD").stdout.strip() == revision
     assert "start.py discover" in Path("AGENTS.md").read_text(encoding="utf-8")
-    print("Clean public link clone verified at", BRANCH_SHA[:7])
+    print("Clean public link clone verified at", revision[:12])
     assert invoke("adb", "-s", SERIAL, "emu", "avd", "name").stdout.splitlines()[0] == avd
     choice = choose()
     if mode == "art":
