@@ -8,7 +8,6 @@ mkdir -p "$ANDROID_AVD_HOME"
 export ANDROID_SDK_ROOT="${ANDROID_HOME:?Runner Android SDK is required}"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 public_link=https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md
-expected_main=9e3dc4c46f12d301c21d433e79bc45bf7da0b56c
 
 test -c /dev/kvm
 sudo chown root:"$(id -gn)" /dev/kvm
@@ -106,4 +105,4 @@ timeout 90 adb -s "$serial" install --no-incremental --no-streaming fixture.apk
 
 mkdir "$lab/empty-start"
 cd "$lab/empty-start"
-python3 -u "$harness" "$public_link" "$ACCEPTANCE_MODE" "$avd" "$expected_main"
+python3 -u "$harness" "$public_link" "$ACCEPTANCE_MODE" "$avd"

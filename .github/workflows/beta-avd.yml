@@ -1,4 +1,4 @@
-name: Interrupted quarantine Android 14
+name: Androbolic beta.3 full Android 14 acceptance
 on:
   push:
     branches: [codex/beta-avd-acceptance-20261211]
@@ -6,15 +6,20 @@ permissions:
   contents: read
 jobs:
   avd:
-    name: Android 14 KVM / interrupted quarantine recovery
+    name: Android 14 KVM / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [maintenance, art]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Inject ADB loss at both Android quarantine checkpoints
+      - name: Boot real Android and verify published beta
         shell: bash
         env:
-          ACCEPTANCE_MODE: maintenance
+          ACCEPTANCE_MODE: ${{ matrix.mode }}
+          EXPECTED_MAIN_SHA: "da73a642680423ce2d31c6daff64b98f4db6c36c"
         run: bash .github/beta-avd.sh
