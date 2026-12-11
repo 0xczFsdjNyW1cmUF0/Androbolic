@@ -115,6 +115,7 @@ class QuarantineTests(unittest.TestCase):
             self.assertEqual(backend.stamp(source), expected)
             self.assertEqual(backend.stamp(destination).inode, inode)
             backend._files[destination] = replace(expected, inode=inode), backend.read(source)
+            reservations.pop(destination, None)
             if cut == ["copy"]:
                 cut.clear()
                 raise OSError("copy reply lost")
@@ -170,6 +171,16 @@ class QuarantineTests(unittest.TestCase):
                          "restored")
         self.assertEqual(self.backend.paths(), (self.source,))
 
+    def test_second_disconnection_during_resumed_copy_keeps_the_recovered_inode(self):
+        cut = ["reserve"]
+        self._resumable_backend(cut)
+        moved = self.apply()
+        self.assertEqual(moved["status"], "uncertain")
+        cut.append("copy")
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "uncertain")
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "restored")
+        self.assertEqual(self.backend.paths(), (self.source,))
+
     def test_recovery_preserves_replacement_of_the_receipt_destination(self):
         self._resumable_backend(["copy"])
         moved = self.apply()
@@ -204,6 +215,8 @@ class QuarantineTests(unittest.TestCase):
         cut.append("copy")
         self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "uncertain")
         del self.backend._files[self.source]
+        cut.append("reserve")
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "uncertain")
         self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "restored")
         self.assertEqual(self.backend.paths(), (self.source,))
 
