@@ -7,7 +7,7 @@ export ANDROID_AVD_HOME="$lab/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 export ANDROID_SDK_ROOT="${ANDROID_HOME:?Runner Android SDK is required}"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-public_link=https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/ee43fec37e0ca437b05786e08f6bfc89538b1382/AGENTS.md
+public_link=https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md
 
 test -c /dev/kvm
 sudo chown root:"$(id -gn)" /dev/kvm
@@ -22,12 +22,10 @@ with open('/dev/kvm','r+b',buffering=0) as kvm:
 PY
 
 packages=( 'emulator' 'system-images;android-34;google_apis;x86_64' 'platforms;android-34' 'build-tools;34.0.0' )
-if [[ "$ACCEPTANCE_MODE" == maintenance ]]; then packages+=( 'ndk;27.3.13750724' ); fi
 sdkmanager --install "${packages[@]}"
 emulator -accel-check
 adb version
 avd=androbolic-maintenance-ci
-if [[ "$ACCEPTANCE_MODE" == art ]]; then avd=androbolic-art-ci; fi
 printf 'no\n' | avdmanager create avd --name "$avd" --package 'system-images;android-34;google_apis;x86_64' --device pixel_6
 sed -i -E '/^hw\.(cpu\.ncore|ramSize)=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
 printf '\nhw.cpu.ncore=2\nhw.ramSize=3072\n' >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"

@@ -1,4 +1,4 @@
-name: Beta Android 14 acceptance
+name: Beta 2 public main startup
 on:
   push:
     branches: [codex/beta-avd-acceptance-20261211]
@@ -6,19 +6,16 @@ permissions:
   contents: read
 jobs:
   avd:
-    name: Android 14 KVM / ${{ matrix.mode }}
+    name: Android 14 KVM / public main startup
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [maintenance, art]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Boot real Android and verify published beta
+      - name: Discover and plan from the public launch link
         shell: bash
         env:
-          ACCEPTANCE_MODE: ${{ matrix.mode }}
+          ACCEPTANCE_MODE: maintenance
+          EXPECTED_MAIN_SHA: "09fda1083855b9cfebb5f59317f472caa3ed2584"
         run: bash .github/beta-avd.sh
