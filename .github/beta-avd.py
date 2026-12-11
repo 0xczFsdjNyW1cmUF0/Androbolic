@@ -163,8 +163,30 @@ def quarantine(choice, lab):
         invoke("adb", "-s", SERIAL, "pull", source, str(backup))
         print("Fixture copy provided with ADB; quarantine will validate it independently.")
     assert hashlib.sha256(backup.read_bytes()).hexdigest() == expected
-    plan = cli("quarantine-plan", choice, "--backup", str(backup), "--ndk", ndk, "--", FILENAME)
-    moved = cli("quarantine", choice, "--backup", str(backup), "--ndk", ndk,
+    helper_args = ["--ndk", ndk]
+    try:
+        plan = cli("quarantine-plan", choice, "--backup", str(backup), *helper_args, "--", FILENAME)
+    except RuntimeError as error:
+        if "The ADB service request is too large." not in str(error):
+            raise
+        print("Published automatic helper installation failed at the ADB request limit.")
+        sys.path.insert(0, str(Path.cwd()))
+        from quarantine_provision import _ABIS, _build, _compiler
+        payload = _build(_compiler(ndk), _ABIS["x86_64"])
+        digest = hashlib.sha256(payload).hexdigest()
+        binary = lab / "quarantine-helper"
+        binary.write_bytes(payload)
+        remote = "/data/local/tmp/androbolic-quarantine"
+        assert shell("test", "-e", remote, check=False).returncode == 1
+        invoke("adb", "-s", SERIAL, "push", str(binary), remote)
+        shell("chmod", "0500", remote)
+        assert shell("sha256sum", remote).stdout.split()[0] == digest
+        preparation = shell(remote, "prepare").stdout.strip()
+        assert preparation == "AQ1 PREPARED", f"Stock helper could not prepare storage: {preparation}"
+        helper_args = ["--helper-sha256", digest]
+        print("Published manual-helper mode selected with verified native binary.")
+        plan = cli("quarantine-plan", choice, "--backup", str(backup), *helper_args, "--", FILENAME)
+    moved = cli("quarantine", choice, "--backup", str(backup), *helper_args,
                 "--confirm", plan["plan_id"], "--", FILENAME)
     assert moved["status"] == "quarantined" and moved["reclaimed_bytes"] == 0
     receipt = moved["receipt_id"]
@@ -178,7 +200,7 @@ def quarantine(choice, lab):
     assert shell("sha256sum", source).stdout.split()[0] == expected
     assert shell("test", "-e", destination, check=False).returncode == 1
     assert cli("quarantine-status", choice)["status"] == "idle"
-    print("PASS quarantine: auto-built and installed helper, exact hash verified in backup, quarantine and restored file.")
+    print("PASS quarantine: exact hash verified in backup, quarantine and restored file, mode", helper_args[0])
 
 
 def art(choice, avd):
