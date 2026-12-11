@@ -76,6 +76,126 @@ The report includes medians, observed ranges and the source of the timings. Over
 
 Keep the measurement files and receipt local. The offline report omits device identifiers, private task descriptions and the receipt. For a compatibility report, `--include-device-profile` adds the available model, Android API and build. Review these fields before sharing. [Device report template](device-report.md)
 
+## Performance diagnostics and system trial
+
+After connecting, run `python3 start.py performance ID --symptom memory`. Other symptoms include `startup`, `app`, `home`, `storage`, `heat` and `streaming`. Omit `--symptom` for all scenarios. The report uses available CPU, memory and I/O pressure, swap and zRAM, storage and thermal readings. Missing readings stay unknown. A single snapshot gives you a place to look while reproducing the symptom.
+
+Use `python3 start.py kernel-profile ID` to see the kernel release, exposed CPUFreq policies and readable zRAM counters. CPUFreq reports policy limits in kHz. On older kernels, the profile may report `cpu0` alone with limited coverage. Take readings during the same workload before comparing changes across runs. [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html) · [zRAM](https://docs.kernel.org/admin-guide/blockdev/zram.html)
+
+`python3 start.py runtime-profile ID --package PACKAGE` looks for the configured and observed freezer state and reports the available compilation status of one package. The report uses the package-manager dump on older Android or ART Service on Android 14 and later. [Cached-app freezer](https://source.android.com/docs/core/perf/cached-apps-freezer) · [ART Service](https://source.android.com/docs/core/runtime/configure/art-service)
+
+An experimental animation trial changes one scale to `0.5` for the whole device. Choose `window-animation` for window animations, `transition-animation` for transitions or `animator-duration` for Animator timing. The CLI requires an explicit original value above `0.5` that Settings and WindowManager agree on. Measure the visible transition and the time until the app is usable as separate tasks.
+
+```text
+python3 start.py tune-plan ID window-animation --trial before.trial.json --keep-function home
+python3 start.py tune ID window-animation --trial before.trial.json --keep-function home --confirm PLAN_ID
+python3 start.py rollback ID RECEIPT
+```
+
+Create `before.trial.json` with `trial-record` as shown above. Repeat the same measurement and check Home after the change. You can measure again after rollback. Each device has one active recovery record shared by app cleanup and system trials.
+
+If you change the scale independently, Androbolic preserves your current value. After checking Android and its Home screen, you can archive the stale receipt with `archive-receipt ID RECEIPT --confirm-reviewed`.
+
+### Trial a background restriction
+
+On Android 9–16, test one optional, launchable app with a dedicated UID and a verified package-scoped AppOps mode. The app stays enabled. Check notifications, synchronisation or playback if you need them.
+
+```text
+python3 start.py background-plan ID PACKAGE --trial before.trial.json --keep-function notifications
+python3 start.py background ID PACKAGE --trial before.trial.json --keep-function notifications --confirm PLAN_ID
+python3 start.py rollback ID RECEIPT
+```
+
+### Trial a CPU governor
+
+Use the kernel profile to choose one `policyN` whose current permissions allow changing its governor. The recorded baseline is required. Match the same workload and temperature conditions before comparing results. After the trial, use the same local receipt to restore the prior governor.
+
+```text
+python3 start.py governor-plan ID policy0 schedutil --trial before.trial.json
+python3 start.py governor ID policy0 schedutil --trial before.trial.json --confirm PLAN_ID
+python3 start.py rollback ID RECEIPT
+```
+
+Each plan checks the exact kernel and policy, available governors, CPU set and frequency bounds. This trial changes the governor of a single policy. [CPUFreq policy interface](https://docs.kernel.org/admin-guide/pm/cpufreq.html#policy-interface-in-sysfs)
+
+### Trial Private DNS or an isolated kernel setting
+
+The DNS trial accepts a provider you choose on Android 9+ with strict Private DNS already configured. It preserves strict mode. After applying, check DNS connectivity and the functions you use, such as casting. The CLI confirms the stored setting. Reachability and TLS validation stay unchecked in its report.
+
+```text
+python3 start.py dns-plan ID dns.example.test --keep-function casting
+python3 start.py dns ID dns.example.test --keep-function casting --confirm PLAN_ID
+python3 start.py rollback ID RECEIPT
+```
+
+For a memory trial use `resource-plan ID swappiness vm VALUE --trial before.trial.json`. For I/O use `resource-plan ID io-scheduler DISK SCHEDULER --trial before.trial.json`. The latter accepts only an unused lab disk. Use `resource` with the same arguments and `--confirm PLAN_ID`. These trials require pre-existing write access and do not adjust other parameters.
+
+Use `freezer-plan ID enabled` or `freezer-plan ID disabled` for the cached-app freezer setting on Android 11–16. Apply with `freezer ID SETTING --confirm PLAN_ID`. The receipt covers the explicit setting value. Recheck `runtime-profile` to see what ActivityManager reports.
+
+## Review Downloads and save a verified copy
+
+Use the latest device ID. The scan lists visible regular files directly inside the primary user's Downloads folder. Results are ordered by size. A scan that hits its directory limit reports an incomplete inventory. File names and hashes stay on the local computer.
+
+```text
+python3 start.py storage-scan ID --minimum-mib 10 --limit 20
+python3 start.py storage-backup ID --output androbolic-backup.zip -- "example.zip"
+```
+
+Give the exact name from the list and a new destination inside an existing local directory. Androbolic checks the original file and the copied bytes with SHA-256. It publishes the verified copy without replacing an existing file. Files up to 256 MiB are supported. On macOS and Linux, the destination filesystem needs hard-link support for atomic publication. The Android original stays in Downloads and the report shows zero bytes reclaimed.
+
+On Android API 26–36, `quarantine-plan ID --backup LOCAL_COPY -- NAME` builds the helper from this checkout with an installed Android NDK, selects the Android ABI, installs the verified binary and prepares the quarantine directory. Supply the NDK path with `--ndk` if it is outside the SDK. Then run `quarantine ID --backup LOCAL_COPY --confirm PLAN_ID -- NAME`. If the move was interrupted, reselect the device and run `quarantine-status ID`. Restore with `quarantine-rollback ID RECEIPT`. If the recorded helper is missing, pass `--ndk` to rollback to rebuild the exact recorded digest. Use the same checkout and toolchain. The fallback `--helper-sha256 HASH` uses the manually installed helper at `/data/local/tmp/androbolic-quarantine`.
+
+Use the helper on a trusted device where another process cannot modify its contents during execution. Pause activity that writes or replaces the selected Downloads file. A concurrent replacement can make the move uncertain. The journal and local copy support recovery, and a destination collision leaves the existing file in place. Android ABI and storage compatibility remain to be checked on devices. [Native source](../native/) · [Android NDK build guide](https://developer.android.com/ndk/guides/cmake)
+
+## Apply and restore a group
+
+Put one to sixteen actions in a local JSON file in the order you want them applied. This example combines one factory package review with an animation adjustment. Replace the placeholder package and evidence filename with your own reviewed values.
+
+```json
+[
+  {"kind": "ads", "package": "org.example.promotions", "profile": "reviewed-firmware.json"},
+  {"kind": "animation", "action": "window-animation"}
+]
+```
+
+```text
+python3 start.py group-plan ID actions.json
+python3 start.py group-apply ID actions.json --confirm PLAN_ID
+python3 start.py group-status ID
+python3 start.py group-rollback ID RECEIPT
+```
+
+Use `preinstalled` for another optional factory package. Both require a local profile matching the exact firmware and package. Ads require evidence of fewer ad impressions. Relative profile paths resolve from the manifest directory. The supplied profile must be independently reviewed. A matching file alone cannot prove its claims. No vendor profiles ship with this build. [Firmware evidence format](feature-catalogue.md#review-evidence-for-a-firmware-specific-package)
+
+Other action kinds are `package` and `background` with a `package` field, `private_dns` with `hostname`, `freezer` with `value`, `governor` with `policy` and `value`, and `kernel_resource` with `action`, `selector` and `value` as strings. Supply the same `--keep-package`, `--keep-function` and, for kernel actions, `--trial` baseline on both commands. The integrated before/after timing report covers single operations. Measure group effects separately.
+
+After loss of connection, select the same device again and use `group-status` to pick up the receipt. Undo confirmed writes in reverse order. Add `--confirm-uncertain` only after confirming nobody changed the affected settings independently. If a firmware update permanently blocks recovery, check the device and archive with `group-archive ID RECEIPT --confirm RECEIPT`. This preserves the record and performs no Android write.
+
+## Rehearse ART on a disposable emulator
+
+Use `art-assess ID PACKAGE` on any supported Android to inspect one package. Stock ADB offers no way to restore its exact prior compilers' artifacts. The write trial uses an Android 14–16 emulator with the name `androbolic-art-*`, a local authenticated emulator console, working snapshots and a test app installed as a single APK.
+
+```text
+python3 start.py art-plan ID AVD PACKAGE speed-profile
+python3 start.py art-apply ID AVD PACKAGE speed-profile --confirm PLAN_ID
+python3 start.py art-status ID AVD
+python3 start.py art-rollback ID AVD RECEIPT --confirm RECEIPT
+```
+
+Restoring the snapshot can discard every change made inside that emulator after the snapshot was saved. Keep the emulator disposable and use it only for the ART trial. [ART Service](https://source.android.com/docs/core/runtime/configure/art-service) · [Android Emulator console](https://developer.android.com/studio/run/emulator-console)
+
+## Run the batch lab
+
+The lab prepares seven simulated changes, applies them in order and restores them in reverse. The result also includes a separate simulated file quarantine and recovery. No Android connection is required.
+
+```text
+python3 start.py lab
+python3 start.py lab --scenario reject
+python3 start.py lab --scenario disconnect
+```
+
+`reject` rehearses automatic recovery after a confirmed refusal before a write. `disconnect` leaves a pending receipt after an uncertain change, opens the journal again and completes recovery after synthetic confirmation. `original_state_matches` confirms the final simulated settings match the starting state. On Windows, use `py -3` or `python`.
+
 ## Try the demo without a device
 
 [Download the ZIP](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/archive/refs/heads/main.zip) and extract it, or use your existing checkout. Open a terminal in the project folder with Python 3.9 or later.
@@ -94,6 +214,10 @@ On Windows, run `py -3 start.py demo` or `python start.py demo`. The demo runs w
 This example shows why timing and function checks both matter. The second scenario shows automatic rollback when the Home check fails. The timings are synthetic.
 
 The `app_cleanup` section runs the same shortlist, disable and rollback code used on a connected device. It uses a simulated app and a temporary recovery database.
+
+The `system_trial` section uses the production tuning and rollback code with a simulated WindowManager. It shows the scale changing from `1.0` to `0.5` and returning to `1.0`.
+
+The `file_quarantine` section shows a synthetic move and verified restoration on the same volume, with zero bytes reclaimed. Live Downloads support currently covers inventory and verified copies.
 
 ### Package and animation simulator
 

@@ -6,6 +6,15 @@ Androbolic helps the owner remove unnecessary work from an older Android. A clea
 
 ## Available now
 
+The offline lab rehearses a single ordered sequence for device-specific ad and package changes, strict Private DNS, ART, cached apps, memory and I/O. It exercises refusal, uncertain writes, recovery and a file quarantine dry run. [Batch lab](maintenance.md#run-the-batch-lab)
+
+Experimental tools include symptom-based performance diagnostics and a reversible window-animation trial. Physical-device performance evidence remains open. [Run diagnostics and measure a trial](maintenance.md#performance-diagnostics-and-system-trial)
+
+- Review large Downloads files, verify a local copy and quarantine one selected file. The beta builds and installs the helper using a local Android NDK. On-device verification remains open. [Downloads](maintenance.md#review-downloads-and-save-a-verified-copy)
+- Match preinstalled-package evidence to the exact firmware. A matching report stays read-only. [Firmware evidence](feature-catalogue.md#review-evidence-for-a-firmware-specific-package)
+- Record CPU frequency policies and zRAM counters before a kernel experiment. [Kernel profile](maintenance.md#performance-diagnostics-and-system-trial)
+- Trial one optional app's background restriction or one already-writable CPUFreq governor. The journal binds the change to its measured baseline when supplied. A governor trial requires the baseline. [Reversible trials](maintenance.md#performance-diagnostics-and-system-trial)
+
 - Discover a device, inspect it and prepare a plan for one eligible third-party app. The owner can mark required apps and functions. Recovery restores the recorded package state on the same device and Android build.
 - Record one user task before and after the approved change, compare repeated timings and record function checks. Reboot-only and post-rollback measurements are optional. [Measured cleanup](maintenance.md#measure-one-task)
 - Start device discovery from the public launch link. To preview cleanup and recovery without a device, run `start.py demo` or ask the installed agent skill to show the demo. [Demo](maintenance.md#try-the-demo-without-a-device) · [Agent skill](setup.md#install-the-androbolic-skill)

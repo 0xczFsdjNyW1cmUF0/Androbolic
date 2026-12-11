@@ -23,6 +23,9 @@ from uuid import uuid4
 
 import batch
 import cleanup
+from features import SYMPTOMS
+from kernel_trial import GOVERNORS
+from storage_inventory import MAX_LIMIT, MAX_MINIMUM_MIB
 import trial
 from adb_tools import ADB_SERIAL, TRANSPORT_ID, CheckupError, TransportError, adb_supported, cache_dir, find_adb, run_adb
 from cleanup import state_dir as cleanup_state_dir
@@ -359,12 +362,116 @@ def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    version = Path(__file__).with_name("VERSION").read_text(encoding="ascii").strip()
+    parser.add_argument("--version", action="version", version=f"Androbolic {version}")
     commands = parser.add_subparsers(dest="command")
     scan = commands.add_parser("discover", help="find USB and Wi-Fi devices")
     scan.add_argument("--wait", type=int, default=8, metavar="SECONDS",
                       help="time to keep scanning for USB and Wi-Fi devices (default: 8)")
     inspect = commands.add_parser("inspect", help="connect to the chosen device and run read-only diagnostics")
     inspect.add_argument("choice", help="the ID returned by discover")
+    diagnosis = commands.add_parser("performance", help="read performance signals on the selected Android")
+    diagnosis.add_argument("choice", help="the ID returned by discover")
+    diagnosis.add_argument("--symptom", choices=SYMPTOMS)
+    kernel = commands.add_parser("kernel-profile", help="read CPU frequency policies and zRAM counters")
+    kernel.add_argument("choice", help="the ID returned by discover")
+    runtime = commands.add_parser("runtime-profile", help="read cached-app freezer and optional ART package status")
+    runtime.add_argument("choice", help="the ID returned by discover")
+    runtime.add_argument("--package", help="the exact installed app to inspect for ART compilation state")
+    art_assess = commands.add_parser("art-assess", help="inspect recoverability for one installed app")
+    art_assess.add_argument("choice", help="the ID returned by discover")
+    art_assess.add_argument("package")
+    art_plan = commands.add_parser("art-plan", help="plan a reversible ART trial on a disposable Android emulator")
+    art_apply = commands.add_parser("art-apply", help="snapshot the disposable emulator and compile one app")
+    art_status = commands.add_parser("art-status", help="find an active disposable emulator ART receipt")
+    art_rollback = commands.add_parser("art-rollback", help="restore the whole disposable emulator snapshot")
+    for action in (art_plan, art_apply, art_status, art_rollback):
+        action.add_argument("choice", help="the ID returned by discover")
+        action.add_argument("avd", help="the exact name of the dedicated androbolic-art-* emulator")
+    for action in (art_plan, art_apply):
+        action.add_argument("package")
+        action.add_argument("filter")
+    art_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    art_rollback.add_argument("receipt")
+    art_rollback.add_argument("--confirm", required=True, metavar="RECEIPT")
+    storage_scan = commands.add_parser("storage-scan", help="list large files directly inside Downloads")
+    storage_scan.add_argument("choice", help="the ID returned by discover")
+    storage_scan.add_argument("--minimum-mib", type=int, default=1)
+    storage_scan.add_argument("--limit", type=int, default=20)
+    storage_backup = commands.add_parser("storage-backup", help="verify a local copy of one Downloads file")
+    storage_backup.add_argument("choice", help="the ID returned by discover")
+    storage_backup.add_argument("name", help="the exact name from storage-scan")
+    storage_backup.add_argument("--output", type=Path, required=True, help="a new file on this computer")
+    file_plan = commands.add_parser("quarantine-plan", help="plan a reversible move using a verified helper")
+    file_apply = commands.add_parser("quarantine", help="move one approved Downloads file without overwriting")
+    file_rollback = commands.add_parser("quarantine-rollback", help="restore one quarantined file without overwriting")
+    file_status = commands.add_parser("quarantine-status", help="find an active quarantine receipt")
+    for action in (file_plan, file_apply, file_rollback, file_status):
+        action.add_argument("choice", help="the ID returned by discover")
+    for action in (file_plan, file_apply, file_rollback):
+        action.add_argument("--helper-sha256", help="use a manually installed helper instead of automatic setup")
+    for action in (file_plan, file_apply, file_rollback):
+        action.add_argument("--ndk", type=Path, help="path to a locally installed Android NDK")
+    for action in (file_plan, file_apply):
+        action.add_argument("name", help="the exact name from storage-scan")
+        action.add_argument("--backup", required=True, type=Path, help="the verified local copy")
+    file_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    file_rollback.add_argument("receipt")
+    group_plan = commands.add_parser("group-plan", help="plan a reversible group of Android changes")
+    group_apply = commands.add_parser("group-apply", help="apply the latest approved group")
+    group_status = commands.add_parser("group-status", help="find an active group receipt")
+    group_rollback = commands.add_parser("group-rollback", help="restore an Android group in reverse order")
+    group_archive = commands.add_parser("group-archive", help="archive a blocked group after a confirmed firmware change")
+    for action in (group_plan, group_apply, group_status, group_rollback, group_archive):
+        action.add_argument("choice", help="the ID returned by discover")
+    for action in (group_plan, group_apply):
+        action.add_argument("manifest", type=Path, help="local JSON file with ordered actions")
+        action.add_argument("--keep-package", action="append", default=[])
+        action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
+        action.add_argument("--trial", type=Path, help="baseline measurement for kernel actions")
+    group_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    group_rollback.add_argument("receipt")
+    group_rollback.add_argument("--confirm-uncertain", action="store_true")
+    group_archive.add_argument("receipt")
+    group_archive.add_argument("--confirm", required=True, metavar="RECEIPT")
+    firmware_review = commands.add_parser("firmware-review", help="match reviewed package evidence to this firmware")
+    firmware_review.add_argument("choice", help="the ID returned by discover")
+    firmware_review.add_argument("package")
+    firmware_review.add_argument("--profile", type=Path, help="a local evidence record")
+    firmware_review.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
+    tune_plan = commands.add_parser("tune-plan", help="plan a reversible system setting trial")
+    tune = commands.add_parser("tune", help="apply an owner-approved system setting trial")
+    for action in (tune_plan, tune):
+        action.add_argument("choice", help="the ID returned by discover")
+        action.add_argument("action", choices=cleanup.ANIMATION_SETTINGS)
+        action.add_argument("--trial", type=Path, help="bind the change to a baseline measurement")
+        action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
+    tune.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    governor_plan = commands.add_parser("governor-plan", help="plan a measured CPUFreq governor trial")
+    governor = commands.add_parser("governor", help="run an approved governor trial on a writable CPUFreq policy")
+    for action in (governor_plan, governor):
+        action.add_argument("choice", help="the ID returned by discover")
+        action.add_argument("policy", help="the exact CPUFreq policy, such as policy0")
+        action.add_argument("governor", choices=sorted(GOVERNORS))
+        action.add_argument("--trial", type=Path, required=True, help="saved baseline measurement")
+        action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
+    governor.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    for mutates in (False, True):
+        suffix = "" if mutates else "-plan"
+        dns = commands.add_parser("dns" + suffix, help="trial a provider in existing strict Private DNS mode")
+        resource = commands.add_parser("resource" + suffix, help="trial a writable memory or I/O setting")
+        freezer = commands.add_parser("freezer" + suffix, help="trial an explicit cached-app freezer setting")
+        for action in (dns, resource, freezer):
+            action.add_argument("choice", help="the ID returned by discover")
+            action.add_argument("--trial", type=Path, required=action is resource)
+            action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
+            if mutates:
+                action.add_argument("--confirm", required=True, metavar="PLAN_ID")
+        dns.add_argument("hostname")
+        resource.add_argument("action", choices=("swappiness", "io-scheduler"))
+        resource.add_argument("selector", help="vm for swappiness or the name of the block device")
+        resource.add_argument("value", help="the requested numeric value or scheduler")
+        freezer.add_argument("setting", choices=("enabled", "disabled"))
     plan = commands.add_parser("cleanup-plan", help="show optional apps or prepare a verified plan for one app")
     plan.add_argument("choice", help="the ID returned by discover")
     plan.add_argument("package", nargs="?", help="the package to check")
@@ -372,17 +479,23 @@ def main():
     clean.add_argument("choice", help="the ID returned by discover")
     clean.add_argument("package", help="the package approved by the owner")
     clean.add_argument("--confirm", required=True, metavar="PLAN_ID")
-    for action in (plan, clean):
+    bg_plan = commands.add_parser("background-plan", help="plan a reversible restriction for an optional app")
+    bg_apply = commands.add_parser("background", help="restrict a chosen app after the owner approves the plan")
+    for action in (bg_plan, bg_apply):
+        action.add_argument("choice", help="the ID returned by discover")
+        action.add_argument("package", help="the exact app reviewed by the owner")
+    bg_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    for action in (plan, clean, bg_plan, bg_apply):
         action.add_argument("--trial", type=Path, help="bind this cleanup to a saved baseline measurement")
         action.add_argument("--keep-package", action="append", default=[], metavar="PACKAGE",
                             help="keep a required app enabled; repeat for each app")
         action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS,
                             help="record a function the owner needs to check; repeat for each function")
-    rollback = commands.add_parser("rollback", help="restore the app's original enabled state")
+    rollback = commands.add_parser("rollback", help="restore the original app state or system setting")
     rollback.add_argument("choice", help="the ID returned by discover")
     rollback.add_argument("receipt", help="the active cleanup receipt")
     rollback.add_argument("--confirm-uncertain", action="store_true",
-                          help="confirm no independent app change after an interrupted cleanup")
+                          help="confirm no independent change after an interrupted operation")
     archive = commands.add_parser("archive-receipt", help="close a stale local receipt after manual review")
     archive.add_argument("choice", help="the ID returned by discover")
     archive.add_argument("receipt", help="the active cleanup receipt")
@@ -410,10 +523,23 @@ def main():
     report.add_argument("--include-device-profile", action="store_true",
                         help="include the recorded model, Android API and build in the report")
     commands.add_parser("demo", help="show a synthetic cleanup, functional failure and rollback without ADB")
+    from lab import SCENARIOS
+
+    lab = commands.add_parser("lab", help="rehearse a complete synthetic maintenance batch and rollback")
+    lab.add_argument("--scenario", choices=SCENARIOS, default="complete")
     args = parser.parse_args()
+    if args.command == "storage-scan" and not (
+        1 <= args.minimum_mib <= MAX_MINIMUM_MIB and 1 <= args.limit <= MAX_LIMIT
+    ):
+        parser.error(f"Use a positive --minimum-mib and --limit between 1 and {MAX_LIMIT}.")
     try:
         if args.command == "demo":
             print(json.dumps(trial.demo(), indent=2))
+            return
+        if args.command == "lab":
+            from lab import run
+
+            print(json.dumps(run(args.scenario), indent=2))
             return
         if args.command == "trial-report":
             print(json.dumps(trial.report(
@@ -428,8 +554,91 @@ def main():
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
         if args.command == "inspect":
             result = inspect_choice(adb, choice)
-        elif args.command in ("cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt"):
-            target = connect_choice(adb, choice, ready_only=args.command in ("trial-record", "archive-receipt"))
+        elif args.command in ("art-assess", "art-plan", "art-apply", "art-status", "art-rollback"):
+            import art_trial
+
+            target = connect_choice(adb, choice, ready_only=True)
+            device = cleanup.Device(adb, target, receipt_lookup=args.command == "art-assess", allow_disposable_art=True)
+            if args.command == "art-assess":
+                result = art_trial.assess(device.shell, device.api, args.package)
+            else:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if args.command in ("art-plan", "art-apply"):
+                    cleanup.require_no_active(device, directory)
+                workflow = art_trial.EmulatorTrial(device, args.avd, directory / "art.sqlite3")
+                if args.command == "art-plan":
+                    result = workflow.plan(args.package, args.filter)
+                elif args.command == "art-apply":
+                    result = workflow.apply(args.package, args.filter, args.confirm)
+                elif args.command == "art-status":
+                    result = workflow.active() or {"status": "idle"}
+                else:
+                    result = workflow.rollback(args.receipt, args.confirm)
+        elif args.command in ("group-plan", "group-apply", "group-status", "group-rollback", "group-archive"):
+            import device_batch
+
+            target = connect_choice(adb, choice, ready_only=True)
+            device = cleanup.Device(adb, target, receipt_lookup=args.command in ("group-status", "group-archive"))
+            result = device_batch.run(device, directory, args)
+        elif args.command in ("quarantine-plan", "quarantine", "quarantine-rollback", "quarantine-status"):
+            import quarantine_cli
+
+            target = connect_choice(adb, choice, ready_only=True)
+            device = cleanup.Device(adb, target, receipt_lookup=args.command == "quarantine-status")
+            result = quarantine_cli.run(device, directory, args)
+        elif args.command in ("performance", "kernel-profile", "runtime-profile",
+                              "storage-scan", "storage-backup", "firmware-review"):
+            target = connect_choice(adb, choice, ready_only=True)
+            serial, transport, _ = batch.listed_target(adb, target)
+
+            def shell(*command):
+                return adb("-s", serial, "shell", *command, transport_id=transport).strip()
+
+            if args.command == "storage-scan":
+                from storage_inventory import scan
+
+                if shell("am", "get-current-user") != "0":
+                    raise CheckupError("Downloads inventory requires Android user 0 in the foreground.")
+                result = scan(shell, minimum_mib=args.minimum_mib, limit=args.limit)
+            elif args.command == "storage-backup":
+                from storage_backup import backup
+
+                result = backup(shell, args.name, args.output)
+            elif args.command == "kernel-profile":
+                from performance import kernel_profile
+
+                result = kernel_profile(shell)
+            else:
+                api = shell("getprop", "ro.build.version.sdk")
+                if not re.fullmatch(r"[1-9][0-9]{0,2}", api):
+                    raise CheckupError("Could not read the Android API level.")
+                if args.command == "performance":
+                    from performance import diagnose
+
+                    result = diagnose(shell, int(api), args.symptom)
+                elif args.command == "runtime-profile":
+                    from runtime_profile import profile
+
+                    result = profile(shell, int(api), args.package)
+                else:
+                    from firmware_profiles import evaluate_profile
+
+                    identity = {
+                        "manufacturer": shell("getprop", "ro.product.manufacturer"),
+                        "device": shell("getprop", "ro.product.device"),
+                        "fingerprint": shell("getprop", "ro.build.fingerprint"),
+                        "sdk": int(api),
+                        "kernel": shell("uname", "-r"),
+                    }
+                    result = evaluate_profile(args.profile, identity, args.package, args.keep_function)
+        elif args.command in ("cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt",
+                              "tune-plan", "tune", "background-plan", "background", "governor-plan", "governor",
+                              "dns-plan", "dns", "resource-plan", "resource", "freezer-plan", "freezer"):
+            target = connect_choice(adb, choice, ready_only=args.command in (
+                "trial-record", "archive-receipt", "tune-plan", "tune", "background-plan", "background",
+                "governor-plan", "governor", "dns-plan", "dns", "resource-plan", "resource",
+                "freezer-plan", "freezer",
+            ))
             receipt_lookup = args.command == "archive-receipt" or (args.command == "cleanup-plan" and args.package is None)
             device = cleanup.Device(adb, target, receipt_lookup=receipt_lookup)
             trial_path = getattr(args, "trial", None)
@@ -440,6 +649,39 @@ def main():
             elif args.command == "cleanup":
                 result = cleanup.apply(device, directory, args.package, args.confirm,
                                        args.keep_package, args.keep_function, trial_id)
+            elif args.command == "tune-plan":
+                result = cleanup.tune_plan(device, directory, args.keep_function, trial_id, action=args.action)
+            elif args.command == "tune":
+                result = cleanup.tune(device, directory, args.confirm, args.keep_function, trial_id, action=args.action)
+            elif args.command == "background-plan":
+                result = cleanup.background_plan(device, directory, args.package, args.keep_package,
+                                                 args.keep_function, trial_id)
+            elif args.command == "background":
+                result = cleanup.apply_background(device, directory, args.package, args.confirm,
+                                                   args.keep_package, args.keep_function, trial_id)
+            elif args.command == "governor-plan":
+                result = cleanup.governor_plan(device, directory, args.policy, args.governor,
+                                               args.keep_function, trial_id)
+            elif args.command == "governor":
+                result = cleanup.apply_governor(device, directory, args.policy, args.governor,
+                                                args.confirm, args.keep_function, trial_id)
+            elif args.command in ("dns-plan", "dns", "resource-plan", "resource", "freezer-plan", "freezer"):
+                if args.command.startswith("dns"):
+                    kind, values = "private_dns", (args.hostname,)
+                elif args.command.startswith("freezer"):
+                    kind, values = "freezer", (args.setting,)
+                else:
+                    value = args.value
+                    if args.action == "swappiness":
+                        if not re.fullmatch(r"[0-9]{1,3}", value):
+                            raise CheckupError("Swappiness must be a whole number from 0 to 100.")
+                        value = int(value)
+                    kind, values = "kernel_resource", (args.action, args.selector, value)
+                if args.command.endswith("-plan"):
+                    result = cleanup.specialized_plan(device, directory, kind, values, args.keep_function, trial_id)
+                else:
+                    result = cleanup.apply_specialized(device, directory, kind, values, args.confirm,
+                                                       args.keep_function, trial_id)
             elif args.command == "archive-receipt":
                 result = cleanup.archive_receipt(device, directory, args.receipt)
             elif args.command == "trial-record":

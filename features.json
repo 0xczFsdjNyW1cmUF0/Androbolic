@@ -222,7 +222,7 @@
   {
     "id": "window_animation",
     "tier": "opt_in",
-    "status": "simulated",
+    "status": "experimental",
     "symptoms": [
       "home",
       "startup",
@@ -232,12 +232,12 @@
       "animation_setting",
       "transactional_rollback"
     ],
-    "summary": "Offer an explicit shorter window animation. Restore the original value or its absence. Label the result visual responsiveness, not faster CPU."
+    "summary": "Trial a shorter window animation after Settings and WindowManager agree on an explicit original value. Measure the visual transition and restore the original scale."
   },
   {
     "id": "transition_and_animator",
     "tier": "opt_in",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "home",
       "startup",
@@ -252,7 +252,7 @@
   {
     "id": "stock_recommendations",
     "tier": "opt_in",
-    "status": "planned",
+    "status": "simulated",
     "symptoms": [
       "home",
       "startup"
@@ -266,7 +266,7 @@
   {
     "id": "vendor_privacy_controls",
     "tier": "opt_in",
-    "status": "planned",
+    "status": "simulated",
     "symptoms": [
       "home",
       "startup"
@@ -295,7 +295,7 @@
   {
     "id": "per_app_background",
     "tier": "opt_in",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "startup",
       "memory",
@@ -341,7 +341,7 @@
   {
     "id": "private_dns",
     "tier": "opt_in",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "streaming",
       "home"
@@ -356,7 +356,7 @@
   {
     "id": "staged_file_cleanup",
     "tier": "opt_in",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "storage"
     ],
@@ -364,12 +364,12 @@
       "verified_backup",
       "transactional_rollback"
     ],
-    "summary": "Stage only owner-selected files with verified retrievable copies. Never erase app data, logs, offline maps or original files without confirmed recovery."
+    "summary": "Quarantine one owner-selected Downloads file with a verified local copy and a pinned native helper built using the local Android NDK."
   },
   {
     "id": "cached_app_freezer",
     "tier": "expert",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "memory",
       "startup",
@@ -380,13 +380,13 @@
       "freezer_confirmed",
       "transactional_rollback"
     ],
-    "summary": "Android 11+ feature. Verify actual kernel config and OEM support, observe notifications/media, distinguish Android 14+ behavior.",
+    "summary": "Rehearse changing an explicit setting on Android 11–16. Verify ActivityManager, notifications and media separately from setting read-back.",
     "min_api": 30
   },
   {
     "id": "memory_policy",
     "tier": "expert",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "memory",
       "startup",
@@ -397,7 +397,7 @@
       "memory_policy_supported",
       "transactional_rollback"
     ],
-    "summary": "Inspect pressure and thrashing before considering lmkd, memory priority or swappiness adjustments. Kernel features may be backported."
+    "summary": "Inspect pressure and thrashing first. A bounded swappiness trial requires an already-writable kernel setting and a measured baseline."
   },
   {
     "id": "zram_policy",
@@ -418,7 +418,7 @@
   {
     "id": "dexopt_legacy",
     "tier": "expert",
-    "status": "planned",
+    "status": "simulated",
     "symptoms": [
       "startup",
       "app"
@@ -434,7 +434,7 @@
   {
     "id": "art_service",
     "tier": "expert",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "startup",
       "app"
@@ -443,8 +443,9 @@
       "art_dexopt_supported",
       "transactional_rollback"
     ],
-    "summary": "On Android 14+ verify ART Service and exact profile support before any per-app trial. Leave normal idle dexopt intact.",
-    "min_api": 34
+    "summary": "Inspect ART on ordinary devices. Compile one test app on a disposable Android 14–16 emulator with whole-snapshot recovery.",
+    "min_api": 34,
+    "max_api": 36
   },
   {
     "id": "storage_maintenance",
@@ -463,7 +464,7 @@
   {
     "id": "cpu_policy",
     "tier": "expert",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "startup",
       "heat",
@@ -494,7 +495,7 @@
   {
     "id": "block_io",
     "tier": "expert",
-    "status": "planned",
+    "status": "experimental",
     "symptoms": [
       "storage",
       "startup",
@@ -504,7 +505,7 @@
       "io_scheduler_supported",
       "transactional_rollback"
     ],
-    "summary": "Identify the actual device behind /data and exposed scheduler before considering read-ahead or queue tuning. Preserve filesystem settings."
+    "summary": "A scheduler trial requires a designated unused lab disk, an exposed scheduler and a measured baseline. Mounted storage stays outside the trial."
   },
   {
     "id": "cache_clear",

@@ -36,6 +36,8 @@ class DemoDevice:
             return "24"
         if cmd == ("getprop", "ro.serialno"):
             return "virtual-demo"
+        if cmd == ("getprop", "ro.kernel.qemu"):
+            return ""
         if cmd == ("settings", "--user", "0", "get", "secure", "android_id"):
             return "1234567890abcdef"
         if cmd[:3] == ("pm", "list", "packages"):
@@ -60,6 +62,12 @@ class DemoDevice:
                     f"    User 0: installed=true hidden=false suspended=false enabled={self.optional_state}")
         if cmd[:2] == ("sh", "-c") and transport_id == "1":
             # Model the guarded Package Manager change entirely in memory.
+            if cmd[3] == "androbolic-animation":
+                if cmd[4:9] != ("virtual-demo", "1234567890abcdef", "demo/android/release",
+                                "window_animation_scale", self.animation):
+                    return "androbolic_precondition_failed"
+                self.animation = cmd[9]
+                return ""
             if cmd[4:7] != ("virtual-demo", "1234567890abcdef", "demo/android/release") or cmd[8:] != (
                 self.optional_app, "1", "/data/app/puzzle", str(self.optional_state)
             ):
@@ -81,6 +89,8 @@ class DemoDevice:
             return "Success"
         if cmd == ("settings", "get", "global", "window_animation_scale"):
             return self.animation
+        if cmd == ("dumpsys", "window", "-a", "windows"):
+            return f"Animation settings: disabled=false window={self.animation} transition=1.0 animator=1.0"
         if len(cmd) == 5 and cmd[:4] == ("settings", "put", "global", "window_animation_scale"):
             self.animation = cmd[4]
             return ""
@@ -105,6 +115,22 @@ def simulate_app_cleanup():
         change = cleanup.apply(device, folder, package, plan["plan_id"])
         restored = cleanup.rollback(device, folder, change["receipt"])
     return {"package": package, "apps_to_review": shortlist, "after_cleanup": change["status"], "rollback": restored}
+
+
+def simulate_system_trial():
+    import cleanup
+
+    android = DemoDevice(False)
+    device = cleanup.Device(android, ("virtual-demo", "1"))
+    with TemporaryDirectory(prefix="androbolic-tuning-") as directory:
+        folder = Path(directory)
+        plan = cleanup.tune_plan(device, folder, keep_functions=("home",))
+        change = cleanup.tune(device, folder, plan["plan_id"], keep_functions=("home",))
+        applied = android.animation
+        restored = cleanup.rollback(device, folder, change["receipt"])
+    return {"setting": plan["setting"], "before": plan["previous_state"], "applied": applied,
+            "restored": restored["restored_state"], "home_check": restored["home_check"],
+            "speedup_measured": change["speedup_measured"]}
 
 
 def rollback_all(restore, device, receipts):

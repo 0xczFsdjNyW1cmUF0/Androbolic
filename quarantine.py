@@ -1,0 +1,351 @@
+"""Receipt-driven Downloads quarantine for a non-clobber backend.
+
+Backends pin the primary user and use a same-filesystem no-replace rename.
+Stamps are observations around an ordinary pathname rename.
+"""
+
+import hashlib
+import json
+import os
+import sqlite3
+import stat
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from adb_tools import CheckupError
+from storage_backup import DOWNLOADS, MAX_BACKUP_BYTES, source_file
+
+
+QUARANTINE_ROOT = f"{DOWNLOADS.rsplit('/', 1)[0]}/.androbolic-quarantine"
+
+
+@dataclass(frozen=True)
+class Identity:
+    device: str
+    build: str
+    user: int = 0
+
+
+@dataclass(frozen=True)
+class Stamp:
+    inode: int
+    mtime: int
+    size: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class _Plan:
+    id: str
+    identity: Identity
+    name: str
+    stamp: Stamp
+    backup: Path
+
+
+def _file_identity(info):
+    # Atime can change during the read. Windows can report different ctime
+    # values through the path and descriptor APIs, so compare those separately.
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
+
+
+def _backup_matches(path, stamp):
+    if not 0 <= stamp.size <= MAX_BACKUP_BYTES:
+        return False
+    try:
+        initial = path.lstat()
+        if not stat.S_ISREG(initial.st_mode) or initial.st_size != stamp.size:
+            return False
+        with path.open("rb") as file:
+            opened = os.fstat(file.fileno())
+            if _file_identity(opened) != _file_identity(initial):
+                return False
+            digest = hashlib.sha256()
+            remaining = stamp.size
+            while remaining:
+                block = file.read(min(remaining, 1024 * 1024))
+                if not block:
+                    return False
+                remaining -= len(block)
+                digest.update(block)
+            after = os.fstat(file.fileno())
+            final = path.lstat()
+            return (
+                _file_identity(opened) == _file_identity(after) == _file_identity(final)
+                and opened.st_ctime_ns == after.st_ctime_ns
+                and initial.st_ctime_ns == final.st_ctime_ns
+                and digest.hexdigest() == stamp.sha256
+            )
+    except OSError:
+        return False
+
+
+def _destination(receipt):
+    return f"{QUARANTINE_ROOT}/{receipt}"
+
+
+def _result(receipt, state):
+    return {"status": state, "receipt_id": receipt, "reclaimed_bytes": 0}
+
+
+class Quarantine:
+    """Workflow over identity(), stamp(path) and rename_noreplace(source, destination).
+
+    The backend must distinguish an absent entry (None) from an inaccessible or
+    non-regular entry (error). A rename either preserves the prior destination or
+    moves one path on the same filesystem, and may report an indeterminate error.
+    """
+
+    def __init__(self, backend, journal_path):
+        self.backend = backend
+        self.journal_path = journal_path
+        self._selection = None
+        self._plan = None
+        with self._journal() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS quarantine (
+                    receipt TEXT PRIMARY KEY, device TEXT NOT NULL, build TEXT NOT NULL,
+                    name TEXT NOT NULL, stamp TEXT NOT NULL, backup TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('pending', 'quarantined', 'uncertain', 'restored'))
+                )
+            """)
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_quarantine ON quarantine(device) "
+                       "WHERE state != 'restored'")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS quarantine_approval (
+                    device TEXT PRIMARY KEY, binding TEXT NOT NULL, token TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS quarantine_helper (
+                    receipt TEXT PRIMARY KEY, checksum TEXT NOT NULL, provisioned INTEGER NOT NULL
+                )
+            """)
+
+    @contextmanager
+    def _journal(self, write=False):
+        with closing(sqlite3.connect(self.journal_path)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA synchronous=FULL")
+            if write:
+                db.execute("BEGIN IMMEDIATE")
+            yield db
+
+    def _identity(self):
+        identity = self.backend.identity()
+        if not isinstance(identity, Identity) or not identity.device or not identity.build or identity.user != 0:
+            raise CheckupError("Could not bind the primary Android user and its device build.")
+        return identity
+
+    def _check_identity(self, expected):
+        if self._identity() != expected:
+            raise CheckupError("The selected device or build changed.")
+
+    def inventory(self, names):
+        """Bind the exact reviewed names to a fresh device and content snapshot."""
+        self._selection = self._plan = None
+        identity = self._identity()
+        stamps = {}
+        for name in names:
+            path = source_file(name)
+            stamp = self.backend.stamp(path)
+            if stamp is not None:
+                stamps[name] = stamp
+        self._check_identity(identity)
+        self._selection = (identity, stamps)
+        return tuple(stamps)
+
+    def _check_plan(self, plan):
+        self._check_identity(plan.identity)
+        if not _backup_matches(plan.backup, plan.stamp):
+            raise CheckupError("The verified local copy is missing or no longer matches.")
+        if self.backend.stamp(source_file(plan.name)) != plan.stamp:
+            raise CheckupError("The selected Downloads file changed.")
+        self._check_identity(plan.identity)
+
+    def plan(self, name, backup_path):
+        self._plan = None
+        source_file(name)
+        if self._selection is None or name not in self._selection[1]:
+            raise CheckupError("Choose an exact filename from the latest inventory.")
+        identity, stamps = self._selection
+        backup = Path(backup_path).absolute()
+        stamp = stamps[name]
+        payload = json.dumps([asdict(identity), name, asdict(stamp), str(backup)], sort_keys=True).encode()
+        plan = _Plan(hashlib.sha256(payload).hexdigest(), identity, name, stamp, backup)
+        self._check_plan(plan)
+        self._plan = plan
+        return {"plan_id": plan.id, "name": name, "bytes": plan.stamp.size, "reclaimed_bytes": 0}
+
+    def _active(self, db, device):
+        return db.execute("SELECT * FROM quarantine WHERE device=? AND state != 'restored'", (device,)).fetchone()
+
+    def active(self):
+        with self._journal() as db:
+            row = self._active(db, self._identity().device)
+            return _result(row["receipt"], row["state"]) if row else None
+
+    def recovery_helper(self, receipt):
+        with self._journal() as db:
+            row = self._active(db, self._identity().device)
+            if not row or row["receipt"] != receipt or row["build"] != self._identity().build:
+                raise CheckupError("No matching active quarantine receipt for this device and build.")
+            helper = db.execute("SELECT checksum, provisioned FROM quarantine_helper WHERE receipt=?",
+                                (receipt,)).fetchone()
+        return (helper["checksum"], bool(helper["provisioned"])) if helper else None
+
+    def _record(self, db, receipt, state):
+        db.execute("UPDATE quarantine SET state=? WHERE receipt=?", (state, receipt))
+        return _result(receipt, state)
+
+    def publish(self, binding):
+        plan = self._plan
+        if plan is None:
+            raise CheckupError("Prepare a quarantine plan before requesting approval.")
+        token = uuid4().hex
+        with self._journal(write=True) as db:
+            row = self._active(db, plan.identity.device)
+            if row:
+                return _result(row["receipt"], row["state"])
+            db.execute("""
+                INSERT INTO quarantine_approval VALUES (?, ?, ?)
+                ON CONFLICT(device) DO UPDATE SET binding=excluded.binding, token=excluded.token
+            """, (plan.identity.device, binding, token))
+        return {"plan_id": token, "name": plan.name, "bytes": plan.stamp.size, "reclaimed_bytes": 0}
+
+    def apply(self, plan_id, *, approval=None, helper=None):
+        plan = self._plan
+        if plan is None or plan.id != plan_id:
+            raise CheckupError("Confirm the latest quarantine plan before moving a file.")
+        self._plan = None
+        self._check_plan(plan)
+        receipt = uuid4().hex
+        source, destination = source_file(plan.name), _destination(receipt)
+        with self._journal(write=True) as db:
+            if self._active(db, plan.identity.device):
+                raise CheckupError("Resolve the active quarantine receipt first.")
+            if approval is not None:
+                consumed = db.execute(
+                    "DELETE FROM quarantine_approval WHERE device=? AND binding=? AND token=?",
+                    (plan.identity.device, *approval),
+                )
+                if consumed.rowcount != 1:
+                    raise CheckupError("The quarantine approval changed or was already used. Prepare a new plan.")
+            db.execute("INSERT INTO quarantine VALUES (?, ?, ?, ?, ?, ?, 'pending')", (
+                receipt, plan.identity.device, plan.identity.build, plan.name, json.dumps(asdict(plan.stamp)),
+                str(plan.backup),
+            ))
+            if helper is not None:
+                db.execute("INSERT INTO quarantine_helper VALUES (?, ?, ?)", (receipt, *helper))
+
+        # Commit before the rename. Hold the next transaction over the checks and
+        # operation so another instance cannot apply or roll back this receipt concurrently.
+        with self._journal(write=True) as db:
+            current = self._active(db, plan.identity.device)
+            if current is None or current["receipt"] != receipt or current["state"] != "pending":
+                raise CheckupError("The quarantine receipt changed before the move.")
+            state = "uncertain"
+            try:
+                self._check_plan(plan)
+                if self.backend.stamp(destination) is None:
+                    self._check_identity(plan.identity)
+                    self.backend.rename_noreplace(source, destination)
+                    if self._at_location(plan.identity, plan.stamp, present=destination, empty=source):
+                        state = "quarantined"
+            except (CheckupError, OSError):
+                pass
+            return self._record(db, receipt, state)
+
+    def _at_location(self, identity, stamp, *, present, empty):
+        self._check_identity(identity)
+        present_stamp, empty_stamp = self.backend.stamp(present), self.backend.stamp(empty)
+        self._check_identity(identity)
+        return present_stamp == stamp and empty_stamp is None
+
+    def rollback(self, receipt_id):
+        identity = self._identity()
+        with self._journal(write=True) as db:
+            current = self._active(db, identity.device)
+            if current is None or current["receipt"] != receipt_id or current["build"] != identity.build:
+                raise CheckupError("No matching active quarantine receipt for this device and build.")
+            source, destination = source_file(current["name"]), _destination(receipt_id)
+            stamp = Stamp(**json.loads(current["stamp"]))
+            state = "uncertain"
+            try:
+                if self._at_location(identity, stamp, present=source, empty=destination):
+                    state = "restored"
+                elif self._at_location(identity, stamp, present=destination, empty=source):
+                    self.backend.rename_noreplace(destination, source)
+                    if self._at_location(identity, stamp, present=source, empty=destination):
+                        state = "restored"
+            except (CheckupError, OSError):
+                pass
+            return self._record(db, receipt_id, state)
+
+
+class SyntheticBackend:
+    """Deterministic in-memory Android paths with a no-replace rename boundary."""
+
+    def __init__(self, identity):
+        self.current_identity = identity
+        self.before_rename = None
+        self.after_rename = None
+        self._next_inode = 0
+        self._files = {}
+
+    def identity(self):
+        return self.current_identity
+
+    def put(self, path, data):
+        self._next_inode += 1
+        stamp = Stamp(self._next_inode, self._next_inode, len(data), hashlib.sha256(data).hexdigest())
+        self._files[path] = (stamp, data)
+
+    def stamp(self, path):
+        entry = self._files.get(path)
+        return entry[0] if entry else None
+
+    def read(self, path):
+        return self._files[path][1]
+
+    def paths(self):
+        return tuple(sorted(self._files))
+
+    def move_for_test(self, source, destination):
+        if destination in self._files:
+            raise FileExistsError
+        if source not in self._files:
+            raise FileNotFoundError
+        self._files[destination] = self._files.pop(source)
+
+    def rename_noreplace(self, source, destination):
+        if self.before_rename is not None:
+            self.before_rename(source, destination)
+        self.move_for_test(source, destination)
+        if self.after_rename is not None:
+            self.after_rename(source, destination)
+
+
+def demo():
+    """Run the quarantine and verified restore on a synthetic Android filesystem."""
+    name, data = "Sample.bin", b"synthetic Android file"
+    source = source_file(name)
+    backend = SyntheticBackend(Identity("synthetic-device", "synthetic-build"))
+    backend.put(source, data)
+    with TemporaryDirectory() as local:
+        local = Path(local)
+        backup = local / "local-copy.bin"
+        backup.write_bytes(data)
+        workflow = Quarantine(backend, local / "quarantine.sqlite3")
+        workflow.inventory([name])
+        plan = workflow.plan(name, backup)
+        moved = workflow.apply(plan["plan_id"])
+        restored = workflow.rollback(moved["receipt_id"])
+        return {
+            "mode": "synthetic", "quarantine_status": moved["status"], "rollback_status": restored["status"],
+            "restored_original": backend.stamp(source) is not None and backend.read(source) == data,
+            "reclaimed_bytes": 0, "device_writes": False,
+        }

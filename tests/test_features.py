@@ -23,8 +23,10 @@ class FeatureTests(unittest.TestCase):
         self.assertIn("art_service", ids)
         self.assertIn("app_startup", ids)
         self.assertFalse(result["live_writes"])
-        self.assertTrue(all(row["status"] in {"available", "simulated", "planned", "excluded"}
+        self.assertTrue(all(row["status"] in {"available", "experimental", "simulated", "planned", "excluded"}
                             for row in result["features"]))
+        animation = next(row for row in result["features"] if row["id"] == "window_animation")
+        self.assertEqual(animation["status"], "experimental")
 
     def test_version_gate_distinguishes_legacy_dexopt_and_art_service(self):
         tool = self.module()

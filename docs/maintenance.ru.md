@@ -76,6 +76,70 @@ python3 start.py trial-report before.trial.json after.trial.json
 
 Файлы замеров и квитанцию храните локально. Отчёт не включает идентификаторы устройства, квитанцию и локальное описание задачи. Для отчёта о совместимости добавьте `--include-device-profile`. Он включает доступные модель, уровень API и сборку. Проверьте эти поля перед публикацией. [Шаблон отчёта](device-report.ru.md)
 
+## Проверка загрузок и резервная копия
+
+Используйте идентификатор из последнего списка устройств. Поиск показывает обычные видимые файлы из корня папки «Загрузки» основного пользователя Android, начиная с самых больших. Если папка превышает лимит сканирования, команда сообщает о неполном результате. Имена и хеши файлов остаются на вашем компьютере.
+
+```text
+python3 start.py storage-scan ID --minimum-mib 10 --limit 20
+python3 start.py storage-backup ID --output androbolic-backup.zip -- "example.zip"
+```
+
+Передайте точное имя из списка и путь к новому файлу в существующей локальной папке. Androbolic сверяет SHA-256 оригинала и копии и сохраняет проверенный файл без перезаписи существующих. Поддерживаются файлы до 256 МиБ. На macOS и Linux для атомарного сохранения нужны жёсткие ссылки на диске назначения. Оригинал остаётся в «Загрузках». Освобождённое место в отчёте равно нулю.
+
+На Android API 26–36 команда `quarantine-plan ID --backup LOCAL_COPY -- NAME` собирает помощник из исходников через установленный Android NDK, выбирает ABI устройства, устанавливает проверенный файл и готовит папку карантина. Если NDK находится вне SDK, укажите путь через `--ndk`. Для переноса выполните `quarantine ID --backup LOCAL_COPY --confirm PLAN_ID -- NAME`. После обрыва снова выберите устройство и найдите запись через `quarantine-status ID`. Для восстановления выполните `quarantine-rollback ID RECEIPT`. Если помощник исчез, добавьте `--ndk` и используйте ту же копию исходников и версию NDK, чтобы получить хеш из записи. Ручной режим `--helper-sha256 HASH` использует помощник из `/data/local/tmp/androbolic-quarantine`.
+
+Используйте доверенное устройство, где другой процесс не меняет содержимое помощника во время исполнения. На время переноса остановите работу приложений, которые изменяют выбранный файл. При одновременной подмене файла запись может остаться неподтверждённой. При совпадении имён файл по адресу назначения сохраняется. Совместимость с ABI и хранилищем предстоит проверить на устройствах. [Исходники помощника](../native/) · [Сборка через Android NDK](https://developer.android.com/ndk/guides/cmake)
+
+## Применение и откат серии
+
+Запишите от одного до шестнадцати действий в локальный JSON в порядке выполнения. В примере названия пакета и профиля условные. Подставьте собственные проверенные значения.
+
+```json
+[
+  {"kind": "ads", "package": "org.example.promotions", "profile": "reviewed-firmware.json"},
+  {"kind": "animation", "action": "window-animation"}
+]
+```
+
+```text
+python3 start.py group-plan ID actions.json
+python3 start.py group-apply ID actions.json --confirm PLAN_ID
+python3 start.py group-status ID
+python3 start.py group-rollback ID RECEIPT
+```
+
+Для другого необязательного заводского пакета используйте `preinstalled`. Оба режима требуют локальный профиль проверенных данных для точной сборки и пакета. Для рекламы профиль должен подтверждать снижение числа показов. Путь к профилю отсчитывается от папки JSON. Готовые профили производителей в сборку не входят. [Формат данных о прошивке](feature-catalogue.ru.md)
+
+Также доступны `package` и `background` с полем `package`, `private_dns` с полем `hostname`, `freezer` с полем `value`, `governor` с полями `policy` и `value`, а также `kernel_resource` с полями `action`, `selector` и `value`. Значения полей задаются строками. Повторите одинаковые `--keep-package`, `--keep-function` и, для ядра, `--trial` в обеих командах. Связанный отчёт замеров поддерживает одиночные операции. Эффект серии измеряйте отдельно.
+
+После обрыва снова выберите то же устройство и найдите запись через `group-status`. Androbolic возвращает выполненные шаги в обратном порядке. Используйте `--confirm-uncertain` только после проверки, что никто не менял затронутое состояние отдельно. Если откат заблокировало обновление прошивки, проверьте устройство и выполните `group-archive ID RECEIPT --confirm RECEIPT`. Запись останется в журнале. Команда архивации не меняет Android.
+
+## Проба ART на отдельном эмуляторе
+
+`art-assess ID PACKAGE` показывает состояние компиляции одного приложения. Штатный ADB не умеет точно восстанавливать исходные артефакты компиляции. Для пробы с записью нужен отдельный эмулятор Android 14–16 с именем `androbolic-art-*`, локальной консолью с аутентификацией, работающими снимками и тестовым приложением из одного APK.
+
+```text
+python3 start.py art-plan ID AVD PACKAGE speed-profile
+python3 start.py art-apply ID AVD PACKAGE speed-profile --confirm PLAN_ID
+python3 start.py art-status ID AVD
+python3 start.py art-rollback ID AVD RECEIPT --confirm RECEIPT
+```
+
+При загрузке снимка эмулятор возвращается к прежнему состоянию целиком. Изменения после создания снимка могут пропасть, поэтому используйте этот эмулятор только для пробы ART. [ART Service](https://source.android.com/docs/core/runtime/configure/art-service) · [Консоль Android Emulator](https://developer.android.com/studio/run/emulator-console)
+
+## Запуск серии в симуляторе
+
+Симулятор готовит семь виртуальных изменений, применяет их по очереди и откатывает в обратном порядке. В отчёт также входит отдельная проба карантина и восстановления файла. Android для запуска не требуется.
+
+```text
+python3 start.py lab
+python3 start.py lab --scenario reject
+python3 start.py lab --scenario disconnect
+```
+
+`reject` проверяет автоматический откат, когда шаг был отклонён до записи. `disconnect` моделирует потерю связи после изменения. Запись остаётся в журнале, повторный запуск восстановления требует подтверждения, после которого серия откатывается. Поле `original_state_matches` показывает, совпало ли итоговое состояние симулятора с исходным. На Windows используйте `py -3` или `python`.
+
 ## Демонстрация без устройства
 
 [Скачайте ZIP](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/archive/refs/heads/main.zip) и распакуйте его или используйте свою копию проекта. Откройте терминал в папке проекта. Нужен Python 3.9 или новее.
@@ -95,6 +159,10 @@ python3 start.py demo
 
 В разделе `app_cleanup` подбор приложения, отключение и откат выполняет тот же код, что и при работе с подключённым Android. Для примера используются виртуальное приложение и временная база восстановления.
 
+Раздел `system_trial` использует код настройки и отката с виртуальным WindowManager. Масштаб меняется с `1.0` на `0.5` и возвращается к `1.0`.
+
+Раздел `file_quarantine` показывает синтетический перенос и восстановление файла с проверкой исходных байтов. Карантин на том же разделе освобождает 0 байт. На подключённом Android доступны поиск файлов и создание проверенной копии.
+
 ### Симулятор пакетов и анимаций
 
 ```text
@@ -103,3 +171,58 @@ python3 debloat.py simulate --launcher-failure
 ```
 
 Симулятор меняет длительность анимации и отключает тестовый пакет, затем отменяет оба изменения в обратном порядке. Вторая команда показывает восстановление при ошибке проверки домашнего экрана.
+## Диагностика нагрузки и системная проба
+
+После подключения запустите `python3 start.py performance ID --symptom memory`. Для другой проблемы используйте `startup`, `app`, `home`, `storage`, `heat` или `streaming`. Без `--symptom` команда показывает все сценарии. В отчёт попадают доступные показания давления на память, CPU и ввод-вывод, сведения о swap и zRAM, свободное место и тепловой статус. Недоступные данные остаются неизвестными. Одиночный снимок подсказывает, что проверить при повторении симптома.
+
+Команда `python3 start.py kernel-profile ID` показывает версию ядра, доступные политики CPUFreq и счётчики zRAM. CPUFreq показывает границы политики в кГц. На старых ядрах отчёт может содержать только `cpu0` с отметкой об ограниченном покрытии. Для сравнения снимайте показатели во время одной и той же нагрузки. [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html) · [zRAM](https://docs.kernel.org/admin-guide/blockdev/zram.html)
+
+Команда `python3 start.py runtime-profile ID --package PACKAGE` показывает доступные настройки и наблюдаемое состояние заморозки процессов, а также данные компиляции одного приложения. На Android 14 и новее для компиляции используется отчёт ART Service, на старых версиях — вывод менеджера пакетов. [Заморозка процессов](https://source.android.com/docs/core/perf/cached-apps-freezer) · [ART Service](https://source.android.com/docs/core/runtime/configure/art-service)
+
+Экспериментальная проба меняет один масштаб анимации на `0.5` для всего устройства. Выберите `window-animation` для анимации окон, `transition-animation` для переходов или `animator-duration` для длительности Animator. Androbolic принимает явно заданное исходное значение выше `0.5` и требует совпадения Settings и WindowManager. Длительность видимого перехода и готовность приложения к работе измеряйте отдельно.
+
+```text
+python3 start.py tune-plan ID window-animation --trial before.trial.json --keep-function home
+python3 start.py tune ID window-animation --trial before.trial.json --keep-function home --confirm PLAN_ID
+python3 start.py rollback ID RECEIPT
+```
+
+Файл `before.trial.json` создаётся командой `trial-record` из раздела замеров. После пробы повторите тот же замер и запишите проверку Home. После отката можно повторить замер ещё раз. Приложения и системные пробы используют одну очередь восстановления на устройство.
+
+Если вы самостоятельно смените масштаб, Androbolic сохранит текущее значение. После проверки Android и домашнего экрана устаревшую запись можно закрыть командой `archive-receipt ID RECEIPT --confirm-reviewed`.
+
+### Ограничение фоновой работы
+
+На Android 9–16 можно провести пробу с одним необязательным приложением. Для плана нужен выделенный UID и проверяемый режим AppOps. Приложение остаётся включённым. Если нужны его уведомления, синхронизация или воспроизведение, проверьте эти функции после изменения.
+
+```text
+python3 start.py background-plan ID PACKAGE --trial before.trial.json --keep-function notifications
+python3 start.py background ID PACKAGE --trial before.trial.json --keep-function notifications --confirm PLAN_ID
+python3 start.py rollback ID RECEIPT
+```
+
+### Проба регулятора CPU
+
+По отчёту ядра выберите одну политику `policyN` с уже доступным изменением регулятора. Для плана обязателен исходный замер. Сравнивайте одну и ту же нагрузку при сопоставимой температуре. После пробы восстановите прежний регулятор по локальной записи.
+
+```text
+python3 start.py governor-plan ID policy0 schedutil --trial before.trial.json
+python3 start.py governor ID policy0 schedutil --trial before.trial.json --confirm PLAN_ID
+python3 start.py rollback ID RECEIPT
+```
+
+Androbolic сверяет ядро, политику, список регуляторов, набор CPU и границы частоты. Проба затрагивает регулятор одной политики. [Интерфейс CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html#policy-interface-in-sysfs)
+
+### Проба Private DNS, памяти или ввода-вывода
+
+На Android 9 и новее можно попробовать выбранный вами адрес Private DNS, если уже включён строгий режим. Строгий режим сохраняется. После применения проверьте доступ к сайтам и нужные функции, например трансляцию. CLI сверяет сохранённый адрес. Доступность DNS и TLS остаются в отчёте непроверенными.
+
+```text
+python3 start.py dns-plan ID dns.example.test --keep-function casting
+python3 start.py dns ID dns.example.test --keep-function casting --confirm PLAN_ID
+python3 start.py rollback ID RECEIPT
+```
+
+Для пробы памяти запустите `resource-plan ID swappiness vm VALUE --trial before.trial.json`. Для планировщика ввода-вывода используйте `resource-plan ID io-scheduler DISK SCHEDULER --trial before.trial.json`. Планировщик доступен только на свободном лабораторном диске. Примените план через `resource` с теми же параметрами и `--confirm PLAN_ID`. Настройки должны быть доступны на запись до начала пробы.
+
+Для настройки заморозки кэшированных приложений на Android 11–16 используйте `freezer-plan ID enabled` или `freezer-plan ID disabled`. Примените план через `freezer ID SETTING --confirm PLAN_ID`. Запись отката хранит точное значение настройки. Фактическое состояние ActivityManager проверяйте повторным запуском `runtime-profile`.

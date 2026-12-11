@@ -21,8 +21,15 @@ The symptom selector accepts **startup**, **home**, **app**, **storage**, **heat
 | Field | Meaning |
 | --- | --- |
 | **tier** | Baseline observation, future automatic action, explicit opt-in, expert review, or excluded. |
-| **status** | Available read-only workflow, simulated change, planned feature, or excluded feature. |
+| **status** | Available read-only workflow, experimental action, simulated change, planned feature, or excluded feature. |
 | **availability** | Requirements satisfied from input, unverified, unsupported, or excluded. A profile-supplied feature flag is planning evidence only. |
 | **live_writes** | Always false for the offline catalogue. The [guided cleanup](maintenance.md) uses its own device-specific plan. |
 
 Use `start.py cleanup-plan ID` to see apps for live cleanup review, then request a plan for the exact package. The separate `debloat.py plan` command flags package names for investigation and marks them `review_only`. For memory and storage readings use `checkup.py snapshot`. After a firmware change, collect a new profile. [Live cleanup and offline demo](maintenance.md)
+## Review evidence for a firmware-specific package
+
+`python3 start.py firmware-review ID PACKAGE --profile reviewed.json --keep-function media` compares a local, manually reviewed evidence record with the selected device. Match the manufacturer, Android device code, build fingerprint, API level, kernel and exact package. Include the package purpose and dependency review, three measurement phases on physical hardware and exact rollback. Include Home and every required function in the before, after and restored checks. A record tracks one benefit, such as task readiness or ads observed. The command checks record consistency. The local reviewer still needs the original evidence.
+
+Without a matching record the package stays at `review_only`. An `evidence_matched` result is a review result. The command always reports `write_authorized: false`. Use the example structure in the firmware-profile tests when preparing a record. [Schema example](../tests/test_firmware_profiles.py)
+
+When the owner approves a reviewed record, the separate group planner can use it for an optional factory package. It runs its own checks and requires confirmation of the planned change. [Factory cleanup and group recovery](maintenance.md#apply-and-restore-a-group)

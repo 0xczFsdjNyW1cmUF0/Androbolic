@@ -1,0 +1,278 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Fixed-path Android quarantine helper. Build this source with the Android NDK.
+ * The caller must pin the verified binary, target transport, build and user 0.
+ * The prepare command can create only the fixed quarantine directory.
+ * AQ_TEST_ROOT is available only for synthetic non-Android host tests.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#if defined(__ANDROID__) && defined(AQ_TEST_ROOT)
+#error The test storage root is forbidden in an Android build
+#endif
+#if !defined(SYS_renameat2) && defined(__NR_renameat2)
+#define SYS_renameat2 __NR_renameat2
+#endif
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE (1U << 0)
+#endif
+
+#define DIR_FLAGS (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#define MAX_FILE_BYTES (256 * 1024 * 1024)
+
+static int report(const char *message) {
+    puts(message);
+    return 0;
+}
+
+static int open_storage(void) {
+#ifdef AQ_TEST_ROOT
+    return open(AQ_TEST_ROOT, DIR_FLAGS);
+#else
+    const char *parts[] = {"storage", "emulated", "0"};
+    int current = open("/", DIR_FLAGS);
+    for (size_t i = 0; current >= 0 && i < sizeof(parts) / sizeof(parts[0]); ++i) {
+        int next = openat(current, parts[i], DIR_FLAGS);
+        int error = errno;
+        close(current);
+        errno = error;
+        current = next;
+    }
+    return current;
+#endif
+}
+
+static int lowercase_hex(unsigned char byte) {
+    return (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f');
+}
+
+static int location(const char *scope, const char *name) {
+    size_t size = strlen(name);
+    if (strcmp(scope, "quarantine") == 0) {
+        if (size != 32) return -1;
+        for (size_t i = 0; i < size; ++i) {
+            if (!lowercase_hex((unsigned char)name[i])) return -1;
+        }
+        return 1;
+    }
+    if (strcmp(scope, "downloads") != 0 || !size || size > 255 || name[0] == '.') return -1;
+    for (size_t i = 0; i < size; ++i) {
+        unsigned char byte = (unsigned char)name[i];
+        if (byte < 32 || byte == 127 || byte == '/' || byte == '\\') return -1;
+    }
+    return 0;
+}
+
+static int same_inode(const struct stat *first, const struct stat *second) {
+    return first->st_dev == second->st_dev && first->st_ino == second->st_ino;
+}
+
+static int same_file(const struct stat *first, const struct stat *second) {
+    return same_inode(first, second) && first->st_mode == second->st_mode && first->st_size == second->st_size &&
+           first->st_mtim.tv_sec == second->st_mtim.tv_sec && first->st_mtim.tv_nsec == second->st_mtim.tv_nsec;
+}
+
+static int same_stamp(const struct stat *first, const struct stat *second) {
+    return same_file(first, second) && first->st_ctim.tv_sec == second->st_ctim.tv_sec &&
+           first->st_ctim.tv_nsec == second->st_ctim.tv_nsec;
+}
+
+static int same_directory(int root, const char *name, int expected_fd) {
+    struct stat expected, current;
+    return fstat(expected_fd, &expected) == 0 && fstatat(root, name, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+           S_ISDIR(current.st_mode) && same_inode(&expected, &current);
+}
+
+static int roots_unchanged(const int dirs[2]) {
+    int root = open_storage();
+    if (root < 0) return 0;
+    int current = same_directory(root, "Download", dirs[0]) &&
+                  same_directory(root, ".androbolic-quarantine", dirs[1]);
+    close(root);
+    return current;
+}
+
+static ssize_t read_retry(int fd, void *data, size_t size) {
+    ssize_t result;
+    do { result = read(fd, data, size); } while (result < 0 && errno == EINTR);
+    return result;
+}
+
+static int write_all(int fd, const unsigned char *data, size_t size) {
+    while (size) {
+        ssize_t sent = write(fd, data, size);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent <= 0) return 0;
+        data += sent;
+        size -= (size_t)sent;
+    }
+    return 1;
+}
+
+static int feed_hash(int input, int output, off_t remaining) {
+    unsigned char buffer[32768];
+    while (remaining > 0) {
+        size_t size = remaining < (off_t)sizeof(buffer) ? (size_t)remaining : sizeof(buffer);
+        ssize_t count = read_retry(input, buffer, size);
+        if (count <= 0 || !write_all(output, buffer, (size_t)count)) return 0;
+        remaining -= count;
+    }
+    return read_retry(input, buffer, 1) == 0;
+}
+
+static void hash_worker(const int feed[2], const int reply[2]) {
+    if (dup2(feed[0], STDIN_FILENO) < 0 || dup2(reply[1], STDOUT_FILENO) < 0) _exit(127);
+    if (feed[0] > STDERR_FILENO) close(feed[0]);
+    if (feed[1] > STDERR_FILENO) close(feed[1]);
+    if (reply[0] > STDERR_FILENO) close(reply[0]);
+    if (reply[1] > STDERR_FILENO) close(reply[1]);
+#ifdef __ANDROID__
+    execl("/system/bin/toybox", "toybox", "sha256sum", (char *)NULL);
+#else
+    execl("/usr/bin/sha256sum", "sha256sum", (char *)NULL);
+#endif
+    _exit(127);
+}
+
+static int file_digest(int input, off_t size, char digest[65]) {
+    int feed[2], reply[2];
+    if (pipe(feed) != 0) return 0;
+    if (pipe(reply) != 0) {
+        close(feed[0]);
+        close(feed[1]);
+        return 0;
+    }
+    pid_t worker = fork();
+    if (worker == 0) hash_worker(feed, reply);
+    close(feed[0]);
+    close(reply[1]);
+    int complete = worker > 0 && feed_hash(input, feed[1], size);
+    close(feed[1]);
+    char response[80];
+    size_t received = 0;
+    while (complete && received < sizeof(response)) {
+        ssize_t got = read_retry(reply[0], response + received, sizeof(response) - received);
+        if (got < 0) complete = 0;
+        if (got <= 0) break;
+        received += (size_t)got;
+    }
+    close(reply[0]);
+    if (worker < 0) return 0;
+    int status;
+    pid_t reaped;
+    do { reaped = waitpid(worker, &status, 0); } while (reaped < 0 && errno == EINTR);
+    /* Toybox and GNU print different numbers of spaces before stdin's "-". */
+    int formatted = (received == 67 && memcmp(response + 64, " -\n", 3) == 0) ||
+                    (received == 68 && memcmp(response + 64, "  -\n", 4) == 0);
+    if (!complete || reaped != worker || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || !formatted) return 0;
+    for (size_t i = 0; i < 64; ++i) {
+        if (!lowercase_hex((unsigned char)response[i])) return 0;
+    }
+    memcpy(digest, response, 64);
+    digest[64] = '\0';
+    return 1;
+}
+
+static int print_stamp(const int dirs[2], int scope, const char *name) {
+    struct stat named, opened, after;
+    int dir = dirs[scope];
+    if (fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
+        return report(errno == ENOENT && roots_unchanged(dirs) ? "AQ1 MISSING" : "AQ1 ERROR UNAVAILABLE");
+    }
+    if (!S_ISREG(named.st_mode) || named.st_size < 0 || named.st_size > MAX_FILE_BYTES) {
+        return report("AQ1 ERROR UNSAFE");
+    }
+    int file = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (file < 0) return report("AQ1 ERROR UNAVAILABLE");
+    char digest[65];
+    int stable = fstat(file, &opened) == 0 && same_stamp(&named, &opened) &&
+                 file_digest(file, opened.st_size, digest) && fstat(file, &after) == 0 &&
+                 fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) == 0 && same_stamp(&opened, &after) &&
+                 same_stamp(&opened, &named) && roots_unchanged(dirs);
+    close(file);
+    if (!stable) return report("AQ1 ERROR CHANGED");
+    printf("AQ1 STAMP %ju %jd %ld %ju %s\n", (uintmax_t)opened.st_ino, (intmax_t)opened.st_mtim.tv_sec,
+           opened.st_mtim.tv_nsec, (uintmax_t)opened.st_size, digest);
+    return 0;
+}
+
+static int move_file(const int dirs[2], int from, const char *source, int to, const char *destination) {
+#ifdef SYS_renameat2
+    struct stat before, after;
+    if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
+    if (fstatat(dirs[from], source, &before, AT_SYMLINK_NOFOLLOW) != 0) return report("AQ1 ERROR UNAVAILABLE");
+    if (!S_ISREG(before.st_mode) || before.st_size < 0 || before.st_size > MAX_FILE_BYTES) {
+        return report("AQ1 ERROR UNSAFE");
+    }
+    /* Directory FDs are pinned. The kernel checks the destination for collision.
+     * The source is still a pathname, so a replacement race can move a different
+     * entry. Verification flags that outcome for the existing receipt workflow.
+     */
+    if (syscall(SYS_renameat2, dirs[from], source, dirs[to], destination, (unsigned int)RENAME_NOREPLACE) != 0) {
+        if (errno == EEXIST) return report("AQ1 ERROR COLLISION");
+        if (errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP || errno == EXDEV) {
+            return report("AQ1 ERROR UNSUPPORTED");
+        }
+        return report("AQ1 ERROR FAILED");
+    }
+    if (fstatat(dirs[to], destination, &after, AT_SYMLINK_NOFOLLOW) != 0 || !same_file(&before, &after) ||
+        fstatat(dirs[from], source, &after, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT || !roots_unchanged(dirs)) {
+        return report("AQ1 ERROR CHANGED");
+    }
+    return report("AQ1 MOVED");
+#else
+    (void)dirs;
+    (void)from;
+    (void)source;
+    (void)to;
+    (void)destination;
+    return report("AQ1 ERROR UNSUPPORTED");
+#endif
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "version") == 0) return report("AQ1 READY");
+    int prepare = argc == 2 && strcmp(argv[1], "prepare") == 0;
+    int stamp = argc == 4 && strcmp(argv[1], "stamp") == 0;
+    int rename = argc == 6 && strcmp(argv[1], "rename") == 0;
+    if (!prepare && !stamp && !rename) return report("AQ1 ERROR UNSAFE");
+    int from = prepare ? -1 : location(argv[2], argv[3]);
+    int to = rename ? location(argv[4], argv[5]) : -1;
+    if (!prepare && (from < 0 || (rename && (to < 0 || from == to)))) return report("AQ1 ERROR UNSAFE");
+
+    int root = open_storage();
+    if (root < 0) return report("AQ1 ERROR UNSAFE");
+    int dirs[2];
+    dirs[0] = openat(root, "Download", DIR_FLAGS);
+    struct stat downloads, quarantine;
+    if (dirs[0] < 0 || fstat(dirs[0], &downloads) != 0) return report("AQ1 ERROR UNSAFE");
+    if (prepare) {
+        int current = open_storage();
+        struct stat original_root, current_root;
+        if (current < 0 || fstat(root, &original_root) != 0 || fstat(current, &current_root) != 0 ||
+            !same_inode(&original_root, &current_root) || !same_directory(root, "Download", dirs[0])) {
+            return report("AQ1 ERROR UNSAFE");
+        }
+        close(current);
+        if (downloads.st_dev != original_root.st_dev) return report("AQ1 ERROR UNSUPPORTED");
+        if (mkdirat(root, ".androbolic-quarantine", 0700) != 0 && errno != EEXIST) {
+            return report("AQ1 ERROR UNAVAILABLE");
+        }
+    }
+    dirs[1] = openat(root, ".androbolic-quarantine", DIR_FLAGS);
+    if (dirs[1] < 0 || fstat(dirs[1], &quarantine) != 0 ||
+        same_inode(&downloads, &quarantine)) return report("AQ1 ERROR UNSAFE");
+    if (downloads.st_dev != quarantine.st_dev) return report("AQ1 ERROR UNSUPPORTED");
+    if (prepare) return report(roots_unchanged(dirs) ? "AQ1 PREPARED" : "AQ1 ERROR CHANGED");
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return report("AQ1 ERROR FAILED");
+    return stamp ? print_stamp(dirs, from, argv[3]) : move_file(dirs, from, argv[3], to, argv[5]);
+}

@@ -1,0 +1,227 @@
+"""Use the Android cleanup adapters through the ordered recovery journal."""
+
+import json
+from pathlib import Path
+
+import cleanup
+import debloat
+import trial
+from adb_tools import CheckupError
+from batch_journal import BatchJournal, ChangeRejected
+
+
+_FIELDS = {
+    "animation": ("action",),
+    "package": ("package",),
+    "private_dns": ("hostname",),
+    "freezer": ("value",),
+    "kernel_resource": ("action", "selector", "value"),
+    "governor": ("policy", "value"),
+    "background": ("package",),
+    "preinstalled": ("package", "profile"),
+    "ads": ("package", "profile"),
+}
+
+
+def load_manifest(path):
+    with path.open("rb") as stream:
+        contents = stream.read(32769)
+    if len(contents) > 32768:
+        raise CheckupError("The group manifest is too large.")
+    try:
+        actions = json.loads(contents)
+    except (ValueError, RecursionError) as error:
+        raise CheckupError("The group manifest must be a JSON list of actions.") from error
+    if not isinstance(actions, list) or not 1 <= len(actions) <= 16:
+        raise CheckupError("The group manifest needs one to sixteen actions.")
+    for action in actions:
+        if not isinstance(action, dict) or not isinstance(action.get("kind"), str):
+            raise CheckupError("Invalid group manifest action.")
+        fields = _FIELDS.get(action["kind"])
+        if (fields is None or set(action) != {"kind", *fields}
+                or any(not isinstance(action[key], str) or not action[key] for key in fields)):
+            raise CheckupError("Invalid fields for the selected group action.")
+    # App actions share package identity even if they write different settings.
+    packages = [action["package"] for action in actions if "package" in action]
+    if len(set(packages)) != len(packages):
+        raise CheckupError("Use at most one action per package in a group.")
+    return actions
+
+
+class DeviceBatch:
+    def __init__(self, device, directory, choice):
+        self.device = device
+        self.identity = device.key
+        self.steps = {}
+        self.kept = set()
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with cleanup.journal(directory):
+            pass
+        self.journal = BatchJournal(directory / "cleanup.sqlite3", self, scope=[choice, device.transport],
+                                    exclusive=self._no_single_change)
+
+    def _no_single_change(self, db):
+        if cleanup.active(db, self.device):
+            raise CheckupError("Resolve the active single-operation receipt before starting a group.")
+
+    def prepare(self, actions, *, keep_packages, keep_functions, trial_id, base):
+        self.kept = set(keep_packages)
+        self._check_kept()
+        steps = []
+        for action in actions:
+            kind = action["kind"]
+            if kind in ("ads", "preinstalled"):
+                import firmware_cleanup
+
+                profile_path = base / Path(action["profile"])
+                steps.append(firmware_cleanup.plan(
+                    self.device, action["package"], profile_path, kind=kind,
+                    keep_packages=keep_packages, keep_functions=keep_functions,
+                ))
+                continue
+            arguments = [action[field] for field in _FIELDS[kind]]
+            if kind == "kernel_resource" and action["action"] == "swappiness":
+                value = action["value"]
+                if not value.isascii() or not value.isdecimal() or len(value) > 3:
+                    raise CheckupError("Swappiness must be an integer from 0 to 100.")
+                arguments[2] = int(value)
+            if kind == "animation":
+                plan = cleanup.animation_plan(self.device, keep_functions, trial_id, action=arguments[0])
+                key = "animation:" + plan["setting"]
+            elif kind in ("package", "background"):
+                prepare = cleanup.prepare if kind == "package" else cleanup.prepare_background
+                plan = prepare(self.device, arguments[0], keep_packages, keep_functions, trial_id)
+                key = kind + ":" + plan["package"]
+            elif kind == "governor":
+                plan = cleanup.prepare_governor(self.device, *arguments, keep_functions, trial_id)
+                key = "governor:" + action["policy"]
+            else:
+                plan = cleanup.prepare_specialized(self.device, kind, arguments, keep_functions, trial_id)
+                key = f"resource:{action['action']}:{action['selector']}" if kind == "kernel_resource" else kind
+            steps.append({"id": key, "before": {"plan": plan, "applied": False},
+                          "after": {"plan": plan, "applied": True}})
+        self.bind(steps)
+        return steps
+
+    def bind(self, steps):
+        self.steps = {step["id"]: step for step in steps}
+
+    def firmware_changed(self, steps):
+        originals = set()
+        for step in steps:
+            before = step["before"]
+            original = (before["firmware"]["fingerprint"] if step["id"].startswith("firmware:")
+                        else before["plan"]["build"])
+            originals.add(original)
+        current = self.device.shell("getprop", "ro.build.fingerprint")
+        return len(originals) == 1 and current == self.device.build and current not in originals
+
+    def _check_kept(self):
+        if self.kept and self.kept - cleanup.inventory(self.device, "-e"):
+            raise ChangeRejected("At least one required package could not be verified as enabled.")
+
+    def read(self, key):
+        if key.startswith("firmware:"):
+            import firmware_cleanup
+            return firmware_cleanup.read(self.device, key)
+        step = self.steps[key]
+        plan = step["before"]["plan"]
+        if self.device.build != plan["build"]:
+            raise CheckupError("Android build changed since the group was planned.")
+        for applied in (False, True):
+            if cleanup.change_matches(self.device, plan, applied):
+                if key.startswith("package:"):
+                    enabled = plan["package"] in cleanup.inventory(self.device, "-e")
+                    if enabled == applied:
+                        continue
+                return step["after" if applied else "before"]
+        return None
+
+    def change(self, key, expected, target):
+        if key.startswith("firmware:"):
+            import firmware_cleanup
+            forward = target["enabled"] == 3
+            if forward:
+                self._check_kept()
+            firmware_cleanup.change(self.device, key, expected, target)
+            if forward:
+                self._verify_forward_packages()
+            return
+        device = self.device
+        plan, forward = target["plan"], target["applied"]
+        if self.read(key) != expected:
+            raise ChangeRejected("The group action changed before the write.")
+        adapter = cleanup.SETTING_BACKENDS.get(plan.get("kind"))
+        try:
+            if not forward:
+                cleanup.restore_change(device, plan)
+                return
+            self._check_kept()
+            if debloat.launcher(device.shell) != plan["home"]:
+                raise ChangeRejected("Home resolution changed before the write.")
+            if adapter:
+                adapter.write(device, plan)
+            elif plan.get("kind") == "background":
+                cleanup.background_trial.apply(device.shell, cleanup.background_writer(device, plan),
+                                                 device.api, plan["package"], plan)
+            elif "setting" in plan:
+                cleanup.change_animation(device, plan["setting"], plan["previous"], plan["value"])
+            else:
+                device.change("disable-user", plan["package"], plan["version"], plan["previous"])
+        except (cleanup.WriteRejected, cleanup.background_trial.PreconditionChanged) as error:
+            raise ChangeRejected(str(error)) from error
+        except CheckupError as error:
+            if adapter and isinstance(error, adapter.PreconditionChanged):
+                raise ChangeRejected(str(error)) from error
+            raise
+        if debloat.launcher(device.shell) != plan["home"]:
+            raise CheckupError("Home resolution changed after applying a group action.")
+        self._verify_forward_packages()
+
+    def _verify_forward_packages(self):
+        try:
+            self._check_kept()
+        except ChangeRejected as error:
+            raise CheckupError("A required package is no longer enabled.") from error
+
+
+def run(device, directory, args):
+    group = DeviceBatch(device, directory, args.choice)
+    journal = group.journal
+    if args.command == "group-status":
+        return journal.active() or {"status": "idle"}
+    if args.command == "group-archive":
+        if args.confirm != args.receipt:
+            raise CheckupError("Confirm the exact group receipt to archive after a firmware change.")
+        return journal.archive(args.receipt, group.firmware_changed)
+    if args.command == "group-rollback":
+        group.bind(journal.recovery_steps(args.receipt))
+        return journal.rollback(args.receipt, confirm_uncertain=args.confirm_uncertain)
+    if journal.active():
+        raise CheckupError("Resolve the active group receipt first. Use group-status to find it.")
+    trial_id = cleanup.digest(trial.baseline_for(device, args.trial)) if args.trial else None
+    actions = load_manifest(args.manifest)
+    journal.scope.extend((actions, sorted(set(args.keep_package)), sorted(set(args.keep_function)), trial_id))
+    steps = group.prepare(actions, keep_packages=args.keep_package, keep_functions=args.keep_function,
+                          trial_id=trial_id, base=args.manifest.parent)
+    checks = set(args.keep_function)
+    for step in steps:
+        if step["id"].startswith("firmware:"):
+            checks.add("home")
+        else:
+            checks.update(step["before"]["plan"].get("keep_functions", ()))
+    checks = dict.fromkeys(sorted(checks), "unchecked")
+    if args.command == "group-apply":
+        return {**journal.apply(steps, args.confirm), "owner_checks": checks, "speedup_measured": False}
+    plan = journal.plan(steps)
+    review = []
+    for action, step in zip(actions, steps):
+        before, after = step["before"], step["after"]
+        if action["kind"] in ("ads", "preinstalled"):
+            original, wanted = before["enabled"], after["enabled"]
+        else:
+            snapshot = before["plan"]
+            original = snapshot["previous"]
+            wanted = snapshot.get("value", 3 if action["kind"] == "package" else snapshot.get("target"))
+        review.append({"id": step["id"], "kind": action["kind"], "before": original, "after": wanted})
+    return {**plan, "actions": review, "owner_checks": checks, "speedup_measured": False}
