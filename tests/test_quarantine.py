@@ -129,6 +129,9 @@ class QuarantineTests(unittest.TestCase):
             del held[source]
 
         def remove(source, destination, expected, survivor):
+            if cut == ["before-retire"]:
+                cut.clear()
+                raise OSError("disconnected before retirement")
             held[source] = backend._files.pop(source)
             if cut == ["retire"]:
                 cut.clear()
@@ -213,6 +216,19 @@ class QuarantineTests(unittest.TestCase):
         moved = self.apply()
         self.assertEqual(moved["status"], "quarantined")
         cut.append("copy")
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "uncertain")
+        del self.backend._files[self.source]
+        cut.append("reserve")
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "uncertain")
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "restored")
+        self.assertEqual(self.backend.paths(), (self.source,))
+
+    def test_retry_replaces_stale_stamp_if_the_restored_copy_disappeared(self):
+        cut = []
+        self._resumable_backend(cut)
+        moved = self.apply()
+        self.assertEqual(moved["status"], "quarantined")
+        cut.append("before-retire")
         self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "uncertain")
         del self.backend._files[self.source]
         cut.append("reserve")

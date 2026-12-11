@@ -310,7 +310,7 @@ class Quarantine:
     def _save_copy(db, receipt, copied, *, restoring):
         column = "restored_stamp" if restoring else "quarantine_stamp"
         db.execute(f"UPDATE quarantine_copy SET {column}=? WHERE receipt=?",
-                   (json.dumps(asdict(copied)), receipt))
+                   (json.dumps(asdict(copied)) if copied is not None else None, receipt))
 
     def _reserve_copy(self, receipt, identity, source, destination, expected, restoring):
         with self._journal(write=True) as db:
@@ -321,6 +321,7 @@ class Quarantine:
                 db.execute("""INSERT INTO quarantine_reservation VALUES (?, ?, '')
                               ON CONFLICT(receipt, restoring) DO UPDATE SET inode=''""",
                            (receipt, restoring))
+                self._save_copy(db, receipt, None, restoring=restoring)
             except (CheckupError, OSError):
                 self._record(db, receipt, "uncertain")
                 return None
