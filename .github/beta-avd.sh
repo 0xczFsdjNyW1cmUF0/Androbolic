@@ -21,7 +21,7 @@ with open('/dev/kvm','r+b',buffering=0) as kvm:
     print('KVM API 12 and KVM_CREATE_VM passed',flush=True)
 PY
 
-packages=( 'system-images;android-34;google_apis;x86_64' 'platforms;android-34' 'build-tools;34.0.0' )
+packages=( 'emulator' 'system-images;android-34;google_apis;x86_64' 'platforms;android-34' 'build-tools;34.0.0' )
 if [[ "$ACCEPTANCE_MODE" == maintenance ]]; then packages+=( 'ndk;27.3.13750724' ); fi
 sdkmanager --install "${packages[@]}"
 emulator -accel-check
@@ -43,7 +43,7 @@ finish() {
 }
 trap finish EXIT
 adb start-server
-emulator -avd "$avd" -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-audio -no-snapshot-load -show-kernel >"$lab/emulator.log" 2>&1 &
+emulator -avd "$avd" -port 5554 -accel on -gpu swiftshader_indirect -feature -Vulkan -no-window -no-audio -no-snapshot-load -show-kernel >"$lab/emulator.log" 2>&1 &
 emulator_pid=$!
 serial=emulator-5554
 ready=no
