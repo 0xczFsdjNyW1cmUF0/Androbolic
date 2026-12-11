@@ -305,6 +305,37 @@ static int copy_file(const int dirs[2], int from, const char *source, int to, co
     return 0;
 }
 
+/* A replacement that races the rename remains in the private hold instead
+ * of being unlinked. Sync the verified destination before moving the source. */
+static int retire_source(const int dirs[2], int from, const char *source, int to, const char *destination,
+                         const struct stat *before, const struct stat *copy) {
+    const char *receipt = from == 1 ? source : destination;
+    char hold[sizeof(".retired--") + 32 + 1];
+    snprintf(hold, sizeof(hold), ".retired-%s-%d", receipt, from);
+    if (fsync(dirs[to]) != 0 || !named_unchanged(dirs[to], destination, copy)) {
+        return report("AQ1 ERROR FAILED");
+    }
+    if (mkdirat(dirs[1], hold, 0700) != 0) {
+        return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
+    }
+    int holder = openat(dirs[1], hold, DIR_FLAGS);
+    if (holder < 0) return report("AQ1 ERROR FAILED");
+    struct stat retired;
+    int moved = same_directory(dirs[1], hold, holder) && roots_unchanged(dirs) &&
+                named_unchanged(dirs[from], source, before) &&
+                renameat(dirs[from], source, holder, "source") == 0;
+    int removed = moved && fstatat(holder, "source", &retired, AT_SYMLINK_NOFOLLOW) == 0 &&
+                  same_file(before, &retired) && named_unchanged(dirs[to], destination, copy) &&
+                  same_directory(dirs[1], hold, holder) && roots_unchanged(dirs) &&
+                  fsync(dirs[from]) == 0 && fsync(holder) == 0 && unlinkat(holder, "source", 0) == 0;
+    if (removed || !moved) {
+        if (same_directory(dirs[1], hold, holder)) unlinkat(dirs[1], hold, AT_REMOVEDIR);
+    }
+    close(holder);
+    if (removed) return report("AQ1 REMOVED");
+    return report(moved ? "AQ1 ERROR RETAINED" : "AQ1 ERROR CHANGED");
+}
+
 static int remove_copy(const int dirs[2], int from, const char *source, int to, const char *destination,
                        char *const expected[5], char *const survivor[5]) {
     if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
@@ -318,10 +349,11 @@ static int remove_copy(const int dirs[2], int from, const char *source, int to, 
     int verified = other >= 0 && !same_inode(&before, &copy) && roots_unchanged(dirs) &&
                    named_unchanged(dirs[to], destination, &copy) &&
                    named_unchanged(dirs[from], source, &before);
-    int removed = verified && unlinkat(dirs[from], source, 0) == 0;
+    int result = verified ? retire_source(dirs, from, source, to, destination, &before, &copy)
+                          : report("AQ1 ERROR CHANGED");
     close(input);
     if (other >= 0) close(other);
-    return report(removed ? "AQ1 REMOVED" : "AQ1 ERROR CHANGED");
+    return result;
 }
 
 /* Android's shell cannot hard-link files. Publish the exact staged executable

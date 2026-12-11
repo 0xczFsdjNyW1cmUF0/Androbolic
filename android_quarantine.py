@@ -21,6 +21,7 @@ _ERRORS = {
     "AQ1 ERROR UNSAFE": "The fixed Downloads or quarantine path could not be verified.",
     "AQ1 ERROR UNAVAILABLE": "The required Android storage directories or files are unavailable.",
     "AQ1 ERROR CHANGED": "The selected Android file or directory changed during the operation.",
+    "AQ1 ERROR RETAINED": "A changed file was retained in the quarantine recovery directory.",
     "AQ1 ERROR FAILED": "The Android quarantine helper could not complete its operation.",
     "AQ1 ERROR UNVERIFIED_HELPER": "The installed quarantine helper did not match the approved binary or device.",
 }

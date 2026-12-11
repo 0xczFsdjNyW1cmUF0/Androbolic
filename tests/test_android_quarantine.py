@@ -182,6 +182,12 @@ class NativeQuarantineFixtureTests(unittest.TestCase):
             wrong = copied[:-1] + ["0" * 64]
             self.assertEqual(invoke("remove-copy", "downloads", document.name, "quarantine", receipt,
                                     *expected, *wrong), "AQ1 ERROR UNSAFE")
+            hold = quarantine / f".retired-{receipt}-0"
+            hold.mkdir()
+            self.assertEqual(invoke("remove-copy", "downloads", document.name, "quarantine", receipt,
+                                    *expected, *copied), "AQ1 ERROR COLLISION")
+            self.assertEqual((document.read_bytes(), target.read_bytes()), (data, data))
+            hold.rmdir()
             self.assertEqual(invoke("remove-copy", "downloads", document.name, "quarantine", receipt,
                                     *expected, *copied), "AQ1 REMOVED")
             self.assertFalse(document.exists())
