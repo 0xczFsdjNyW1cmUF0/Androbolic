@@ -159,8 +159,8 @@ def consume_receipt(receipt, record):
         temporary.unlink(missing_ok=True)
 
 
-def animation_value(shell):
-    value = shell("settings", "get", "global", ANIMATION_KEY)
+def animation_value(shell, setting=ANIMATION_KEY):
+    value = shell("settings", "get", "global", setting)
     if value == "null":
         return None
     if not re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,4})?", value):

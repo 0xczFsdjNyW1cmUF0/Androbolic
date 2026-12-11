@@ -22,8 +22,9 @@ Start with what you can observe and compare the same task before and after a cha
 ## What Androbolic can change
 
 - **Available now.** Scan, measure and [prepare a cleanup plan](maintenance.md) for one optional third-party app. The CLI checks package roles, Home and the build before the owner can approve the change.
-- **In the simulator.** Change window animation duration and test multi-step recovery.
-- **Under research.** Manufacturer recommendation switches, background restrictions, per-app ART work, freezer, memory pressure, scheduling, zRAM and storage I/O. Review exact firmware support, measure the effect and prove recovery before adding an action. [Roadmap](landscape.md)
+- **Beta for compatibility testing.** Supported settings and optional packages can be grouped under one recovery record. The factory package path requires reviewed exact-firmware evidence. Quarantine requires a verified local copy. ART changes use whole-snapshot restoration on a dedicated emulator. [Group recovery](maintenance.md#apply-and-restore-a-group) · [ART](maintenance.md#rehearse-art-on-a-disposable-emulator)
+- **Experimental.** Animation scales, the app background AppOp, strict Private DNS, the freezer setting and compatible CPUFreq, swappiness or lab-disk I/O settings have bounded trials with recovery. These changes still need physical-device acceptance. [Performance diagnostics and system trial](maintenance.md#performance-diagnostics-and-system-trial)
+- **Under research.** Manufacturer recommendation switches, wider memory and zRAM policy, and additional scheduling and I/O controls. [Roadmap](landscape.md)
 
 Android 8 limits background work for qualifying apps. Android 9 adds App Standby Buckets, with actual restrictions affected by OEM and power state. Android 11 supports the cached-app freezer where the kernel exposes cgroup v2 freezer, and updated memory-pressure handling through lmkd. Android 14 strengthens freezer behaviour and moves dexopt to ART Service. Android API level, firmware, kernel build and actual available capabilities must be separate fields. A kernel version alone is too coarse. Android generations can share kernel families, and features such as PSI can be backported.
 

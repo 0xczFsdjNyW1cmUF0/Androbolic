@@ -6,17 +6,30 @@ import os
 import platform
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
+from batch_journal import active_on
 from pathlib import Path
 from uuid import uuid4
 
 import batch
+import background_trial
 import debloat
+import freezer_trial
+import kernel_resources
+import kernel_trial
+import private_dns_trial
 from adb_tools import CheckupError, TransportError
 from android_roles import role_holders
 
 
 ANDROID_ID = ("settings", "--user", "0", "get", "secure", "android_id")
+ANIMATION_SETTINGS = {
+    "window-animation": debloat.ANIMATION_KEY,
+    "transition-animation": "transition_animation_scale",
+    "animator-duration": "animator_duration_scale",
+}
+WINDOW_SCALE_INDEX = {setting: index for index, setting in enumerate(ANIMATION_SETTINGS.values())}
 CAMERA_ACTIONS = (
     "android.media.action.STILL_IMAGE_CAMERA", "android.media.action.STILL_IMAGE_CAMERA_SECURE",
     "android.media.action.IMAGE_CAPTURE", "android.media.action.IMAGE_CAPTURE_SECURE",
@@ -26,8 +39,12 @@ CAMERA_ACTIONS = (
 CAMERA_BUTTON = "android.intent.action.CAMERA_BUTTON"
 OWNER_FUNCTIONS = (
     "home", "alarm", "notifications", "calls", "payments", "media", "bluetooth-audio",
-    "hdmi-input", "remote-buttons", "casting", "navigation", "camera", "steering-controls",
+    "hdmi-input", "remote-buttons", "casting", "navigation", "camera", "steering-controls", "network",
 )
+SETTING_BACKENDS = {
+    "governor": kernel_trial, "private_dns": private_dns_trial, "kernel_resource": kernel_resources,
+    "freezer": freezer_trial,
+}
 PROTECTED_COMPONENTS = re.compile(
     r"sharedUser\s*=|android\.permission\.(?:BIND_[A-Z_]+|WRITE_SECURE_SETTINGS|"
     r"MANAGE_DEVICE_ADMINS|MODIFY_PHONE_STATE|INSTALL_PACKAGES)|"
@@ -40,12 +57,14 @@ PROTECTED_COMPONENTS = re.compile(
 
 # The ADB socket is bound to the selected transport. Check physical identity, build
 # and foreground user again inside the same shell invocation as the mutation.
-GUARDED_CHANGE = (
+GUARDED_IDENTITY = (
     'reject() { printf "androbolic_precondition_failed"; exit 0; }\n'
     '[ "$(getprop ro.serialno)" = "$1" ] && '
     '[ "$(settings --user 0 get secure android_id)" = "$2" ] && '
     '[ "$(getprop ro.build.fingerprint)" = "$3" ] && '
     '[ "$(am get-current-user)" = 0 ] || reject\n'
+)
+GUARDED_APP = GUARDED_IDENTITY + (
     'details="$(dumpsys package "$5")" || reject\n'
     'printf "%s\\n" "$details" | grep -Eq "^[[:blank:]]*versionCode=$6([[:blank:]]|$)" || reject\n'
     'printf "%s\\n" "$details" | sed "s/^[[:blank:]]*//" | grep -Fxq "codePath=$7" || reject\n'
@@ -54,7 +73,23 @@ GUARDED_CHANGE = (
     '  printf "%s\\n" "$state" | grep -Eq "(^|[[:blank:]])$flag([[:blank:]]|$)" || reject\n'
     'done\n'
     'pm list packages --user 0 -3 | grep -Fxq "package:$5" || reject\n'
+)
+GUARDED_CHANGE = GUARDED_APP + (
     'exec pm "$4" --user 0 "$5"'
+)
+GUARDED_BACKGROUND = GUARDED_APP + (
+    'entries="$(pm list packages --user 0 -U)" || reject\n'
+    'owners="$(printf "%s\\n" "$entries" | grep -E " uid:${9}$")" || reject\n'
+    '[ "$owners" = "package:$5 uid:${9}" ] || reject\n'
+    'uid_mode="$(cmd appops get --user 0 "${9}" RUN_ANY_IN_BACKGROUND)" || reject\n'
+    '[ "$uid_mode" = "$(printf "No operations.\\nDefault mode: allow")" ] || reject\n'
+    'mode="$(cmd appops get --user 0 "$5" RUN_ANY_IN_BACKGROUND)" || reject\n'
+    'case "${10}:${11}" in allow:ignore|ignore:allow) ;; *) reject ;; esac\n'
+    '[ "$(printf "%s\\n" "$mode" | wc -l)" -eq 1 ] || reject\n'
+    'printf "%s\\n" "$mode" | grep -Exq "RUN_ANY_IN_BACKGROUND: ${10}'
+    '(; time=[+0-9dhms-]+ ago)?(; rejectTime=[+0-9dhms-]+ ago)?'
+    '(; duration=[+0-9dhms-]+| [(]running[)])?" || reject\n'
+    'exec cmd appops set --user 0 "$5" RUN_ANY_IN_BACKGROUND "${11}"'
 )
 
 
@@ -74,8 +109,15 @@ class WriteRejected(CheckupError):
     """The device rejected the preflight before running Package Manager."""
 
 
+GUARDED_ANIMATION = GUARDED_IDENTITY + (
+    'case "$4" in window_animation_scale|transition_animation_scale|animator_duration_scale) ;; *) reject ;; esac\n'
+    '[ "$(settings get global "$4")" = "$5" ] || reject\n'
+    'exec settings put global "$4" "$6"'
+)
+
+
 class Device:
-    def __init__(self, adb, target, *, receipt_lookup=False):
+    def __init__(self, adb, target, *, receipt_lookup=False, allow_disposable_art=False):
         serial, transport, _ = batch.listed_target(adb, target)
         self.adb, self.serial, self.transport = adb, serial, transport
         hardware = self.shell("getprop", "ro.serialno")
@@ -95,6 +137,10 @@ class Device:
         self.identity = hardware, android_id, self.build
         self.key = digest(hardware, android_id)
         self.api = int(api)
+        if not allow_disposable_art and self.shell("getprop", "ro.kernel.qemu") == "1":
+            name = self.shell("getprop", "ro.boot.qemu.avd_name") or self.shell("getprop", "ro.kernel.qemu.avd_name")
+            if name.startswith("androbolic-art-"):
+                raise CheckupError("Use only ART trial commands on a dedicated androbolic-art-* emulator.")
         if not receipt_lookup:
             self.require_supported()
 
@@ -276,17 +322,100 @@ def mark_restored(database, device):
     database.execute("DELETE FROM active_cleanup WHERE device=?", (device.key,))
 
 
+def describe_change(plan):
+    if plan.get("kind") == "governor":
+        return {"policy": plan["policy"], "setting": "scaling_governor"}
+    if plan.get("kind") == "background":
+        return {"package": plan["package"], "operation": background_trial.OPERATION}
+    if plan.get("kind") == "kernel_resource":
+        return {"action": plan["action"], "selector": plan["selector"]}
+    if plan.get("kind") == "freezer":
+        return {"setting": plan["setting"], "runtime_effect": "unchecked"}
+    if "setting" in plan:
+        return {"setting": plan["setting"]}
+    return {"package": plan["package"]}
+
+
+def animation_plan(device, keep_functions=(), trial_id=None, *, action="window-animation"):
+    device.require_supported()
+    if action not in ANIMATION_SETTINGS:
+        raise CheckupError("Choose a supported animation action.")
+    setting = ANIMATION_SETTINGS[action]
+    previous = debloat.animation_value(device.shell, setting)
+    if previous is None:
+        raise CheckupError("An explicit original animation scale is required for a verifiable rollback.")
+    if float(previous) <= float(debloat.ANIMATION_TRIAL):
+        raise CheckupError("The selected animation scale is already at or below 0.5.")
+    if not window_scale_matches(device, setting, previous):
+        raise CheckupError("WindowManager did not confirm the original animation scale.")
+    if set(keep_functions) - set(OWNER_FUNCTIONS):
+        raise CheckupError("Unknown required function.")
+    return {"setting": setting, "previous": previous, "value": debloat.ANIMATION_TRIAL,
+            "build": device.build, "home": debloat.launcher(device.shell),
+            "keep_functions": sorted(set(keep_functions)), "trial_id": trial_id}
+
+
+def tune_plan(device, directory, keep_functions=(), trial_id=None, *, action="window-animation"):
+    require_no_active(device, directory)
+    plan = animation_plan(device, keep_functions, trial_id, action=action)
+    return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
+            "effect": "shorter_" + plan["setting"].removesuffix("_scale"),
+            "speedup_measured": False, "scope": "device_global",
+            "plan_id": digest(device.key, device.transport, plan),
+            "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked")}
+
+
+def change_animation(device, setting, expected, target):
+    device.require_supported()
+    if setting not in WINDOW_SCALE_INDEX:
+        raise CheckupError("Unknown animation setting.")
+    result = device.shell("sh", "-c", GUARDED_ANIMATION, "androbolic-animation", *device.identity,
+                          setting, expected, target)
+    if result == "androbolic_precondition_failed":
+        raise WriteRejected("The Android build, user or animation setting changed before the write.")
+
+
+def window_scale_matches(device, setting, expected, *, require_enabled=True):
+    if setting not in WINDOW_SCALE_INDEX:
+        raise CheckupError("Unknown animation setting.")
+    output = device.shell("dumpsys", "window", "-a", "windows")
+    values = re.findall(r"^[ \t]*Animation settings: disabled=(true|false) "
+                        r"window=([0-9.]+) transition=([0-9.]+) animator=([0-9.]+)[ \t]*$",
+                        output, re.M)
+    if "DUMP TIMEOUT" in output or len(values) != 1:
+        return False
+    disabled, *scales = values[0]
+    scale = scales[WINDOW_SCALE_INDEX[setting]]
+    return (re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,4})?", scale) is not None
+            and (not require_enabled or disabled == "false") and float(scale) == float(expected))
+
+
+def verify_animation(device, setting, expected, *, require_enabled):
+    for attempt in range(4):
+        if attempt:
+            time.sleep(0.25)
+        if (debloat.animation_value(device.shell, setting) == expected
+                and window_scale_matches(device, setting, expected, require_enabled=require_enabled)):
+            return True
+    return False
+
+
 def cleanup_plan(device, directory, package=None, keep_packages=(), keep_functions=(), trial_id=None):
     with journal(directory) as database:
         row = active(database, device)
+        group = active_on(database, device.key)
         last_restored = database.execute(
             "SELECT plan FROM restored_cleanup WHERE device=?", (device.key,)
         ).fetchone()
+    if group:
+        if package is not None:
+            raise CheckupError("Resolve the active group first. Use group-status to find its receipt.")
+        return {"active_group_receipt": group[0], "outcome": group[1]}
     if row:
         if package is not None:
             raise CheckupError(f"Roll back the active cleanup first using receipt {row[0]}.")
         plan = json.loads(row[1])
-        result = {"active_receipt": row[0], "package": plan["package"],
+        result = {"active_receipt": row[0], **describe_change(plan),
                   "outcome": "verified" if plan.get("verified") else "unverified"}
         if plan["build"] != device.build:
             result["recovery_blocked"] = "build_changed"
@@ -298,7 +427,7 @@ def cleanup_plan(device, directory, package=None, keep_packages=(), keep_functio
         result = {"apps_to_review": apps_to_review(device, keep_packages)}
         if last_restored:
             plan = json.loads(last_restored[0])
-            result["last_restore"] = {"package": plan["package"], "previous_state": plan["previous"]}
+            result["last_restore"] = {**describe_change(plan), "previous_state": plan["previous"]}
         return result
     plan = prepare(device, package, keep_packages, keep_functions, trial_id)
     return {
@@ -333,13 +462,161 @@ def restore_app(device, plan, *, allow_disabled_restore=True):
 
 
 def apply(device, directory, package, approval, keep_packages=(), keep_functions=(), trial_id=None):
-    plan = prepare(device, package, keep_packages, keep_functions, trial_id)
+    return apply_change(device, directory, approval,
+                        lambda: prepare(device, package, keep_packages, keep_functions, trial_id))
+
+
+def tune(device, directory, approval, keep_functions=(), trial_id=None, *, action="window-animation"):
+    return apply_change(device, directory, approval,
+                        lambda: animation_plan(device, keep_functions, trial_id, action=action))
+
+
+def require_no_active(device, directory):
+    with journal(directory) as database:
+        if active(database, device) or active_on(database, device.key):
+            raise CheckupError("Finish the active change before planning another operation.")
+
+
+def prepare_background(device, package, keep_packages, keep_functions, trial_id):
+    app = prepare(device, package, keep_packages, keep_functions, trial_id)
+    modes = background_trial.prepare(device.shell, device.api, package)
+    return {**app, "kind": "background", "enabled": app["previous"], **modes}
+
+
+def background_plan(device, directory, package, keep_packages=(), keep_functions=(), trial_id=None):
+    require_no_active(device, directory)
+    plan = prepare_background(device, package, keep_packages, keep_functions, trial_id)
+    return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
+            "plan_id": digest(device.key, device.transport, plan),
+            "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked"),
+            "speedup_measured": False}
+
+
+def apply_background(device, directory, package, approval, keep_packages=(), keep_functions=(), trial_id=None):
+    return apply_change(device, directory, approval,
+                        lambda: prepare_background(device, package, keep_packages, keep_functions, trial_id))
+
+
+def background_writer(device, plan):
+    def write(package, uid, expected, target):
+        response = device.shell("sh", "-c", GUARDED_BACKGROUND, "androbolic-background", *device.identity,
+                                "background", package, *plan["version"], str(plan["enabled"]),
+                                str(uid), expected, target)
+        if response == "androbolic_precondition_failed":
+            raise WriteRejected("The Android device, app or AppOps state changed before the write.")
+
+    return write
+
+
+def background_app_matches(device, plan):
+    package = plan["package"]
+    return (device.build == plan["build"]
+            and app_state(device, package)[:2] == (plan["version"], plan["enabled"])
+            and package in inventory(device, "-3") and package not in inventory(device, "-s")
+            and package in inventory(device, "-e"))
+
+
+def prepare_governor(device, policy, governor, keep_functions, trial_id):
+    if not trial_id:
+        raise CheckupError("A CPUFreq trial requires a baseline measurement.")
+    if set(keep_functions) - set(OWNER_FUNCTIONS):
+        raise CheckupError("Unknown required function.")
+    plan = kernel_trial.prepare(device, policy, governor)
+    return {**plan, "kind": "governor", "trial_id": trial_id, "home": debloat.launcher(device.shell),
+            "keep_functions": sorted({"home", *keep_functions})}
+
+
+def governor_plan(device, directory, policy, governor, keep_functions, trial_id):
+    require_no_active(device, directory)
+    plan = prepare_governor(device, policy, governor, keep_functions, trial_id)
+    return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
+            "kernel_release": plan["kernel_release"], "plan_id": digest(device.key, device.transport, plan),
+            "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked"), "speedup_measured": False}
+
+
+def apply_governor(device, directory, policy, governor, approval, keep_functions, trial_id):
+    return apply_change(device, directory, approval,
+                        lambda: prepare_governor(device, policy, governor, keep_functions, trial_id))
+
+
+def prepare_specialized(device, kind, arguments, keep_functions, trial_id):
+    if kind == "kernel_resource" and not trial_id:
+        raise CheckupError("A kernel trial requires a baseline measurement.")
+    if kind not in ("private_dns", "kernel_resource", "freezer") or set(keep_functions) - set(OWNER_FUNCTIONS):
+        raise CheckupError("Unsupported action or owner check.")
+    snapshot = SETTING_BACKENDS[kind].prepare(device, *arguments)
+    required = {"network"} if kind == "private_dns" else {"home"}
+    return {**snapshot, "kind": kind, "trial_id": trial_id, "home": debloat.launcher(device.shell),
+            "keep_functions": sorted(required | set(keep_functions))}
+
+
+def specialized_plan(device, directory, kind, arguments, keep_functions, trial_id):
+    require_no_active(device, directory)
+    plan = prepare_specialized(device, kind, arguments, keep_functions, trial_id)
+    return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
+            "plan_id": digest(device.key, device.transport, plan),
+            "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked"), "speedup_measured": False}
+
+
+def apply_specialized(device, directory, kind, arguments, approval, keep_functions, trial_id):
+    return apply_change(device, directory, approval,
+                        lambda: prepare_specialized(device, kind, arguments, keep_functions, trial_id))
+
+
+def change_matches(device, plan, applied):
+    adapter = SETTING_BACKENDS.get(plan.get("kind"))
+    if adapter:
+        return adapter.matches(device, plan, applied=applied)
+    if plan.get("kind") == "background":
+        return background_app_matches(device, plan) and background_trial.matches(
+            device.shell, device.api, plan["package"], plan, applied=applied,
+        )
+    if "setting" in plan:
+        expected = plan["value"] if applied else plan["previous"]
+        return verify_animation(device, plan["setting"], expected, require_enabled=applied)
+    expected = 3 if applied else plan["previous"]
+    return app_state(device, plan["package"])[:2] == (plan["version"], expected)
+
+
+def restore_change(device, plan, *, allow_disabled_restore=True):
+    adapter = SETTING_BACKENDS.get(plan.get("kind"))
+    if adapter:
+        if not allow_disabled_restore and not adapter.matches(device, plan, applied=False):
+            raise CheckupError("Confirm no independent change with --confirm-uncertain before restoring the setting.")
+        adapter.write(device, plan, restore=True)
+        return
+    if plan.get("kind") == "background":
+        if not background_app_matches(device, plan):
+            raise CheckupError("The Android build or app changed since the background trial.")
+        background_trial.restore(device.shell, background_writer(device, plan), device.api, plan["package"], plan,
+                                 allow_restore=allow_disabled_restore)
+        return
+    if "setting" not in plan:
+        restore_app(device, plan, allow_disabled_restore=allow_disabled_restore)
+        return
+    if device.build != plan["build"]:
+        raise CheckupError("Android build changed since tuning.")
+    current = debloat.animation_value(device.shell, plan["setting"])
+    if current != plan["previous"]:
+        if current != plan["value"]:
+            raise CheckupError("The animation setting was changed outside Androbolic.")
+        if not allow_disabled_restore:
+            raise CheckupError("The tuning outcome was unverified. Confirm no independent change with --confirm-uncertain.")
+        change_animation(device, plan["setting"], current, plan["previous"])
+    if not change_matches(device, plan, applied=False):
+        raise CheckupError("Could not verify the restored animation setting.")
+
+
+def apply_change(device, directory, approval, prepare_change):
+    plan = prepare_change()
     if approval != digest(device.key, device.transport, plan):
         raise CheckupError("The cleanup plan changed. Generate a new plan and confirm it with the owner.")
     receipt = uuid4().hex
     with journal(directory) as database:
         with database:
             database.execute("BEGIN IMMEDIATE")
+            if active_on(database, device.key):
+                raise CheckupError("Resolve the active group first. Use group-status to find its receipt.")
             row = active(database, device)
             if row:
                 raise CheckupError(f"Roll back the active cleanup first using receipt {row[0]}.")
@@ -352,20 +629,31 @@ def apply(device, directory, package, approval, keep_packages=(), keep_functions
             if not row or row[0] != receipt:
                 raise CheckupError("The cleanup receipt was closed before applying the plan.")
             try:
-                if prepare(device, package, keep_packages, keep_functions, trial_id) != plan:
-                    raise CheckupError("The app changed before cleanup. Generate a new plan.")
+                if prepare_change() != plan:
+                    raise CheckupError("The device state changed. Generate a new plan.")
             except (CheckupError, TransportError, KeyboardInterrupt):
                 database.execute("DELETE FROM active_cleanup WHERE receipt=?", (receipt,))
                 database.commit()
                 raise
             try:
-                device.change("disable-user", package, plan["version"], plan["previous"])
-                if (app_state(device, package)[:2] != (plan["version"], 3)
-                        or debloat.launcher(device.shell) != plan["home"]):
-                    raise CheckupError("Could not verify that the app was disabled and Home still resolves.")
-                if keep_packages and set(keep_packages) - inventory(device, "-e"):
+                adapter = SETTING_BACKENDS.get(plan.get("kind"))
+                if adapter:
+                    try:
+                        adapter.write(device, plan)
+                    except adapter.PreconditionChanged as error:
+                        raise WriteRejected(str(error)) from error
+                elif plan.get("kind") == "background":
+                    background_trial.apply(device.shell, background_writer(device, plan), device.api,
+                                           plan["package"], plan)
+                elif "setting" in plan:
+                    change_animation(device, plan["setting"], plan["previous"], plan["value"])
+                else:
+                    device.change("disable-user", plan["package"], plan["version"], plan["previous"])
+                if not change_matches(device, plan, applied=True) or debloat.launcher(device.shell) != plan["home"]:
+                    raise CheckupError("Could not verify the change and Home resolution.")
+                if plan.get("keep_packages") and set(plan["keep_packages"]) - inventory(device, "-e"):
                     raise CheckupError("A required app is no longer enabled.")
-            except WriteRejected:
+            except (WriteRejected, background_trial.PreconditionChanged):
                 database.execute("DELETE FROM active_cleanup WHERE receipt=?", (receipt,))
                 database.commit()
                 raise
@@ -373,15 +661,16 @@ def apply(device, directory, package, approval, keep_packages=(), keep_functions
                 raise CheckupError(f"Cleanup outcome is unknown. Reconnect and roll back using receipt {receipt}.") from error
             except CheckupError as error:
                 try:
-                    restore_app(device, plan)
+                    restore_change(device, plan)
                 except (CheckupError, TransportError) as recovery_error:
                     raise CheckupError(f"Rollback could not finish. Use receipt {receipt} to retry.") from recovery_error
                 mark_restored(database, device)
                 database.commit()
-                raise CheckupError("Cleanup verification failed. The original app state was restored.") from error
+                raise CheckupError("Change verification failed. The original state was restored.") from error
             database.execute("UPDATE active_cleanup SET plan=? WHERE receipt=?",
                              (json.dumps({**plan, "verified": True}), receipt))
-    return {"package": package, "status": "disabled", "receipt": receipt, "speedup_measured": False,
+    return {**describe_change(plan), "status": "changed" if "setting" in plan or "kind" in plan else "disabled",
+            "receipt": receipt, "speedup_measured": False,
             "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked")}
 
 
@@ -404,9 +693,8 @@ def trial_checkpoint(device, directory, phase, trial_id):
             raise CheckupError("The cleanup receipt belongs to a different baseline.")
         if phase == "after" and not plan.get("verified"):
             raise CheckupError("The applied cleanup has not been verified.")
-        expected = 3 if phase == "after" else plan["previous"]
-        if plan["build"] != device.build or app_state(device, plan["package"])[:2] != (plan["version"], expected):
-            raise CheckupError("The build or package state no longer matches the cleanup receipt.")
+        if plan["build"] != device.build or not change_matches(device, plan, applied=phase == "after"):
+            raise CheckupError("The build or device state no longer matches the recovery receipt.")
         if plan.get("keep_packages") and set(plan["keep_packages"]) - inventory(device, "-e"):
             raise CheckupError("A required app is no longer enabled. Check it before recording a measurement.")
         return receipt, plan.get("keep_functions", [])
@@ -419,16 +707,17 @@ def rollback(device, directory, receipt, confirm_uncertain=False):
         if not row or row[0] != receipt:
             raise CheckupError("No matching active receipt for this physical device.")
         plan = json.loads(row[1])
-        restore_app(device, plan, allow_disabled_restore=plan.get("verified", False) or confirm_uncertain)
+        restore_change(device, plan, allow_disabled_restore=plan.get("verified", False) or confirm_uncertain)
         try:
             home_check = "matches" if debloat.launcher(device.shell) == plan["home"] else "changed"
         except (CheckupError, TransportError):
             home_check = "unverified"
         mark_restored(database, device)
     return {
-        "package": plan["package"],
+        **describe_change(plan),
         "status": "restored",
-        "restored_state": "default" if plan["previous"] == 0 else "enabled",
+        "restored_state": (plan["previous"] if "setting" in plan or "kind" in plan else
+                           {0: "default", 1: "enabled"}[plan["previous"]]),
         "home_check": home_check,
         "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked"),
     }
@@ -437,6 +726,18 @@ def rollback(device, directory, receipt, confirm_uncertain=False):
 def stale_reason(device, plan):
     if device.build != plan["build"]:
         return "build_changed"
+    adapter = SETTING_BACKENDS.get(plan.get("kind"))
+    if adapter:
+        reason = adapter.archive_reason(device, plan)
+        if reason is not None:
+            return reason
+        raise CheckupError("Could not verify an independent change. Use rollback if the setting still matches.")
+    if "setting" in plan:
+        current = debloat.animation_value(device.shell, plan["setting"])
+        if (current is not None and float(current) not in (float(plan["previous"]), float(plan["value"]))
+                and window_scale_matches(device, plan["setting"], current, require_enabled=False)):
+            return "setting_changed"
+        raise CheckupError("Could not verify an independent setting change. Use rollback if the value still matches.")
     # Include hidden packages, retained data and apps still installed for another user.
     known = inventory(device, "-u")
     if "android" not in known:
@@ -444,11 +745,26 @@ def stale_reason(device, plan):
     if plan["package"] not in known:
         return "app_removed"
     details = package_details(device, plan["package"])
-    installed = re.findall(r"^[ \t]*User 0:[^\r\n]*[ \t]installed=(true|false)\b", details, re.M)
+    user_rows = [line for line in details.splitlines() if re.match(r"^[ \t]*User 0:", line)
+                 and re.search(r"(?<!\S)installed=(true|false)(?!\S)", line)]
+    installed = [re.search(r"(?<!\S)installed=(true|false)(?!\S)", line)[1] for line in user_rows]
     if installed == ["false"]:
         return "app_removed"
-    if parse_app_state(details)[0] != plan["version"]:
+    if plan.get("kind") == "background" and installed == ["true"]:
+        user, = user_rows
+        hidden = re.findall(r"(?<!\S)hidden=(true|false)(?!\S)", user)
+        suspended = re.findall(r"(?<!\S)suspended=(true|false)(?!\S)", user)
+        if len(hidden) == len(suspended) == 1 and (hidden == ["true"] or suspended == ["true"]):
+            return "app_policy_changed"
+    version, enabled, _ = parse_app_state(details)
+    if version != plan["version"]:
         return "app_changed"
+    if plan.get("kind") == "background":
+        if enabled != plan["enabled"]:
+            return "app_enabled_state_changed"
+        reason = background_trial.archive_reason(device.shell, device.api, plan["package"], plan)
+        if reason is not None:
+            return reason
     raise CheckupError("The recorded build and app still match. Use rollback to restore the app.")
 
 
@@ -463,4 +779,4 @@ def archive_receipt(device, directory, receipt):
         reason = stale_reason(device, plan)
         database.execute("INSERT INTO archived_cleanup VALUES (?, ?, ?, ?)", (receipt, device.key, row[1], reason))
         database.execute("DELETE FROM active_cleanup WHERE receipt=?", (receipt,))
-    return {"package": plan["package"], "status": "archived", "reason": reason, "device_writes": False}
+    return {**describe_change(plan), "status": "archived", "reason": reason, "device_writes": False}

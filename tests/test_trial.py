@@ -175,13 +175,19 @@ class TrialTests(unittest.TestCase):
     def test_demo_runs_without_adb_and_labels_results(self):
         with patch.object(start.cleanup, "rollback", wraps=start.cleanup.rollback) as rollback:
             result = self.run_cli("demo", offline=True)
-        self.assertEqual(rollback.call_count, 1)
+        self.assertEqual(rollback.call_count, 2)
         app = result["app_cleanup"]
         self.assertIn(app["package"], app["apps_to_review"])
         self.assertEqual(app["after_cleanup"], "disabled")
         self.assertEqual(app["rollback"]["restored_state"], "default")
         self.assertEqual(app["rollback"]["home_check"], "matches")
         self.assertNotIn("receipt", json.dumps(app))
+        system = result["system_trial"]
+        self.assertEqual((system["before"], system["applied"], system["restored"]), ("1.0", "0.5", "1.0"))
+        self.assertFalse(system["speedup_measured"])
+        self.assertEqual(result["file_quarantine"]["rollback_status"], "restored")
+        self.assertEqual(result["file_quarantine"]["reclaimed_bytes"], 0)
+        self.assertNotIn("receipt", json.dumps(system))
         self.assertTrue(result["synthetic"])
         self.assertEqual(result["cleanup"]["final_state"]["package_state"], 0)
         self.assertEqual(result["trial"]["recommendation"], "review_failed_functions")

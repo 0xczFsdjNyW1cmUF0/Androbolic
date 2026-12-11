@@ -1,0 +1,29 @@
+# Changelog
+
+[Русский](CHANGELOG.ru.md) · [Current version](VERSION)
+
+## 0.1.0-beta.1
+
+- Added ordered Android group application and reverse recovery with one-use plan confirmation, a durable receipt and separate archive for a verified firmware change.
+- Added exact-firmware cleanup of optional factory packages and dedicated ad packages with a reviewed local profile. No OEM profiles are bundled.
+- Added one-app ART trials on disposable Android 14–16 emulators with whole-snapshot restoration. ART assessment on ordinary Android remains read-only.
+- Added automatic quarantine-helper build and installation using an existing local NDK. Recovery reuses the saved digest and can rebuild the same helper.
+- This beta is for compatibility testing. Device compatibility, recovery and repeatable performance measurements are required for stable release.
+
+## 0.1.0-alpha.1
+
+- First numbered development build. Device discovery, optional app cleanup, measurements and single-action recovery form the baseline.
+- Added the offline batch lab for firmware package and ad changes, Private DNS, ART, freezer, memory and I/O. It verifies reverse recovery and tests rejected changes or transport loss.
+- The lab also tests non-overwriting file quarantine and recovery. No measured improvement on physical hardware is claimed for this build.
+- Added a quarantine CLI bound to a verified native helper, a local backup and an exact file snapshot. The latest confirmation works once, and a fresh invocation can retrieve recovery after a lost response. Automatic helper provisioning is still open.
+- Added experimental single-action strict Private DNS, a freezer setting and compatible memory or lab-disk I/O changes to the recovery CLI.
+
+## From alpha to release
+
+| Version | What qualifies |
+| --- | --- |
+| `0.1.0-alpha.N` | Development milestones with their documented implementation, simulator coverage and known limits. Increase `N` for the next numbered build. |
+| `0.1.0-beta.N` | The planned workflows are wired to the product. Review and simulator checks pass and documented physical-device acceptance can start. |
+| `1.0.0` | The advertised targets have passed device acceptance, recovery and repeatable performance validation for the supported workflows. |
+
+Change [VERSION](VERSION) and both changelogs together. The CLI reads `VERSION`. A numbered working-tree build and a published Git tag are recorded separately.

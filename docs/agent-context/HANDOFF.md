@@ -55,3 +55,51 @@ Package inventory accepts the Android framework entry. Role checks require a com
 The offline demo also runs the production cleanup and rollback functions against an in-memory Android and temporary SQLite journal. The public CLI regression uses package names observed on HiOS and exercises discovery, inspection, selection, disabling, reconnection and rollback. A physical-device run remains open.
 
 On Windows with Python 3.13.17, `python -B -m unittest discover -s tests` passed 89 tests. The standalone `python -B start.py demo` restored the original package state and Home handler. A separate review checked receipt retention for hidden apps, API 36 camera actions, the hardware camera button and apps that only call an external camera.
+
+## Public main acceptance
+
+PR #6 merged as `3a608f6`. A fresh Codex CLI session received only the public AGENTS.md link in an empty directory, cloned that main revision, and listed the synthetic Acceptance Test TV. The owner selected device 1. In the same session the agent ran inspection, listed the eligible app, and prepared its exact plan with Home and media checks.
+
+A separate CLI verification in that checkout disabled the fixture app, confirmed enabled flag 3, rediscovered it on the same simulated device, and found the verified recovery receipt. Rollback restored flag 0 and the original Home resolver, closed the active receipt and returned the app to the shortlist. The checkout remained clean. Live hardware and playback remain unverified.
+
+## Performance and system trial
+
+The working tree adds `start.py performance ID [--symptom SYMPTOM]` for transport-bound PSI, memory, CPU/load, swap, storage and thermal evidence. `tune-plan` and `tune` offer the experimental window animation scale trial on supported Android with an explicit original value verified by Settings and WindowManager. It shares the package recovery journal, supports measured trials, verifies the runtime scale on rollback and preserves independent changes. The offline demo runs the same tuning code against a simulated WindowManager.
+
+The local ADB list was empty during acceptance. Background restrictions, ART, freezer, zRAM, CPU governors, I/O changes, file quarantine and firmware-specific cleanup remain open. Collect baseline, after and restored measurements on a supported test Android before claiming a performance improvement or approving any firmware-specific tuning rule.
+
+## Storage, firmware evidence and kernel inspection
+
+The working tree adds `storage-scan` for top-level Downloads and `storage-backup` for a verified local copy of one selected file up to 256 MiB. The copy reports zero reclaimed bytes. A full quarantine operation requires safe non-overwriting move and recovery semantics on Android's storage. A Git Bash smoke test with GNU utilities copied a 1,600,000-byte temporary file using the shell scripts. Android's Toybox and app storage layer remain to be tested.
+
+`firmware-review` matches a local human-reviewed evidence record to the exact manufacturer, device code, build, API, kernel and package. Review includes exact rollback, required device functions and repeated results for one benefit metric. All responses leave write authorization false. Validated schema and synthetic samples support implementation checks, not OEM-specific deployment. `kernel-profile` exposes CPU frequency policy and zRAM signals for a future measured trial.
+
+No Android device was listed by local ADB at this milestone. The owner directed development and synthetic verification to come before physical-device trials.
+
+## Reversible operations under development
+
+The shared recovery journal now covers three separate animation actions, a package-scoped background AppOps restriction, and a CPUFreq governor trial with a required baseline. Kernel operations use only an already-writable policy. The original modes and conflicting external edits are checked, and archival after a confirmed external change retains the original history. No physical device commands ran. The demo also exercises the quarantine state machine on a synthetic, non-overwriting filesystem. A live quarantine backend remains open.
+
+`runtime-profile` reports the scoped ART compiler status and freezer observations. The latter keeps configured intent separate from ActivityManager evidence. CPUFreq and zRAM profiling includes legacy CPU0 and individual zRAM statistics when exposed. The storage and kernel read scripts were also exercised in Git Bash over temporary host fixtures. Android, firmware-specific changes, live file quarantine, Private DNS, optimizer changes to ART or the freezer, broader memory/I/O tuning and batch application remain outside the verified set.
+
+Verification on Windows: `python -B -m unittest discover -s tests` passed 176 tests. `start.py demo` and both batch smoke commands passed. The Markdown check verified 194 local links and fragments, and `git diff --check` exited 0.
+
+## Alpha milestone
+
+The first numbered local build was `0.1.0-alpha.1`. Both READMEs describe measurable improvement on older Android hardware, reversible cleanup and tuning, and launch from a single public link. [VERSION](../../VERSION) and the [English](../../CHANGELOG.md) and [Russian](../../CHANGELOG.ru.md) changelogs define numbered alpha and beta builds and the stable release criteria.
+
+`start.py lab` runs seven changes on a synthetic Android and restores them in reverse order. It also exercises file quarantine. The SQLite group journal verifies the final state of the entire batch, persists a possibly completed write after interruption and retains conflicting state for review. The shell adapters for strict Private DNS, the explicit freezer setting, swappiness and a designated lab disk scheduler use the existing single-operation recovery journal. The quarantine CLI requires a trusted, manually installed native helper and a verified local copy. It consumes the latest approval atomically with the receipt and can display an active receipt after a lost response.
+
+Still open for product completion: group execution across the real-device adapters, firmware-specific package and ad changes validated against device evidence, an ART action with a proven recovery path, and native helper provisioning and Android ABI/SELinux/storage verification. Physical-device compatibility, recovery and repeatable performance measurements follow implementation as requested. The freezer setting read-back alone does not establish an effective runtime freeze.
+
+Verification on Windows: `python -B -m unittest discover -s tests` exited 0 with 228 passing and one skipped Linux native C fixture. The three lab runs restored the original synthetic state and reversed all applied steps, including the rejected and disconnected cases. The separate demo, version command, local documentation links and `git diff --check` passed. No physical device commands ran for this milestone.
+
+## Current beta milestone
+
+The working tree is numbered `0.1.0-beta.1`. `group-plan/apply/status/rollback` now drive the guarded Android adapters through one SQLite recovery journal. A group blocks conflicting single-operation changes. Recovery preserves unresolved conflicts even in unwritten steps, and `group-archive` preserves an obsolete record after a verified firmware change. Dedicated ad and optional factory packages require a reviewed local profile for the exact build rather than a package-name match. No tested vendor profiles ship with the checkout.
+
+Stock Android `art-assess` reads one package. The write trial and full snapshot restoration live on a dedicated Android 14–16 emulator with the `androbolic-art-*` prefix. Standard maintenance is blocked there. Quarantine setup builds and installs the pinned helper from an existing NDK, and rollback reads the original digest from its receipt. A compatible build with the same digest can be reinstalled for recovery.
+
+Physical Android, actual emulator and real NDK execution remain untested. The next acceptance should exercise the exact built binary on Android storage, the emulator console snapshot against a real disposable AVD, supported firmware evidence and independent same-device measurements. The existing timing report binds receipts for single operations.
+
+Verification on Windows: `python -B -m unittest discover -s tests` exited 0 with 255 passing and one skipped Linux native C fixture. The suite exercised mock Android transports, snapshot/compile/recovery, and the installer script in Git Bash over temporary host files. The standalone `demo` and all three lab cases exited 0, with reverse recovery of 7, 4 and 5 applied steps respectively. `start.py --version` printed `Androbolic 0.1.0-beta.1`.

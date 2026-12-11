@@ -1,0 +1,125 @@
+import importlib.util
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from adb_tools import CheckupError
+from storage_backup import source_file
+
+
+class QuarantineTests(unittest.TestCase):
+    def setUp(self):
+        self.assertIsNotNone(importlib.util.find_spec("quarantine"), "Downloads quarantine is missing")
+        from quarantine import Identity, Quarantine, SyntheticBackend
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        local = temporary.name
+        self.journal = Path(local) / "quarantine.sqlite3"
+        self.backup = Path(local) / "local-copy.bin"
+        self.backup.write_bytes(b"original sample")
+        self.name = "Sample.bin"
+        self.source = source_file(self.name)
+        self.backend = SyntheticBackend(Identity("synthetic-device", "synthetic-build"))
+        self.backend.put(self.source, b"original sample")
+        self.workflow = Quarantine(self.backend, self.journal)
+        self.workflow.inventory([self.name])
+
+    def apply(self):
+        plan = self.workflow.plan(self.name, self.backup)
+        return self.workflow.apply(plan["plan_id"])
+
+    def test_journal_is_committed_before_rename_and_rollback_restores_exact_bytes(self):
+        from quarantine import Quarantine
+
+        def verify_receipt(source, destination):
+            self.assertEqual(source, self.source)
+            self.assertIsNone(self.backend.stamp(destination))
+            with closing(sqlite3.connect(self.journal)) as connection:
+                self.assertEqual(connection.execute("SELECT state FROM quarantine").fetchone(), ("pending",))
+
+        self.backend.before_rename = verify_receipt
+        result = self.apply()
+        self.assertEqual(result["status"], "quarantined")
+        self.assertEqual(result["reclaimed_bytes"], 0)
+        self.assertIsNone(self.backend.stamp(self.source))
+        self.backend.before_rename = None
+        restored = Quarantine(self.backend, self.journal).rollback(result["receipt_id"])
+        self.assertEqual(restored["status"], "restored")
+        self.assertEqual(self.backend.read(self.source), b"original sample")
+        self.assertIsNone(self.workflow.active())
+
+    def test_requires_exact_latest_inventory_same_device_and_valid_local_copy(self):
+        from quarantine import Identity
+
+        with self.assertRaises(CheckupError):
+            self.workflow.plan("sample.bin", self.backup)
+        self.workflow.inventory([])
+        with self.assertRaises(CheckupError):
+            self.workflow.plan(self.name, self.backup)
+        self.workflow.inventory([self.name])
+        plan = self.workflow.plan(self.name, self.backup)
+        self.backend.current_identity = Identity("synthetic-device", "different-build")
+        with self.assertRaises(CheckupError):
+            self.workflow.apply(plan["plan_id"])
+        self.backend.current_identity = Identity("synthetic-device", "synthetic-build")
+        plan = self.workflow.plan(self.name, self.backup)
+        self.backup.write_bytes(b"different bytes")
+        with self.assertRaises(CheckupError):
+            self.workflow.apply(plan["plan_id"])
+        self.assertEqual(self.backend.read(self.source), b"original sample")
+        self.assertIsNone(self.workflow.active())
+
+    def test_rollback_collision_preserves_quarantined_bytes_and_replacement(self):
+        result = self.apply()
+        receipt = result["receipt_id"]
+        destination = next(iter(self.backend.paths()))
+        self.backend.put(self.source, b"independent replacement")
+        failed = self.workflow.rollback(receipt)
+
+        self.assertEqual(failed["status"], "uncertain")
+        self.assertEqual(self.workflow.active()["receipt_id"], receipt)
+        self.assertEqual(self.backend.read(self.source), b"independent replacement")
+        self.assertEqual(self.backend.read(destination), b"original sample")
+
+    def test_collision_at_rename_boundary_does_not_replace_destination(self):
+        def collide(_source, destination):
+            self.backend.put(destination, b"independent destination")
+
+        self.backend.before_rename = collide
+        result = self.apply()
+        self.assertEqual(result["status"], "uncertain")
+        self.assertEqual(self.backend.read(self.source), b"original sample")
+        self.assertIn(b"independent destination", [self.backend.read(path) for path in self.backend.paths()])
+        self.assertEqual(self.workflow.active()["receipt_id"], result["receipt_id"])
+
+    def test_source_can_change_between_check_and_rename_and_wrong_file_is_never_restored(self):
+        def replace(source, _destination):
+            self.backend.move_for_test(source, "/synthetic-independent-location")
+            self.backend.put(source, b"independent replacement")
+
+        self.backend.before_rename = replace
+        result = self.apply()
+        self.backend.before_rename = None
+        self.assertEqual(result["status"], "uncertain")
+        self.assertEqual(self.workflow.rollback(result["receipt_id"])["status"], "uncertain")
+        self.assertIsNone(self.backend.stamp(self.source))
+        self.assertEqual(self.backend.read("/synthetic-independent-location"), b"original sample")
+        self.assertIn(b"independent replacement", [self.backend.read(path) for path in self.backend.paths()])
+        self.assertEqual(self.backup.read_bytes(), b"original sample")
+
+    def test_transport_loss_after_rename_leaves_receipt_and_reconnect_can_restore(self):
+        from quarantine import Quarantine
+
+        def disconnect(_source, _destination):
+            raise OSError("synthetic lost acknowledgement")
+
+        self.backend.after_rename = disconnect
+        result = self.apply()
+        self.assertEqual(result["status"], "uncertain")
+        self.backend.after_rename = None
+        recovered = Quarantine(self.backend, self.journal)
+        self.assertEqual(recovered.rollback(result["receipt_id"])["status"], "restored")
+        self.assertEqual(self.backend.read(self.source), b"original sample")

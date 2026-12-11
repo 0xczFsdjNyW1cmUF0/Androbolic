@@ -9,7 +9,7 @@ from checkup import CheckupError, run_adb, select_device
 
 CATALOG = Path(__file__).with_name("features.json")
 TIERS = {"baseline", "automatic", "opt_in", "expert", "excluded"}
-STATUSES = {"available", "simulated", "planned", "excluded"}
+STATUSES = {"available", "experimental", "simulated", "planned", "excluded"}
 SYMPTOMS = ("startup", "home", "app", "storage", "heat", "streaming", "memory")
 
 
