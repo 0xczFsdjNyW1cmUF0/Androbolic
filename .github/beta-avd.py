@@ -138,6 +138,11 @@ def interruptions(choice, avd, lab):
                 marker = shell("cat", f"{quarantine}/{receipt}").stdout.strip()
                 assert marker == f"AQ1 reservation {receipt} 0"
                 print("Observed the durable reservation after its reply was lost.")
+                interrupted = cut_cli("fill-copy", "quarantine-rollback", choice, receipt)
+                assert interrupted["status"] == "uncertain"
+                choice = reconnect(avd)
+                assert digest(source) == digest(f"{quarantine}/{receipt}") == expected
+                print("Observed both complete copies after a second disconnect during recovery.")
         else:
             result = cli(*apply_args)
             assert result["status"] == "quarantined"
