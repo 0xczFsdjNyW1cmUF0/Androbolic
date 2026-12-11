@@ -198,6 +198,28 @@ class NativeQuarantineFixtureTests(unittest.TestCase):
             self.assertEqual(document.read_bytes(), data)
             self.assertFalse(target.exists())
 
+            expected = invoke("stamp", "downloads", document.name).split()[2:]
+            transfer = ("downloads", document.name, "quarantine", receipt, *expected)
+            reserved = invoke("reserve-copy", *transfer)
+            self.assertTrue(reserved.startswith("AQ1 RESERVED "), reserved)
+            self.assertEqual(invoke("probe-reservation", *transfer), reserved)
+            inode = reserved.split()[-1]
+            target.write_bytes(b"wrong prefix")
+            self.assertEqual(invoke("fill-copy", *transfer, inode), "AQ1 ERROR CHANGED")
+            self.assertEqual(target.read_bytes(), b"wrong prefix")
+            target.write_bytes(data[:4])
+            received = invoke("fill-copy", *transfer, inode)
+            self.assertTrue(received.startswith("AQ1 STAMP "), received)
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(invoke("retire-copy", *transfer, *received.split()[2:]), "AQ1 RETIRED")
+            self.assertEqual((hold / "source").read_bytes(), data)
+            self.assertEqual(invoke("recovery-clean", receipt), "AQ1 HOLD PRESENT")
+            self.assertEqual(invoke("finish-retirement", *transfer, *received.split()[2:]), "AQ1 REMOVED")
+            self.assertEqual(invoke("finish-retirement", *transfer, *received.split()[2:]), "AQ1 REMOVED")
+            self.assertEqual(invoke("recovery-clean", receipt), "AQ1 CLEAN")
+            self.assertFalse(hold.exists())
+            target.rename(document)
+
             symlink = downloads / "symlink.bin"
             symlink.symlink_to(document)
             self.assertEqual(invoke("stamp", "downloads", symlink.name), "AQ1 ERROR UNSAFE")
