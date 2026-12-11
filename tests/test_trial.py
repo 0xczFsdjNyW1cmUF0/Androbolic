@@ -88,6 +88,59 @@ class TrialTests(unittest.TestCase):
                 self.assertEqual(summary["timing"]["boot_comparability"], "different_boot")
                 self.assertEqual(summary["timing"]["result"], "unclear")
 
+    def test_unknown_boot_cannot_support_a_speedup_conclusion(self):
+        self.device.boot = ""
+        before = self.record("before", [1000, 1000, 1010, 1010, 1020])
+        self.apply(before)
+        after = self.record("after", [600, 610, 610, 620, 620], baseline=before)
+        timing = self.run_cli("trial-report", before, after, offline=True)["timing"]
+        self.assertEqual(timing["boot_comparability"], "unknown")
+        self.assertEqual(timing["result"], "unclear")
+        self.assertEqual(timing["change_ms"], -400)
+        legacy_after = json.loads(after.read_text(encoding="utf-8"))
+        legacy_after.pop("boot_marker")
+        after.write_text(json.dumps(legacy_after), encoding="utf-8")
+        timing = self.run_cli("trial-report", before, after, offline=True)["timing"]
+        self.assertEqual(timing["result"], "unclear")
+
+    def test_report_compares_restored_timing_with_the_control_on_the_same_boot(self):
+        before = self.record("before", [1100, 1110, 1120, 1130, 1140])
+        self.device.boot = "12345678-0000-0000-0000-000000000002"
+        control = self.record("control", [900, 905, 910, 915, 920], baseline=before)
+        receipt = self.apply(before)
+        after = self.record("after", [600, 610, 610, 620, 620], baseline=before)
+        self.run_cli("rollback", receipt)
+        restored = self.record("restored", [850, 880, 910, 940, 950], baseline=before)
+        timing = self.run_cli("trial-report", before, after, "--control", control,
+                              "--restored", restored, offline=True)["timing"]
+        self.assertEqual(timing["rollback_comparison"], {
+            "boot_comparability": "same_boot", "median_change_ms": 0,
+            "result": "median_in_reference_range",
+        })
+
+    def test_restored_median_outside_the_baseline_range(self):
+        before = self.record("before", [1100, 1110, 1120, 1130, 1140])
+        receipt = self.apply(before)
+        after = self.record("after", [600, 610, 610, 620, 620], baseline=before)
+        self.run_cli("rollback", receipt)
+        restored = self.record("restored", [850, 880, 910, 940, 950], baseline=before)
+        timing = self.run_cli("trial-report", before, after, "--restored", restored, offline=True)["timing"]
+        self.assertEqual(timing["rollback_comparison"], {
+            "boot_comparability": "same_boot", "median_change_ms": -210,
+            "result": "median_outside_reference_range",
+        })
+
+    def test_restored_timing_after_a_reboot_is_inconclusive(self):
+        before = self.record("before", [1000, 1000, 1010, 1010, 1020])
+        receipt = self.apply(before)
+        after = self.record("after", [600, 610, 610, 620, 620], baseline=before)
+        self.run_cli("rollback", receipt)
+        self.device.boot = "12345678-0000-0000-0000-000000000002"
+        restored = self.record("restored", [1000, 1000, 1010, 1010, 1020], baseline=before)
+        timing = self.run_cli("trial-report", before, after, "--restored", restored, offline=True)["timing"]
+        self.assertEqual(timing["rollback_comparison"]["boot_comparability"], "different_boot")
+        self.assertEqual(timing["rollback_comparison"]["result"], "unclear")
+
     def test_device_profile_omits_properties_containing_device_identifiers(self):
         self.device.model = f"Test TV {self.device.serial.lower()}"
         self.device.build = "vendor/model/build:0123456789abcdef"

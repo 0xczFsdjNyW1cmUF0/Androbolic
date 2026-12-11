@@ -221,6 +221,26 @@ def stats(record):
             "min_ms": min(values), "max_ms": max(values)}
 
 
+def compare_boot(reference, measurement):
+    reference_boot = reference.get("boot_marker")
+    measurement_boot = measurement.get("boot_marker")
+    if not reference_boot or not measurement_boot:
+        return "unknown"
+    return "same_boot" if reference_boot == measurement_boot else "different_boot"
+
+
+def compare_restored_timing(reference, restored, boot_comparability):
+    result = "unclear"
+    if boot_comparability == "same_boot":
+        if reference["min_ms"] <= restored["median_ms"] <= reference["max_ms"]:
+            result = "median_in_reference_range"
+        else:
+            result = "median_outside_reference_range"
+    return {"boot_comparability": boot_comparability,
+            "median_change_ms": restored["median_ms"] - reference["median_ms"],
+            "result": result}
+
+
 def report(before, after, *, control=None, restored=None, include_device_profile=False):
     records = {"before": before, "after": after}
     if control is not None:
@@ -244,12 +264,9 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     reference = "control" if control is not None else "before"
     timing = {phase: stats(record) for phase, record in records.items()}
     a, b = timing[reference], timing["after"]
-    reference_boot, after_boot = records[reference].get("boot_marker"), after.get("boot_marker")
-    boot_comparability = "unknown"
-    if reference_boot and after_boot:
-        boot_comparability = "same_boot" if reference_boot == after_boot else "different_boot"
+    boot_comparability = compare_boot(records[reference], after)
     result = "unclear"
-    if boot_comparability != "different_boot":
+    if boot_comparability == "same_boot":
         if b["max_ms"] < a["min_ms"]:
             result = "faster"
         elif b["min_ms"] > a["max_ms"]:
@@ -258,6 +275,9 @@ def report(before, after, *, control=None, restored=None, include_device_profile
                   boot_comparability=boot_comparability)
     if control is not None:
         timing["control_verification"] = control["control_verification"]
+    if restored is not None:
+        timing["rollback_comparison"] = compare_restored_timing(
+            a, timing["restored"], compare_boot(records[reference], restored))
     names = sorted(set().union(*(record["checks"] for record in records.values())))
     checks = {name: {phase: record["checks"].get(name, "unchecked") for phase, record in records.items()}
               for name in names}

@@ -187,7 +187,7 @@
   {
     "id": "verified_package_disable",
     "tier": "automatic",
-    "status": "simulated",
+    "status": "experimental",
     "symptoms": [
       "home",
       "startup",
@@ -203,7 +203,7 @@
   {
     "id": "rollback_batch",
     "tier": "automatic",
-    "status": "simulated",
+    "status": "experimental",
     "symptoms": [
       "startup",
       "home",
@@ -217,7 +217,7 @@
       "bound_transport",
       "transactional_rollback"
     ],
-    "summary": "The simulator undoes a batch in reverse, checks each restore and reports unresolved actions. Persistent recovery records and resuming after disconnect are requirements for real writes."
+    "summary": "The beta group workflow records changes, verifies each action as it rolls back in reverse order and preserves unresolved entries for recovery after reconnecting."
   },
   {
     "id": "window_animation",

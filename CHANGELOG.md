@@ -2,6 +2,11 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
+## Unreleased
+
+- Timing reports require matching boot markers for a faster or slower result and compare the restored median with the original reference range.
+- Added a physical-device protocol for performance, compatibility and rollback checks.
+
 ## 0.1.0-beta.3
 
 - After an ADB disconnect, retrying quarantine rollback resumes a partial copy or reconciles two verified copies.

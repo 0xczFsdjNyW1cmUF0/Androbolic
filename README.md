@@ -45,6 +45,7 @@ Works from Windows, macOS and Linux, without an Android app or root access. [Con
 
 - [Cleanup and rollback](docs/maintenance.md) · [How to measure a change](docs/maintenance.md#measure-one-task)
 - [Checks by Android version](docs/android-batches.md) · [Example device report](examples/head-unit.md)
+- [Physical-device acceptance protocol](docs/hardware-acceptance.md)
 
 Source code lives in [androbolic/](androbolic/), with the Android helper in [native/](native/) and tests in [tests/](tests/).
 

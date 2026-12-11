@@ -45,6 +45,7 @@ https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md
 
 - [Очистка и откат](docs/maintenance.ru.md) · [Как замерить результат](docs/maintenance.ru.md#как-замерить-одно-действие)
 - [Проверки по версиям Android](docs/android-batches.ru.md) · [Пример отчёта](examples/head-unit.ru.md)
+- [Протокол приёмки на физических устройствах](docs/hardware-acceptance.ru.md)
 
 Исходники находятся в [androbolic/](androbolic/), помощник для Android — в [native/](native/), тесты — в [tests/](tests/).
 
