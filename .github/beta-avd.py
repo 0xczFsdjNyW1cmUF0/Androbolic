@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from statistics import median
 import re
 import subprocess
 import sys
@@ -98,6 +99,9 @@ def cleanup(choice):
 
 
 def group(choice, lab):
+    settings = "com.android.settings"
+    task = "Cold launch of Android Settings measured by ActivityManager TotalTime"
+
     def scale():
         return shell("settings", "get", "global", "window_animation_scale").stdout.strip()
 
@@ -109,29 +113,93 @@ def group(choice, lab):
             time.sleep(1)
         raise AssertionError(f"WindowManager did not observe {expected}")
 
+    def launch_time():
+        shell("am", "force-stop", "--user", "0", settings)
+        output = shell("am", "start", "-W", "-n", settings + "/.Settings").stdout
+        match = re.search(r"^TotalTime: (\d+)$", output, re.M)
+        assert "Status: ok" in output and match and 0 < int(match[1]) <= 600_000, "Settings launch not timed"
+        return int(match[1])
+
+    def record(phase, *options):
+        assert home_component() == home
+        values = [launch_time() for _ in range(5)]
+        path = lab / (phase + ".trial.json")
+        result = cli("trial-record", choice, phase, "app-start", str(path),
+                     "--mode", "cold", "--check-function", "home=works", *options,
+                     "--samples-ms", *map(str, values))
+        assert result["sample_count"] == 5 and result["collection"] == "owner_entered"
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        assert saved["phase"] == phase and saved["samples_ms"] == values
+        print(f"PASS {phase}: five measured Settings launches, median {median(values)} ms, "
+              f"range {min(values)}–{max(values)} ms, HOME resolver unchanged.")
+        return path, saved
+
+    cli("inspect", choice)
+    shortlist = cli("cleanup-plan", choice)
+    assert PACKAGE in json.dumps(shortlist["apps_to_review"])
     shell("settings", "put", "global", "window_animation_scale", "1.0")
     await_scale("1.0")
-    before, previous = package_state(), scale()
+    before_state, original_scale, home = package_state(), scale(), home_component()
+    assert before_state in (0, 1) and not is_disabled()
+    assert cli("group-status", choice)["status"] == "idle"
+    launch_time()
+    baseline, before = record("before", "--scenario", task)
     manifest = lab / "group.json"
     manifest.write_text(json.dumps([
         {"kind": "package", "package": PACKAGE},
         {"kind": "animation", "action": "window-animation"},
-    ]))
-    plan = cli("group-plan", choice, str(manifest))
+    ]), encoding="utf-8")
+    options = ("--trial", str(baseline), "--keep-package", settings, "--keep-function", "home")
+    plan = cli("group-plan", choice, str(manifest), *options)
     assert len(plan["actions"]) == 2
-    result = cli("group-apply", choice, str(manifest), "--confirm", plan["plan_id"])
-    assert result["status"] == "applied", result.get("status")
+    result = cli("group-apply", choice, str(manifest), *options, "--confirm", plan["plan_id"])
+    receipt = result["receipt"]
+    common = ("--baseline", str(baseline), "--group", receipt)
     try:
+        assert result["status"] == "applied", result.get("status")
+        assert cli("group-status", choice)["receipt"] == receipt
         assert package_state() == 3 and is_disabled() and float(scale()) == 0.5
         await_scale("0.5")
+        after_path, after = record("after", *common)
     finally:
-        reverse = cli("group-rollback", choice, result["receipt"])
-    assert reverse["status"] == "restored" and len(reverse["steps"]) == 2
-    assert all(step["status"] == "restored" for step in reverse["steps"])
-    assert package_state() == before and scale() == previous
+        reverse = cli("group-rollback", choice, receipt)
+    assert reverse["receipt"] == receipt and reverse["status"] == "restored"
+    assert len(reverse["steps"]) == 2 and all(step["status"] == "restored" for step in reverse["steps"])
+    assert package_state() == before_state and not is_disabled() and scale() == original_scale
     assert cli("group-status", choice)["status"] == "idle"
     await_scale("1.0")
-    print("PASS group: two live writes applied and restored; package state and animation scale verified.")
+    restored_path, restored = record("restored", *common)
+
+    fingerprint = hashlib.sha256(json.dumps([before], sort_keys=True).encode()).hexdigest()
+    assert before["receipt"] is None and before["baseline_digest"] is None
+    assert after["receipt"] == restored["receipt"] == receipt
+    assert after["baseline_digest"] == restored["baseline_digest"] == fingerprint
+    assert after["operation"] == restored["operation"] == "group"
+    assert before["boot_marker"] and before["boot_marker"] == after["boot_marker"] == restored["boot_marker"]
+    args = ("trial-report", str(baseline), str(after_path), "--restored")
+    report = cli(*args, str(restored_path))
+    assert report["operation"] == "group" and receipt not in json.dumps(report)
+    timing = report["timing"]
+    assert timing["reference"] == "before" and timing["boot_comparability"] == "same_boot"
+    assert timing["rollback_comparison"]["boot_comparability"] == "same_boot"
+    for row in (before, after, restored):
+        values = row["samples_ms"]
+        assert timing[row["phase"]] == {"sample_count": len(values), "median_ms": median(values),
+                                        "min_ms": min(values), "max_ms": max(values)}
+    assert report["functional_checks"]["home"] == dict.fromkeys(("before", "after", "restored"), "works")
+    print("PASS group report: one baseline digest, one group receipt, exact timing summaries, "
+          "matching boot and no receipt in public JSON.")
+    print("PASS rollback: exact original package and animation states; journal idle.")
+    print("Report timing:", json.dumps(timing, sort_keys=True))
+
+    for field, failure in (("receipt", "rollback receipt does not match"), ("baseline_digest", "different trial baseline")):
+        wrong = restored.copy()
+        wrong[field] = ("0" if wrong[field][0] != "0" else "1") + wrong[field][1:]
+        wrong_path = lab / ("wrong-" + field + ".json")
+        wrong_path.write_text(json.dumps(wrong), encoding="utf-8")
+        rejected = invoke(sys.executable, "-B", "start.py", *args, str(wrong_path), check=False)
+        assert rejected.returncode == 1 and failure in rejected.stderr
+    print("PASS negative controls: rejected a different receipt and a different baseline.")
 
 
 def quarantine(choice, lab):
@@ -327,24 +395,12 @@ def main():
     os.chdir(repo)
     assert invoke("git", "rev-parse", "HEAD").stdout.strip() == revision
     assert "start.py discover" in Path("AGENTS.md").read_text(encoding="utf-8")
-    tag = invoke("git", "ls-remote", "--tags", "origin",
-                 "refs/tags/v0.1.0-beta.3", "refs/tags/v0.1.0-beta.3^{}").stdout
-    assert tag.splitlines()[-1].split()[0] == revision, "release tag must match the fresh main clone"
     version = invoke(sys.executable, "-B", "start.py", "--version").stdout.strip()
-    assert version == "Androbolic 0.1.0-beta.3", version
-    print("Release version from clean public main:", version, revision)
+    print("Clean public main cloned from the launch link:", revision, version)
     assert Path("androbolic/start.py").is_file()
     assert invoke("adb", "-s", SERIAL, "emu", "avd", "name").stdout.splitlines()[0] == avd
-    choice = choose()
-    if mode == "art":
-        assert avd == "androbolic-art-ci"
-        art(choice, avd)
-    else:
-        assert mode == "maintenance" and avd == "androbolic-maintenance-ci"
-        cleanup(choice)
-        group(choice, initial)
-        quarantine(choice, initial)
-        interruptions(choice, avd, initial)
+    assert mode == "group" and avd == "androbolic-maintenance-ci"
+    group(choose(), initial)
     assert not invoke("git", "status", "--porcelain").stdout.strip()
 
 

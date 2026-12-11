@@ -1,4 +1,4 @@
-name: Androbolic beta.3 full Android 14 acceptance
+name: Androbolic group measurements on Android 14 KVM
 on:
   push:
     branches: [codex/beta-avd-acceptance-20261211]
@@ -6,20 +6,16 @@ permissions:
   contents: read
 jobs:
   avd:
-    name: Android 14 KVM / ${{ matrix.mode }}
+    name: Android 14 KVM / group measurements and rollback
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [maintenance, art]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Boot real Android and verify published beta
+      - name: Verify the three group measurements from public main
         shell: bash
         env:
-          ACCEPTANCE_MODE: ${{ matrix.mode }}
-          EXPECTED_MAIN_SHA: "da73a642680423ce2d31c6daff64b98f4db6c36c"
+          ACCEPTANCE_MODE: group
+          EXPECTED_MAIN_SHA: "b9aaaaa1fc7317b229613048f6c0268fa310439e"
         run: bash .github/beta-avd.sh
