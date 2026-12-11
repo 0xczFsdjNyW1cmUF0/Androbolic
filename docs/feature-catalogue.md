@@ -4,7 +4,7 @@
 
 Use this reference to see what Androbolic can check on your Android version and what still needs evidence from the device.
 
-The [JSON catalogue](../features.json) is the source of truth for feature IDs, categories, requirements, version bounds, and implementation status. [Optimization and rollback policy](optimization-policy.md) explains the reasoning and the release gate.
+The [JSON catalogue](../androbolic/features.json) is the source of truth for feature IDs, categories, requirements, version bounds, and implementation status. [Optimization and rollback policy](optimization-policy.md) explains the reasoning and the release gate.
 
 Run commands from the repository root with Python 3.9+. On Windows replace **python3** with **py -3** or **python**.
 

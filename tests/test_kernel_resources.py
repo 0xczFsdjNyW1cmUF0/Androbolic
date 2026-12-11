@@ -1,7 +1,7 @@
 import unittest
 
-from adb_tools import CheckupError
-import kernel_resources as kernel
+from androbolic.adb_tools import CheckupError
+from androbolic import kernel_resources as kernel
 
 
 DISK = "/sys/devices/platform/controller/block/mmcblk1"

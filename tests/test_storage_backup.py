@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from adb_tools import CheckupError, TransportError
-from storage_backup import backup
+from androbolic.adb_tools import CheckupError, TransportError
+from androbolic.storage_backup import backup
 
 
 CONTENTS = b"sample file contents\x00\xff"

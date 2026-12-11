@@ -34,8 +34,8 @@ class FixtureSocket:
 
 class AdbToolsTests(unittest.TestCase):
     def setUp(self):
-        self.assertIsNotNone(importlib.util.find_spec("adb_tools"), "shared ADB tools are missing")
-        self.adb = importlib.import_module("adb_tools")
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.adb_tools"), "shared ADB tools are missing")
+        self.adb = importlib.import_module("androbolic.adb_tools")
         # Windows can run a subprocess during platform.system() on its first call.
         self.adb.platform.system()
 
@@ -74,7 +74,7 @@ class AdbToolsTests(unittest.TestCase):
         self.assertEqual(bound.requests, ["host:tport:serial:selected"])
 
     def test_standalone_checkup_reuses_the_launcher_cache_without_path(self):
-        from checkup import run_adb
+        from androbolic.checkup import run_adb
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -92,7 +92,7 @@ class AdbToolsTests(unittest.TestCase):
                 self.assertEqual(Path(process.call_args.args[0][0]), executable)
 
     def test_outdated_path_does_not_hide_cached_adb_from_standalone_commands(self):
-        from checkup import run_adb
+        from androbolic.checkup import run_adb
 
         with TemporaryDirectory() as directory:
             root = Path(directory)

@@ -1,7 +1,7 @@
 """Reversible change of the explicitly configured provider in strict Private DNS."""
 
-from adb_tools import CheckupError
-from privacy_lab import _hostname
+from .adb_tools import CheckupError
+from .privacy_lab import _hostname
 
 
 SETTING = "private_dns_specifier"

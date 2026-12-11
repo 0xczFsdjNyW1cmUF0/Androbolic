@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 class CheckupTests(unittest.TestCase):
     def module(self):
-        self.assertIsNotNone(importlib.util.find_spec("checkup"), "checkup CLI is missing")
-        return importlib.import_module("checkup")
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.checkup"), "checkup CLI is missing")
+        return importlib.import_module("androbolic.checkup")
 
     def snapshot(self):
         checkup = self.module()

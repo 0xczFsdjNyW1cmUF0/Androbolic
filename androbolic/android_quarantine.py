@@ -7,10 +7,10 @@ This module does not locate, transfer, or invoke an unverified executable.
 
 import re
 
-from adb_tools import CheckupError
-from quarantine import Identity, QUARANTINE_ROOT, Stamp, UnsupportedRename
-from storage_backup import DOWNLOADS, MAX_BACKUP_BYTES
-from storage_inventory import supported_name
+from .adb_tools import CheckupError
+from .quarantine import Identity, QUARANTINE_ROOT, Stamp, UnsupportedRename
+from .storage_backup import DOWNLOADS, MAX_BACKUP_BYTES
+from .storage_inventory import supported_name
 
 
 _STAMP = re.compile(r"AQ1 STAMP ([0-9]{1,20}) (-?[0-9]{1,20}) ([0-9]{1,9}) ([0-9]{1,9}) ([a-f0-9]{64})")

@@ -11,8 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import adb_tools
-from checkup import CheckupError
+from androbolic import adb_tools
+from androbolic.checkup import CheckupError
 from test_cleanup import cli
 
 
@@ -22,8 +22,8 @@ MDNS = "List of discovered mdns services\n"
 
 class GuidedStartTests(unittest.TestCase):
     def setUp(self):
-        self.assertIsNotNone(importlib.util.find_spec("start"), "guided startup CLI is missing")
-        self.start = importlib.import_module("start")
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.start"), "guided startup CLI is missing")
+        self.start = importlib.import_module("androbolic.start")
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)

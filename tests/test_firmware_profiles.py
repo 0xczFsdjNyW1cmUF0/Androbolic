@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from firmware_profiles import evaluate_profile
+from androbolic.firmware_profiles import evaluate_profile
 
 
 IDENTITY = {

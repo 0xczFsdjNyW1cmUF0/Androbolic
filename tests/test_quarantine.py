@@ -5,14 +5,14 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from adb_tools import CheckupError
-from storage_backup import source_file
+from androbolic.adb_tools import CheckupError
+from androbolic.storage_backup import source_file
 
 
 class QuarantineTests(unittest.TestCase):
     def setUp(self):
-        self.assertIsNotNone(importlib.util.find_spec("quarantine"), "Downloads quarantine is missing")
-        from quarantine import Identity, Quarantine, SyntheticBackend
+        self.assertIsNotNone(importlib.util.find_spec("androbolic.quarantine"), "Downloads quarantine is missing")
+        from androbolic.quarantine import Identity, Quarantine, SyntheticBackend
 
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -32,7 +32,7 @@ class QuarantineTests(unittest.TestCase):
         return self.workflow.apply(plan["plan_id"])
 
     def test_journal_is_committed_before_rename_and_rollback_restores_exact_bytes(self):
-        from quarantine import Quarantine
+        from androbolic.quarantine import Quarantine
 
         def verify_receipt(source, destination):
             self.assertEqual(source, self.source)
@@ -53,10 +53,10 @@ class QuarantineTests(unittest.TestCase):
 
     def test_copy_fallback_records_new_inode_before_removal_and_restores_bytes(self):
         from dataclasses import replace
-        from quarantine import Quarantine
+        from androbolic.quarantine import Quarantine
 
         # The real Android adapter will raise the same typed error for AQ1 UNSUPPORTED.
-        from quarantine import UnsupportedRename
+        from androbolic.quarantine import UnsupportedRename
 
         def unsupported(*_):
             raise UnsupportedRename("emulated filesystem")
@@ -90,7 +90,7 @@ class QuarantineTests(unittest.TestCase):
         self.assertEqual(self.backend.stamp(self.source).mtime, before.mtime)
 
     def test_requires_exact_latest_inventory_same_device_and_valid_local_copy(self):
-        from quarantine import Identity
+        from androbolic.quarantine import Identity
 
         with self.assertRaises(CheckupError):
             self.workflow.plan("sample.bin", self.backup)
@@ -149,7 +149,7 @@ class QuarantineTests(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b"original sample")
 
     def test_transport_loss_after_rename_leaves_receipt_and_reconnect_can_restore(self):
-        from quarantine import Quarantine
+        from androbolic.quarantine import Quarantine
 
         def disconnect(_source, _destination):
             raise OSError("synthetic lost acknowledgement")

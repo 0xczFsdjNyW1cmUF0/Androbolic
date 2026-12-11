@@ -1,6 +1,6 @@
 import unittest
 
-from adb_tools import CheckupError
+from androbolic.adb_tools import CheckupError
 
 
 PACKAGE = "example.optional.app"
@@ -35,7 +35,7 @@ class AndroidFixture:
 
 class AppOpsTrialTests(unittest.TestCase):
     def test_prepare_apply_and_restore_change_only_the_exact_package_mode(self):
-        from background_trial import apply, matches, prepare, restore
+        from androbolic.background_trial import apply, matches, prepare, restore
 
         android = AndroidFixture()
         plan = prepare(android.read, 28, PACKAGE)
@@ -50,7 +50,7 @@ class AppOpsTrialTests(unittest.TestCase):
         self.assertEqual(android.writes, [(PACKAGE, UID, "allow", "ignore"), (PACKAGE, UID, "ignore", "allow")])
 
     def test_unsupported_version_or_invalid_exact_name_requires_no_device_reads(self):
-        from background_trial import prepare
+        from androbolic.background_trial import prepare
 
         for api, package in ((27, PACKAGE), (37, PACKAGE), ("28", PACKAGE), (28, PACKAGE + " && x")):
             with self.subTest(api=api, package=package):
@@ -60,7 +60,7 @@ class AppOpsTrialTests(unittest.TestCase):
                 self.assertEqual(android.reads, [])
 
     def test_uid_override_and_ambiguous_uid_read_are_rejected(self):
-        from background_trial import prepare
+        from androbolic.background_trial import prepare
 
         for override in ("", "No operations.", "No operations.\nDefault mode: ignore",
                          f"Uid mode: {OP}: allow", f"Uid mode: {OP}: ignore"):
@@ -71,7 +71,7 @@ class AppOpsTrialTests(unittest.TestCase):
                     prepare(android.read, 30, PACKAGE)
 
     def test_verify_entire_user_zero_inventory_and_require_unshared_application_uid(self):
-        from background_trial import prepare
+        from androbolic.background_trial import prepare
 
         for inventory in (INVENTORY + f"\npackage:example.peer uid:{UID}", INVENTORY + "\nunknown-line",
                           INVENTORY.replace("10234", "1000"), "package:example.optional.app.extra uid:10234",
@@ -83,7 +83,7 @@ class AppOpsTrialTests(unittest.TestCase):
                     prepare(android.read, 30, PACKAGE)
 
     def test_implicit_default_or_ambiguous_package_mode_is_ineligible(self):
-        from background_trial import prepare
+        from androbolic.background_trial import prepare
 
         for mode in (NO_OVERRIDE, f"{OP}: default", f"{OP}: ignore", f"{OP}: foreground", f"{OP}: allow; injected",
                      f"Uid mode: {OP}: allow\n{OP}: allow", f"{OP}: allow\n{OP}: allow"):
@@ -94,7 +94,7 @@ class AppOpsTrialTests(unittest.TestCase):
                     prepare(android.read, 36, PACKAGE)
 
     def test_apply_refuses_to_mutate_changed_or_tampered_preflight(self):
-        from background_trial import PreconditionChanged, apply, prepare
+        from androbolic.background_trial import PreconditionChanged, apply, prepare
 
         android = AndroidFixture()
         plan = prepare(android.read, 30, PACKAGE)
@@ -109,7 +109,7 @@ class AppOpsTrialTests(unittest.TestCase):
         self.assertEqual(android.writes, [])
 
     def test_apply_and_rollback_fail_when_the_write_cannot_be_verified(self):
-        from background_trial import PreconditionChanged, apply, prepare, restore
+        from androbolic.background_trial import PreconditionChanged, apply, prepare, restore
 
         android = AndroidFixture()
         plan = prepare(android.read, 30, PACKAGE)
@@ -121,7 +121,7 @@ class AppOpsTrialTests(unittest.TestCase):
             restore(android.read, lambda *args: None, 30, PACKAGE, plan)
 
     def test_rollback_verifies_the_original_mode_when_android_prunes_the_package_entry(self):
-        from background_trial import apply, matches, prepare, restore
+        from androbolic.background_trial import apply, matches, prepare, restore
 
         android = AndroidFixture()
         android.mode = f"{OP}: allow"
@@ -139,7 +139,7 @@ class AppOpsTrialTests(unittest.TestCase):
         self.assertEqual(android.writes, [(PACKAGE, UID, "allow", "ignore"), (PACKAGE, UID, "ignore", "allow")])
 
     def test_rollback_preserves_independent_changes_and_requires_uncertain_confirmation(self):
-        from background_trial import prepare, restore
+        from androbolic.background_trial import prepare, restore
 
         android = AndroidFixture()
         plan = prepare(android.read, 30, PACKAGE)

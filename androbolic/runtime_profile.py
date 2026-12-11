@@ -2,8 +2,8 @@
 
 import re
 
-from adb_tools import CheckupError
-from debloat import PACKAGE_LINE
+from .adb_tools import CheckupError
+from .debloat import PACKAGE_LINE
 
 
 _MAX_DUMP = 512 * 1024

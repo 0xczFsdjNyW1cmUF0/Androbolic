@@ -2,8 +2,8 @@
 
 import re
 
-from adb_tools import CheckupError
-from debloat import INVENTORY_LINE
+from .adb_tools import CheckupError
+from .debloat import INVENTORY_LINE
 
 
 def _read_container(lines, opening, depth=0):

@@ -11,8 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from adb_tools import CheckupError, EXIT_MARKER, TransportError, request
-from quarantine_provision import _INSTALL, ensure_helper
+from androbolic.adb_tools import CheckupError, EXIT_MARKER, TransportError, request
+from androbolic.quarantine_provision import _INSTALL, ensure_helper
 
 
 def fixture_elf(machine=183):
@@ -84,10 +84,10 @@ class QuarantineProvisionTests(unittest.TestCase):
         compiler.touch()
         self.device = FixtureDevice()
         self.binary = fixture_elf() + bytes(4096)
-        system = patch("quarantine_provision.platform.system", return_value="Windows")
+        system = patch("androbolic.quarantine_provision.platform.system", return_value="Windows")
         system.start()
         self.addCleanup(system.stop)
-        compiler = patch("quarantine_provision.subprocess.run", side_effect=self.compile)
+        compiler = patch("androbolic.quarantine_provision.subprocess.run", side_effect=self.compile)
         self.build = compiler.start()
         self.addCleanup(compiler.stop)
 

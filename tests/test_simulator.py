@@ -1,8 +1,8 @@
 import unittest
 
-import debloat
-import simulator
-from checkup import CheckupError
+from androbolic import debloat
+from androbolic import simulator
+from androbolic.checkup import CheckupError
 
 
 class BatchRollbackTests(unittest.TestCase):

@@ -8,19 +8,19 @@ import re
 import sqlite3
 import time
 from contextlib import contextmanager
-from batch_journal import active_on
+from .batch_journal import active_on
 from pathlib import Path
 from uuid import uuid4
 
-import batch
-import background_trial
-import debloat
-import freezer_trial
-import kernel_resources
-import kernel_trial
-import private_dns_trial
-from adb_tools import CheckupError, TransportError
-from android_roles import role_holders
+from . import batch
+from . import background_trial
+from . import debloat
+from . import freezer_trial
+from . import kernel_resources
+from . import kernel_trial
+from . import private_dns_trial
+from .adb_tools import CheckupError, TransportError
+from .android_roles import role_holders
 
 
 ANDROID_ID = ("settings", "--user", "0", "get", "secure", "android_id")

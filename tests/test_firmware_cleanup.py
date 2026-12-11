@@ -3,10 +3,10 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import cleanup
-import firmware_cleanup
-from adb_tools import CheckupError
-from batch_journal import BatchJournal, ChangeRejected
+from androbolic import cleanup
+from androbolic import firmware_cleanup
+from androbolic.adb_tools import CheckupError
+from androbolic.batch_journal import BatchJournal, ChangeRejected
 from test_cleanup import Android, PACKAGE as FIXTURE_PACKAGE
 from test_firmware_profiles import IDENTITY, PACKAGE, reviewed_profile
 

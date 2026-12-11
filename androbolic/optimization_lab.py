@@ -5,7 +5,7 @@ import json
 import re
 from copy import deepcopy
 
-from adb_tools import CheckupError
+from .adb_tools import CheckupError
 
 
 _REQUEST_FIELDS = {

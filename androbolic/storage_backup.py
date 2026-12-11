@@ -9,8 +9,8 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from adb_tools import CheckupError
-from storage_inventory import supported_name
+from .adb_tools import CheckupError
+from .storage_inventory import supported_name
 
 
 DOWNLOADS = "/storage/emulated/0/Download"

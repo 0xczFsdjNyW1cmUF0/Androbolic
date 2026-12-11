@@ -2,9 +2,9 @@
 
 import re
 
-from adb_tools import CheckupError
-from checkup import memory_numbers
-from features import SYMPTOMS, storage_details
+from .adb_tools import CheckupError
+from .checkup import memory_numbers
+from .features import SYMPTOMS, storage_details
 
 
 PRESSURE_RESOURCES = ("memory", "io", "cpu")

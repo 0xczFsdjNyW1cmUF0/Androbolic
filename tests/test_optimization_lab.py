@@ -1,8 +1,8 @@
 import json
 import unittest
 
-from adb_tools import CheckupError
-from optimization_lab import plan
+from androbolic.adb_tools import CheckupError
+from androbolic.optimization_lab import plan
 
 
 PACKAGE = "org.example.reader"

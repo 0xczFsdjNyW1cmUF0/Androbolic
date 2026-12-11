@@ -2,10 +2,10 @@
 
 import re
 
-import cleanup
-from adb_tools import CheckupError
-from android_quarantine import AndroidQuarantineBackend, run_helper
-from quarantine import Identity, Quarantine
+from . import cleanup
+from .adb_tools import CheckupError
+from .android_quarantine import AndroidQuarantineBackend, run_helper
+from .quarantine import Identity, Quarantine
 
 
 def run(device, directory, args):
@@ -41,12 +41,12 @@ def run(device, directory, args):
         if args.ndk is not None:
             if not helper[1]:
                 raise CheckupError("Reinstall the original manually managed helper before restoring.")
-            from quarantine_provision import ensure_helper
+            from .quarantine_provision import ensure_helper
 
             ensure_helper(device, args.ndk, expected_checksum=helper[0])
         return workflow.rollback(args.receipt)
     if checksum is None:
-        from quarantine_provision import ensure_helper
+        from .quarantine_provision import ensure_helper
 
         checksum = ensure_helper(device, args.ndk, install=args.command == "quarantine-plan")
         helper = (checksum, True)

@@ -8,9 +8,9 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from adb_tools import CheckupError, TransportError
-from debloat import PACKAGE_LINE
-from runtime_profile import _art
+from .adb_tools import CheckupError, TransportError
+from .debloat import PACKAGE_LINE
+from .runtime_profile import _art
 
 
 FILTERS = ("verify", "speed-profile", "speed")

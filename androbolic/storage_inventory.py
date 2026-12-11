@@ -3,7 +3,7 @@
 import re
 import stat
 
-from adb_tools import CheckupError, TransportError
+from .adb_tools import CheckupError, TransportError
 
 
 MIB = 1024 * 1024

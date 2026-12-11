@@ -2,7 +2,7 @@
 
 import re
 
-from adb_tools import CheckupError
+from .adb_tools import CheckupError
 
 
 GOVERNORS = ("schedutil", "ondemand", "powersave")

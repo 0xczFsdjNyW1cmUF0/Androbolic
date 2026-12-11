@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from test_android_quarantine import HelperFixture
 from test_cleanup import Android, cli
-from storage_backup import source_file
+from androbolic.storage_backup import source_file
 
 
 class QuarantineDevice(Android):
@@ -47,8 +47,8 @@ class QuarantineCliTests(unittest.TestCase):
                 self.assertTrue(provisioned)
                 return device.helper.invoke(*args)
 
-            with patch("quarantine_provision.ensure_helper", return_value=device.helper_hash) as setup, patch(
-                "quarantine_cli.run_helper", side_effect=invoke,
+            with patch("androbolic.quarantine_provision.ensure_helper", return_value=device.helper_hash) as setup, patch(
+                "androbolic.quarantine_cli.run_helper", side_effect=invoke,
             ):
                 plan = command("quarantine-plan", choice, name, "--backup", backup)
                 change = command("quarantine", choice, name, "--backup", backup, "--confirm", plan["plan_id"])

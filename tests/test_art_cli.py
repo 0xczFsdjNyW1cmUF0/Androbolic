@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import art_trial
+from androbolic import art_trial
 from test_art_trial import AVD, PACKAGE, Fixture
 from test_cleanup import Android, cli
 
@@ -34,7 +34,7 @@ class ArtCliTests(unittest.TestCase):
         device = ArtAndroid()
         real_trial = art_trial.EmulatorTrial
         with TemporaryDirectory() as work, patch(
-            "art_trial.EmulatorTrial", side_effect=lambda *args: real_trial(*args, console=device.art.console),
+            "androbolic.art_trial.EmulatorTrial", side_effect=lambda *args: real_trial(*args, console=device.art.console),
         ):
             def command(*args):
                 return cli(device.adb, Path(work), *args)

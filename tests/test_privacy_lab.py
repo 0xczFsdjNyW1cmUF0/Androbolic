@@ -1,7 +1,7 @@
 import unittest
 
-from adb_tools import CheckupError
-from privacy_lab import plan
+from androbolic.adb_tools import CheckupError
+from androbolic.privacy_lab import plan
 
 
 PACKAGE = "com.example.promotions"

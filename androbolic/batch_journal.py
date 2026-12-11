@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import contextmanager
 from uuid import uuid4
 
-from adb_tools import CheckupError
+from .adb_tools import CheckupError
 
 
 class ChangeRejected(CheckupError):

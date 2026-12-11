@@ -3,11 +3,11 @@
 import json
 from pathlib import Path
 
-import cleanup
-import debloat
-import trial
-from adb_tools import CheckupError
-from batch_journal import BatchJournal, ChangeRejected
+from . import cleanup
+from . import debloat
+from . import trial
+from .adb_tools import CheckupError
+from .batch_journal import BatchJournal, ChangeRejected
 
 
 _FIELDS = {
@@ -71,7 +71,7 @@ class DeviceBatch:
         for action in actions:
             kind = action["kind"]
             if kind in ("ads", "preinstalled"):
-                import firmware_cleanup
+                from . import firmware_cleanup
 
                 profile_path = base / Path(action["profile"])
                 steps.append(firmware_cleanup.plan(
@@ -122,7 +122,7 @@ class DeviceBatch:
 
     def read(self, key):
         if key.startswith("firmware:"):
-            import firmware_cleanup
+            from . import firmware_cleanup
             return firmware_cleanup.read(self.device, key)
         step = self.steps[key]
         plan = step["before"]["plan"]
@@ -139,7 +139,7 @@ class DeviceBatch:
 
     def change(self, key, expected, target):
         if key.startswith("firmware:"):
-            import firmware_cleanup
+            from . import firmware_cleanup
             forward = target["enabled"] == 3
             if forward:
                 self._check_kept()
