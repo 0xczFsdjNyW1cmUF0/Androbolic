@@ -20,6 +20,15 @@ HEADER = "List of devices attached\n"
 MDNS = "List of discovered mdns services\n"
 
 
+@contextlib.contextmanager
+def terminal(answers, *, interactive_input=True, interactive_output=True):
+    source, messages = io.StringIO(answers), io.StringIO()
+    with patch.object(sys, "stdin", source), contextlib.redirect_stderr(messages), patch.object(
+        source, "isatty", return_value=interactive_input
+    ), patch.object(messages, "isatty", return_value=interactive_output):
+        yield source, messages
+
+
 class GuidedStartTests(unittest.TestCase):
     def setUp(self):
         self.assertIsNotNone(importlib.util.find_spec("androbolic.start"), "guided startup CLI is missing")
@@ -259,6 +268,131 @@ class GuidedStartTests(unittest.TestCase):
         report = self.start.inspect_choice(adb, choice, wait=0)
         self.assertEqual(report["snapshot"]["device"]["model"], "TV")
 
+    def test_google_download_requires_an_explicit_interactive_decision_before_network_or_cache(self):
+        cache = self.directory / "cache"
+        for answer, stdin_tty, stderr_tty in [
+            ("", True, True), ("\n", True, True), ("yes\n", True, True), ("NO\n", True, True),
+            ("I ACCEPT later\n", True, True), ("I ACCEPT\nUSE ADB\n", False, True),
+            ("I ACCEPT\nUSE ADB\n", True, False),
+        ]:
+            with self.subTest(answer=answer, stdin=stdin_tty, stderr=stderr_tty), patch.object(
+                self.start, "find_adb", return_value=None
+            ), terminal(answer, interactive_input=stdin_tty, interactive_output=stderr_tty) as (source, messages):
+                def forbidden(*args):
+                    self.fail("attempted download without agreement")
+                with self.assertRaises(CheckupError) as failure:
+                    self.start.ensure_adb(cache, system="Darwin", download=forbidden, source="google")
+                self.assertFalse(cache.exists())
+                self.assertIn("https://developer.android.com/studio/terms", messages.getvalue() + str(failure.exception))
+                if not stdin_tty or not stderr_tty:
+                    self.assertEqual(source.tell(), 0)
+                    self.assertIn("setup-adb", str(failure.exception))
+
+    def test_review_actual_notices_before_running_the_downloaded_executable(self):
+        cache = self.directory / "cache"
+        for answer in ("", "NO\n", "I ACCEPT\n", "yes\n"):
+            with self.subTest(answer=answer), patch.object(self.start, "find_adb", return_value=None), terminal(
+                "I ACCEPT\n" + answer
+            ) as (source, messages), patch.object(self.start, "adb_supported") as run:
+                def download(url, destination):
+                    self.assertIn("https://developer.android.com/studio/terms", messages.getvalue())
+                    self.assertIn(url, messages.getvalue())
+                    self.assertEqual(source.tell(), len("I ACCEPT\n"))
+                    with zipfile.ZipFile(destination, "w") as archive:
+                        archive.writestr("platform-tools/adb", b"adb")
+                        archive.writestr("platform-tools/NOTICE.txt", b"test license")
+
+                with self.assertRaises(CheckupError):
+                    self.start.ensure_adb(cache, system="Darwin", download=download, source="google")
+                self.assertIn("NOTICE.txt", messages.getvalue())
+                run.assert_not_called()
+                self.assertEqual(list(cache.iterdir()), [])
+
+    def test_incomplete_or_ambiguous_platform_tools_notices_prevent_first_run(self):
+        cache = self.directory / "cache"
+        for notices in ([], [b""], [b" \n"], [b"first", b"second"]):
+            with self.subTest(notices=notices), patch.object(self.start, "find_adb", return_value=None), terminal(
+                "I ACCEPT\nUSE ADB\n"
+            ), patch.object(self.start, "adb_supported") as run:
+                def download(url, destination):
+                    with zipfile.ZipFile(destination, "w") as archive:
+                        archive.writestr("platform-tools/adb", b"adb")
+                        for index, notice in enumerate(notices):
+                            with self.assertWarns(UserWarning) if index else contextlib.nullcontext():
+                                archive.writestr("platform-tools/NOTICE.txt", notice)
+                with self.assertRaisesRegex(CheckupError, "NOTICE"):
+                    self.start.ensure_adb(cache, system="Darwin", download=download, source="google")
+                run.assert_not_called()
+                self.assertEqual(list(cache.iterdir()), [])
+
+    def test_unreadable_notice_is_a_clean_refusal_before_running_adb(self):
+        cache = self.directory / "cache"
+        def download(url, destination):
+            with zipfile.ZipFile(destination, "w") as archive:
+                archive.writestr("platform-tools/NOTICE.txt", b"test license")
+                archive.writestr("platform-tools/adb", b"test")
+            # Set the encryption flag on the notice in both ZIP headers.
+            raw = bytearray(destination.read_bytes())
+            raw[6] |= 1
+            raw[raw.index(b"PK\x01\x02") + 8] |= 1
+            destination.write_bytes(raw)
+
+        with patch.object(self.start, "find_adb", return_value=None), terminal(
+            "I ACCEPT\nUSE ADB\n"
+        ), patch.object(self.start, "adb_supported") as run:
+            with self.assertRaises(CheckupError):
+                self.start.ensure_adb(cache, system="Darwin", download=download, source="google")
+        run.assert_not_called()
+        self.assertEqual(list(cache.iterdir()), [])
+
+    def test_google_setup_cannot_accept_sdk_terms_from_a_pipe(self):
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["start.py", "setup-adb", "--source", "google"]), patch.object(
+            self.start, "find_adb", return_value=None
+        ), patch.object(self.start, "cache_dir", return_value=self.directory), patch.object(
+            self.start.platform, "system", return_value="Windows"
+        ), patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("network")), patch.object(
+            self.start, "run_adb", side_effect=AssertionError("device command")
+        ), terminal("I ACCEPT\nUSE ADB\n", interactive_input=False) as (source, messages), (
+            contextlib.redirect_stdout(output)
+        ):
+            with self.assertRaises(SystemExit) as failure:
+                self.start.main()
+        self.assertEqual(failure.exception.code, 1)
+        self.assertIn("setup-adb", messages.getvalue())
+        self.assertEqual((output.getvalue(), source.tell()), ("", 0))
+
+    def test_setup_adb_checks_the_new_binary_only_after_notice_review_and_never_scans(self):
+        output = io.StringIO()
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("platform-tools/adb", b"fixture")
+            archive.writestr("platform-tools/NOTICE.txt", b"fixture notices")
+        data.seek(0)
+        with patch.object(sys, "argv", ["start.py", "setup-adb", "--source", "google"]), patch.object(
+            self.start, "cache_dir", return_value=self.directory
+        ), patch.object(self.start, "find_adb", return_value=None), patch.object(
+            self.start.platform, "system", return_value="Linux"
+        ), patch.object(self.start.platform, "machine", return_value="x86_64"), patch(
+            "urllib.request.OpenerDirector.open", return_value=data
+        ) as fetch, patch.object(self.start, "run_adb", side_effect=AssertionError("device command")), terminal(
+            "I ACCEPT\nUSE ADB\n"
+        ) as (source, messages), contextlib.redirect_stdout(output):
+            def version(*args, executable):
+                self.assertEqual(args, ("version",))
+                self.assertEqual(source.read(), "")
+                notice = executable.with_name("NOTICE.txt")
+                self.assertIn(str(notice), messages.getvalue())
+                self.assertEqual(notice.read_bytes(), b"fixture notices")
+                return "Version 37.0.1-123\n"
+            with patch.object(adb_tools, "run_adb", side_effect=version) as check:
+                self.start.main()
+            check.assert_called_once()
+            fetch.assert_called_once_with("https://dl.google.com/android/repository/platform-tools-latest-linux.zip",
+                                          timeout=30)
+        self.assertEqual(json.loads(output.getvalue()), {"adb": "ready"})
+        self.assertEqual((self.directory / "platform-tools" / "NOTICE.txt").read_bytes(), b"fixture notices")
+
     def test_platform_tools_install_is_cached_and_ignores_path_traversal(self):
         downloads = []
 
@@ -267,20 +401,27 @@ class GuidedStartTests(unittest.TestCase):
             with zipfile.ZipFile(destination, "w") as archive:
                 archive.writestr("platform-tools/adb.exe", b"adb")
                 archive.writestr("platform-tools/AdbWinApi.dll", b"dll")
+                archive.writestr("platform-tools/AdbWinUsbApi.dll", b"usb")
+                archive.writestr("platform-tools/NOTICE.txt", b"notices\r\n")
                 archive.writestr("platform-tools/../../outside", b"unexpected")
 
         with TemporaryDirectory() as directory:
             cache = Path(directory) / "cache"
             with patch.object(self.start.shutil, "which", return_value=None), patch.dict(
-                os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}
+                os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": "", "LOCALAPPDATA": directory}
             ), patch.object(self.start.Path, "home", return_value=Path(directory)), patch.object(
                 adb_tools, "run_adb", return_value="Android Debug Bridge version 1.0.41\nVersion 37.0.1-123\n"
-            ):
-                adb = self.start.ensure_adb(cache, system="Windows", download=download)
+            ), terminal("I ACCEPT\nUSE ADB\n") as (_, messages):
+                adb = self.start.ensure_adb(cache, system="Windows", download=download, source="google")
                 self.assertEqual(adb.read_bytes(), b"adb")
                 self.assertTrue(adb.with_name("AdbWinApi.dll").is_file())
+                self.assertEqual(adb.with_name("AdbWinUsbApi.dll").read_bytes(), b"usb")
+                self.assertEqual(adb.with_name("NOTICE.txt").read_bytes(), b"notices\r\n")
                 self.assertFalse((cache / "outside").exists())
-                self.assertEqual(self.start.ensure_adb(cache, system="Windows", download=download), adb)
+                self.assertIn("USE ADB", messages.getvalue())
+                previous = messages.getvalue()
+                self.assertEqual(self.start.ensure_adb(cache, system="Windows", download=download, source="google"), adb)
+                self.assertEqual(previous, messages.getvalue())
         self.assertEqual(downloads, ["https://dl.google.com/android/repository/platform-tools-latest-windows.zip"])
 
     def test_outdated_path_adb_does_not_hide_a_supported_sdk(self):
@@ -298,8 +439,23 @@ class GuidedStartTests(unittest.TestCase):
 
             with patch.object(self.start.shutil, "which", return_value=str(outdated)), patch.dict(
                 os.environ, {"ANDROID_HOME": str(sdk)}
-            ), patch.object(adb_tools, "run_adb", side_effect=version):
+            ), patch.object(adb_tools, "run_adb", side_effect=version), terminal(
+                "", interactive_input=False, interactive_output=False
+            ) as (_, messages):
                 self.assertEqual(self.start.ensure_adb(root / "cache", system="Windows"), supported)
+                self.assertEqual(messages.getvalue(), "")
+
+    def test_google_setup_requires_both_windows_libraries_before_execution(self):
+        def download(url, destination):
+            with zipfile.ZipFile(destination, "w") as archive:
+                archive.writestr("platform-tools/adb.exe", b"fixture")
+                archive.writestr("platform-tools/AdbWinApi.dll", b"api")
+                archive.writestr("platform-tools/NOTICE.txt", b"fixture notices")
+
+        with patch.object(self.start, "find_adb", return_value=None), terminal("I ACCEPT\nUSE ADB\n"), (
+            patch.object(adb_tools, "run_adb", side_effect=AssertionError("incomplete Windows package"))
+        ), self.assertRaisesRegex(adb_tools.CheckupError, "AdbWinUsbApi.dll"):
+            self.start.ensure_adb(self.directory, system="Windows", download=download, source="google")
 
     def test_invalid_cached_adb_does_not_prevent_a_replacement(self):
         with TemporaryDirectory() as directory:
@@ -315,15 +471,18 @@ class GuidedStartTests(unittest.TestCase):
             def download(url, destination):
                 with zipfile.ZipFile(destination, "w") as archive:
                     archive.writestr("platform-tools/adb.exe", b"new")
+                    archive.writestr("platform-tools/AdbWinApi.dll", b"api")
+                    archive.writestr("platform-tools/AdbWinUsbApi.dll", b"usb")
+                    archive.writestr("platform-tools/NOTICE.txt", b"replacement notices")
 
             with patch.object(self.start.shutil, "which", return_value=None), patch.dict(
                 os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": "", "LOCALAPPDATA": str(root)}
             ), patch.object(self.start.Path, "home", return_value=root), patch.object(
                 adb_tools, "run_adb", side_effect=version
-            ):
-                fresh = self.start.ensure_adb(cache, system="Windows", download=download)
+            ), terminal("I ACCEPT\nUSE ADB\n"):
+                fresh = self.start.ensure_adb(cache, system="Windows", download=download, source="google")
                 self.assertEqual(fresh.read_bytes(), b"new")
-                self.assertEqual(self.start.ensure_adb(cache, system="Windows", download=download), fresh)
+                self.assertEqual(self.start.ensure_adb(cache, system="Windows", download=download, source="google"), fresh)
             self.assertEqual(old.read_bytes(), b"old")
 
     def test_selected_wifi_device_can_use_a_bracketed_ipv6_endpoint(self):

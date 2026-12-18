@@ -54,6 +54,10 @@ for name, abi in q._ABIS.items():
 PY
 fi
 emulator -accel-check
+if [[ "${OPEN_ADB_TRIAL:-no}" == yes ]]; then
+  # shellcheck source=.github/open-adb.sh
+  source .github/open-adb.sh
+fi
 adb version
 avd="androbolic-${ACCEPTANCE_MODE}-ci"
 printf 'no\n' | avdmanager create avd --name "$avd" --package "$image" --device "$profile"
@@ -113,6 +117,7 @@ done
 [[ "$(adb -s "$serial" shell -n getprop ro.build.version.sdk | tr -d '\r')" == "$ANDROID_API" ]]
 [[ "$(adb -s "$serial" emu avd name | sed -n '1{s/\r//;p;}')" == "$avd" ]]
 echo "Boot complete: API $ANDROID_API, working PackageManager, expected disposable AVD."
+if [[ "${OPEN_ADB_TRIAL:-no}" == yes ]]; then verify_open_server; fi
 
 if [[ "$ACCEPTANCE_MODE" == pressure ]]; then
   [[ "$avd" == androbolic-pressure-ci ]]
@@ -256,3 +261,4 @@ fi
 
 cd "$repo"
 acceptance
+if [[ "${OPEN_ADB_TRIAL:-no}" == yes ]]; then verify_open_server; fi

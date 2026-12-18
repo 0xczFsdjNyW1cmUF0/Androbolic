@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34]
+        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb]
 
 permissions:
   contents: read
@@ -66,7 +66,7 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(
-          (inputs.target == 'pressure' || inputs.target == 'resources') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure' || inputs.target == 'resources' || inputs.target == 'open-adb') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'pressure-25' || inputs.target == 'resources-25') && '[{"api":25,"mode":"pressure"}]' ||
           (inputs.target == 'pressure-34' || inputs.target == 'resources-34') && '[{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'api-10' || inputs.target == 'settings-10') && '[{"api":10,"mode":"legacy"}]' ||
@@ -85,9 +85,45 @@ jobs:
       - name: Check legacy and boundary images
         shell: bash
         env:
-          RESOURCE_TRIAL: ${{ startsWith(inputs.target, 'resources') && 'yes' || 'no' }}
+          OPEN_ADB_TRIAL: ${{ inputs.target == 'open-adb' && 'yes' || 'no' }}
+          RESOURCE_TRIAL: ${{ (startsWith(inputs.target, 'resources') || inputs.target == 'open-adb') && 'yes' || 'no' }}
           CATALOG_TRIAL: ${{ inputs.target != 'settings-10' && contains(fromJSON('[10,21,36]'), matrix.api) && 'yes' || 'no' }}
           ANDROID_API: ${{ matrix.api }}
           ACCEPTANCE_MODE: ${{ matrix.mode }}
           EXPECTED_SHA: ${{ github.sha }}
         run: bash .github/beta-avd.sh
+      - name: Linux host regression suite
+        if: "!cancelled() && inputs.target == 'open-adb' && matrix.api == 25"
+        run: python3 -B -m unittest discover -s tests
+      - name: Other Linux architectures under QEMU user mode
+        if: "!cancelled() && inputs.target == 'open-adb' && matrix.api == 34"
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends -y qemu-user
+          python3 -B - < .github/open-adb-arch.py
+
+  open-mac:
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'open-adb'
+    name: Open ADB / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v6.1.0
+        with:
+          python-version: '3.12'
+      - name: Native installation, cache, client and server
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: bash .github/open-adb.sh
+      - name: Offline installer and launcher tests
+        run: |
+          for suite in open_adb adb_tools start; do
+            python3 -B -m unittest discover -s tests -p "test_${suite}.py"
+          done

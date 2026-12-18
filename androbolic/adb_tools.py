@@ -77,6 +77,11 @@ def adb_supported(executable):
 
 
 def find_adb(cache, system, *, supported_only=False):
+    from .open_adb import cached
+
+    managed = cached(cache, system)
+    if managed is not None:
+        return managed
     first = None
     for candidate in adb_candidates(cache, system, native_only=supported_only):
         if first is None:
