@@ -22,13 +22,15 @@ with open('/dev/kvm','r+b',buffering=0) as kvm:
     print('KVM API 12 and KVM_CREATE_VM passed',flush=True)
 PY
 
-packages=( 'emulator' 'system-images;android-34;google_apis;x86_64' 'platforms;android-34' 'build-tools;34.0.0' )
+case "$ANDROID_API" in 25|28|30|34) ;; *) exit 2 ;; esac
+image="system-images;android-$ANDROID_API;google_apis;x86_64"
+packages=( 'emulator' "$image" 'platforms;android-34' 'build-tools;34.0.0' )
 if [[ "$ACCEPTANCE_MODE" == maintenance ]]; then packages+=( 'ndk;27.3.13750724' ); fi
 sdkmanager --install "${packages[@]}"
 emulator -accel-check
 adb version
 avd="androbolic-${ACCEPTANCE_MODE}-ci"
-printf 'no\n' | avdmanager create avd --name "$avd" --package 'system-images;android-34;google_apis;x86_64' --device pixel_6
+printf 'no\n' | avdmanager create avd --name "$avd" --package "$image" --device pixel_6
 sed -i -E '/^hw\.(cpu\.ncore|ramSize)=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
 printf '\nhw.cpu.ncore=2\nhw.ramSize=3072\n' >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
 
@@ -55,9 +57,9 @@ for ((i=0;i<100;i++)); do
   sleep 5
 done
 [[ "$ready" == yes ]]
-[[ "$(adb -s "$serial" shell -n getprop ro.build.version.sdk | tr -d '\r')" == 34 ]]
+[[ "$(adb -s "$serial" shell -n getprop ro.build.version.sdk | tr -d '\r')" == "$ANDROID_API" ]]
 [[ "$(adb -s "$serial" emu avd name | sed -n '1{s/\r//;p;}')" == "$avd" ]]
-echo 'Boot complete: Android 14, working PackageManager, expected disposable AVD.'
+echo "Boot complete: API $ANDROID_API, working PackageManager, expected disposable AVD."
 
 fixture="$lab/fixture"
 mkdir -p "$fixture/classes" "$fixture/dex"
@@ -66,7 +68,7 @@ bt="$ANDROID_HOME/build-tools/34.0.0"
 jar="$ANDROID_HOME/platforms/android-34/android.jar"
 cat > AndroidManifest.xml <<'EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.androbolic.acceptance" android:versionCode="1" android:versionName="1">
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+    <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="34" />
     <application android:label="Androbolic Test App" android:allowBackup="false">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
@@ -91,7 +93,7 @@ public final class MainActivity extends Activity {
 }
 EOF
 javac --release 8 -cp "$jar" -d classes MainActivity.java
-"$bt/d8" --min-api 26 --lib "$jar" --output dex classes/org/androbolic/acceptance/MainActivity.class
+"$bt/d8" --min-api 25 --lib "$jar" --output dex classes/org/androbolic/acceptance/MainActivity.class
 "$bt/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
 (cd dex && "$bt/aapt" add ../unsigned.apk classes.dex)
 "$bt/zipalign" -f 4 unsigned.apk aligned.apk

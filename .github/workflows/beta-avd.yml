@@ -1,10 +1,10 @@
-name: Android 14 KVM
+name: Android KVM
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, 'codex/androbolic-beta-*']
   workflow_dispatch:
 
 permissions:
@@ -12,13 +12,17 @@ permissions:
 
 jobs:
   avd:
-    name: Android 14 KVM / ${{ matrix.mode }}
+    name: Android API ${{ matrix.api }} KVM / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mode: [maintenance, group, art]
+        api: [25, 28, 30, 34]
+        mode: [maintenance, group]
+        include:
+          - api: 34
+            mode: art
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +34,7 @@ jobs:
       - name: Boot disposable emulator and verify recovery
         shell: bash
         env:
+          ANDROID_API: ${{ matrix.api }}
           ACCEPTANCE_MODE: ${{ matrix.mode }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash .github/beta-avd.sh

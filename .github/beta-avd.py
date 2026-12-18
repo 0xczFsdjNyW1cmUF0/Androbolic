@@ -219,6 +219,13 @@ def quarantine(choice, lab):
     copied = cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
     assert copied["status"] == "verified_copy" and copied["sha256"] == expected
     assert hashlib.sha256(backup.read_bytes()).hexdigest() == expected
+    if int(os.environ["ANDROID_API"]) < 26:
+        rejected = invoke(sys.executable, "-B", "start.py", "quarantine-plan", choice, "--backup", str(backup),
+                          "--ndk", ndk, "--", FILENAME, check=False)
+        assert rejected.returncode == 1 and "API 26" in rejected.stderr
+        assert digest(source) == expected and not shell(helper_pattern).stdout.strip()
+        print("PASS backup: exact bytes and unsupported helper rejected before installation.")
+        return
     plan = cli("quarantine-plan", choice, "--backup", str(backup), "--ndk", ndk, "--", FILENAME)
     auto = shell(helper_pattern).stdout.splitlines()
     assert len(auto) == 1, "quarantine-plan must automatically publish exactly one helper"
@@ -417,9 +424,16 @@ def main():
         group(choice, lab)
     else:
         assert mode == "maintenance"
+        api = int(os.environ["ANDROID_API"])
+        if api < 34:
+            rejected = invoke(sys.executable, "-B", "start.py", "art-plan", choice, "androbolic-art-ci",
+                              PACKAGE, "speed", check=False)
+            assert rejected.returncode == 1 and "Android 14" in rejected.stderr
+            print("PASS ART trial rejected on unsupported Android.")
         cleanup(choice)
         quarantine(choice, lab)
-        interruptions(choice, avd, lab)
+        if api >= 26:
+            interruptions(choice, avd, lab)
     assert not invoke("git", "status", "--porcelain").stdout.strip()
 
 
