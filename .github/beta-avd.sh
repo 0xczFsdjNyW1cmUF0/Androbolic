@@ -62,6 +62,13 @@ ram=3072
 if (( ANDROID_API < 24 )); then ram=1536; fi
 if (( ANDROID_API < 17 )); then ram=768; fi
 printf '\nhw.cpu.ncore=2\nhw.ramSize=%s\n' "$ram" >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+if [[ "$ACCEPTANCE_MODE" == pressure ]]; then
+  [[ "$ANDROID_API" == 25 || "$ANDROID_API" == 34 ]]
+  ram=1536
+  if [[ "$ANDROID_API" == 34 ]]; then ram=2048; fi
+  sed -i -E '/^hw\.(cpu\.ncore|ramSize|lcd\.(width|height|density))=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+  printf 'hw.cpu.ncore=1\nhw.ramSize=%s\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=320\n' "$ram" >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+fi
 gpu=swiftshader_indirect
 if (( ANDROID_API == 10 )); then
   # A smaller pre-Honeycomb display and software framebuffer for Gingerbread.
@@ -106,6 +113,13 @@ done
 [[ "$(adb -s "$serial" shell -n getprop ro.build.version.sdk | tr -d '\r')" == "$ANDROID_API" ]]
 [[ "$(adb -s "$serial" emu avd name | sed -n '1{s/\r//;p;}')" == "$avd" ]]
 echo "Boot complete: API $ANDROID_API, working PackageManager, expected disposable AVD."
+
+if [[ "$ACCEPTANCE_MODE" == pressure ]]; then
+  [[ "$avd" == androbolic-pressure-ci ]]
+  [[ "$(adb -s "$serial" shell -n getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
+  adb -s "$serial" shell -n input keyevent 82
+  adb -s "$serial" shell -n input keyevent 3
+fi
 
 if (( ANDROID_API == 10 )); then
   # sys.boot_completed can precede a visible Home screen. Exercise the
@@ -164,6 +178,10 @@ mkdir -p "$fixture/classes" "$fixture/dex"
 cd "$fixture"
 bt="$ANDROID_HOME/build-tools/34.0.0"
 jar="$ANDROID_HOME/platforms/android-34/android.jar"
+if [[ "$ACCEPTANCE_MODE" == pressure ]]; then
+  cp "$repo/.github/pressure/AndroidManifest.xml" .
+  javac --release 8 -cp "$jar" -d classes "$repo/.github/pressure/Pressure.java"
+else
 cat > AndroidManifest.xml <<'EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.androbolic.acceptance" android:versionCode="1" android:versionName="1">
     <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="34" />
@@ -223,6 +241,7 @@ public final class MainActivity extends Activity {
 }
 EOF
 javac --release 8 -cp "$jar" -d classes MainActivity.java
+fi
 "$bt/d8" --min-api 25 --lib "$jar" --output dex classes/org/androbolic/acceptance/*.class
 "$bt/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
 (cd dex && "$bt/aapt" add ../unsigned.apk classes.dex)
@@ -231,7 +250,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable acceptan
 openssl pkcs8 -topk8 -nocrypt -in key.pem -outform DER -out key.pk8
 "$bt/apksigner" sign --key key.pk8 --cert cert.pem --out fixture.apk aligned.apk
 "$bt/apksigner" verify fixture.apk
-timeout 90 adb -s "$serial" install --no-incremental --no-streaming fixture.apk
+if [[ "$ACCEPTANCE_MODE" != pressure ]]; then
+  timeout 90 adb -s "$serial" install --no-incremental --no-streaming fixture.apk
+fi
 
 cd "$repo"
 acceptance

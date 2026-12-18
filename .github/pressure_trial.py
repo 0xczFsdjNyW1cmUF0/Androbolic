@@ -1,0 +1,326 @@
+"""System cleanup under reproducible load. Disposable, explicitly named AVDs only."""
+from contextlib import contextmanager
+import json
+import re
+from statistics import median
+import time
+from uuid import uuid4
+
+PACKAGE = "org.androbolic.acceptance"
+AVD = "androbolic-pressure-ci"
+
+
+def evaluate(series):
+    """Two independent A/B/A cycles. Never discard overlaps, outliers or recovery drift."""
+    if len(series) != 2 or any(len(cycle) != 3 for cycle in series):
+        raise ValueError("two complete cycles required")
+    gain, separated, returned = [], [], []
+    for before, after, restored in series:
+        for phase in (before, after, restored):
+            if len(phase) != 5 or any(type(n) is not int or not 0 < n <= 600000 for n in phase):
+                raise ValueError("five valid samples required")
+        gain.append(round(100 * (1 - median(after) / median(before)), 1))
+        separated.append(max(after) < min(min(before), min(restored)))
+        returned.append(min(before) <= median(restored) <= max(before))
+    return dict(gain_percent=gain, separated=separated, returned=returned,
+                repeatable=all(separated + returned))
+
+
+def measurement(output, package, inside=False):
+    lines = output.replace("\r", "").splitlines()
+
+    def field(name):
+        entries = [v[len(name) + 2:] for v in lines if v.startswith(name + ": ")]
+        if len(entries) != 1:
+            raise ValueError("missing or duplicate " + name)
+        return entries[0]
+
+    state = [v for v in lines if v.startswith("LaunchState:")]
+    activity = re.fullmatch(re.escape(package) + r"/([a-zA-Z0-9_.$]+)", field("Activity"))
+    value = field("TotalTime")
+    if (field("Status") != "ok" or not activity or "Warning:" in output or "Error:" in output
+            or (state and state not in (["LaunchState: WARM"], ["LaunchState: HOT"]) and inside)
+            or (state and not inside and state != ["LaunchState: COLD"])
+            or not re.fullmatch(r"[1-9]\d{0,5}", value) or int(value) > 600000):
+        raise ValueError("Activity startup not verified")
+    return int(value), activity[1]
+
+
+def memory(text):
+    def read(field):
+        matches = re.findall(r"^" + field + r":[ \t]+([1-9]\d{0,9}) kB$", text.replace("\r", ""), re.M)
+        if len(matches) != 1:
+            raise ValueError("invalid " + field)
+        return int(matches[0]) // 1024
+    total, available = read("MemTotal"), read("MemAvailable")
+    if not 0 < available <= total:
+        raise ValueError("invalid available memory")
+    return total, available
+
+
+@contextmanager
+def disabled(cli, choice, guard):
+    guard()
+    plan = cli("cleanup-plan", choice, PACKAGE)
+    if plan["action"] != "disable-user" or plan["previous_state"] not in ("enabled", "default"):
+        raise ValueError("unexpected cleanup action")
+    guard()
+    def restore(receipt_id):
+        guard()
+        result = cli("rollback", choice, receipt_id)
+        if result["status"] != "restored" or result["restored_state"] != plan["previous_state"]:
+            raise ValueError("wrong restored package state")
+
+    try:
+        receipt = cli("cleanup", choice, PACKAGE, "--confirm", plan["plan_id"])
+    except (RuntimeError, ValueError, KeyboardInterrupt):
+        guard()
+        active = cli("cleanup-plan", choice)
+        if "active_receipt" in active:
+            if (active.get("outcome") != "verified" or active.get("package") != PACKAGE
+                    or "operation" in active or "recovery_blocked" in active):
+                raise RuntimeError("unverified cleanup outcome, discard disposable guest")
+            restore(active["active_receipt"])
+        raise
+    try:
+        if receipt["status"] != "disabled":
+            raise ValueError("disable not verified")
+        yield
+    finally:
+        restore(receipt["receipt"])
+
+
+def pulse(text, token, pid, mb):
+    entries = [v for v in text.splitlines() if v.startswith(token + " ")]
+    match = re.fullmatch(r"[a-f0-9]{32} ([1-9]\d*) (\d{1,3}) (\d{1,14}) (\d{1,14})",
+                         entries[-1]) if entries else None
+    if not match or match[1] != pid or int(match[2]) != mb:
+        raise ValueError("background process or allocation changed")
+    return int(match[3]), int(match[4])
+
+
+def cpu_percent(first, last):
+    wall, cpu = last[0] - first[0], last[1] - first[1]
+    if wall <= 0 or cpu < 0:
+        raise ValueError("missing or stale load heartbeat")
+    return round(100 * cpu / wall, 1)
+
+
+def pressure_verified(cycles, total):
+    for before, disabled_row, restored in cycles:
+        free = median(disabled_row["available_mib"])
+        for loaded in before, restored:
+            values = loaded["available_mib"]
+            if (loaded["cpu_percent"] < 10 or median(values) > total * .25
+                    or free - median(values) < total * .10):
+                return False
+    return True
+
+
+def focus(text, package, component):
+    rows = re.findall(r"^\s*mCurrentFocus=([^\r\n]+)", text, re.M)
+    window = re.fullmatch(r"Window\{[0-9a-f]+ u0 " + re.escape(package) + r"/([a-zA-Z0-9_.$]+)\}",
+                          rows[0]) if len(rows) == 1 else None
+    def full(name):
+        return package + name if name.startswith(".") else name
+    if not window or full(window[1]) != full(component):
+        raise ValueError("target screen not in foreground")
+
+
+def verify_screens(ids, activities, expected):
+    if not ids[0] or ids[0] != ids[1] or activities[0] == activities[1] or activities != expected:
+        raise ValueError("app restarted or screen pair changed")
+
+
+TASKS = {
+    "settings": ("com.android.settings", ("-a", "android.settings.DISPLAY_SETTINGS")),
+    "contacts": ("com.android.contacts", ("-a", "android.intent.action.INSERT", "-t",
+                                         "vnd.android.cursor.dir/contact")),
+}
+
+
+class Trial:
+    def __init__(self, host, api, avd):
+        self.host = host
+        self.api = api
+        if avd != AVD or api not in (25, 34) or host.PACKAGE != PACKAGE:
+            raise ValueError("unsupported disposable guest")
+        self.boot = self.read("cat", "/proc/sys/kernel/random/boot_id")
+        if not re.fullmatch(r"[a-f0-9-]{36}", self.boot):
+            raise ValueError("missing boot identity")
+        self.guard()
+        self.home = host.home_component()
+        self.total, _ = memory(self.read("cat", "/proc/meminfo"))
+        self.screens = {}
+        self.token = self.worker = None
+
+    def read(self, *args):
+        return self.host.shell(*args).stdout.strip()
+
+    def guard(self):
+        names = self.host.invoke("adb", "-s", self.host.SERIAL, "emu", "avd", "name").stdout.splitlines()
+        if (not names or names[0] != AVD or self.read("getprop", "ro.kernel.qemu") != "1"
+                or self.read("getprop", "ro.build.version.sdk") != str(self.api)
+                or self.read("cat", "/proc/sys/kernel/random/boot_id") != self.boot
+                or self.read("am", "get-current-user") != "0"):
+            raise ValueError("guest changed")
+
+    def available(self):
+        total, available = memory(self.read("cat", "/proc/meminfo"))
+        if self.total != total:
+            raise ValueError("guest memory changed")
+        return available
+
+    def pid(self, package):
+        result = self.host.shell("pidof", package, check=False)
+        text = result.stdout.strip()
+        if result.returncode == 1 and not text and not result.stderr.strip():
+            return None
+        if result.returncode or not re.fullmatch(r"[1-9]\d+", text):
+            raise ValueError("process identity unavailable")
+        return text
+
+    def heartbeat(self):
+        pid = self.pid(PACKAGE)
+        if not pid or pid != self.worker:
+            raise ValueError("load process lost")
+        return pulse(self.read("logcat", "-d", "-v", "raw", "-s", "LabLoad:I"), self.token, pid, self.mb)
+
+    def start_worker(self):
+        self.guard()
+        if self.pid(PACKAGE):
+            raise ValueError("load already active")
+        self.token = uuid4().hex
+        self.read("am", "start", "-W", "-n", PACKAGE + "/.Pressure", "--es", "run", self.token,
+                  "--ei", "mb", str(self.mb), "--ez", "cpu", "true")
+        for _ in range(45):
+            time.sleep(1)
+            text = self.read("logcat", "-d", "-v", "raw", "-s", "LabLoad:I")
+            if self.token + " " in text:
+                self.worker = self.pid(PACKAGE)
+                pulse(text, self.token, self.worker, self.mb)
+                return
+        raise ValueError("load did not become ready")
+
+    def check_state(self, disabled_now):
+        self.guard()
+        expected = 3 if disabled_now else self.original
+        if (self.host.package_state() != expected or self.host.is_disabled() != disabled_now
+                or self.host.home_component() != self.home):
+            raise ValueError("package state or Home changed")
+        if disabled_now and self.pid(PACKAGE):
+            raise ValueError("load still running after cleanup")
+
+    def sample(self, task):
+        package, action = TASKS[task]
+        self.read("am", "force-stop", "--user", "0", package)
+        if self.pid(package):
+            raise ValueError("target still running")
+        times, screens, ids = [], [], []
+        for inside, args in enumerate((("-a", "android.intent.action.MAIN", "-c",
+                                        "android.intent.category.LAUNCHER"), action)):
+            output = self.read("am", "start", "-W", "--user", "0", *args, "-p", package)
+            try:
+                duration, component = measurement(output, package, inside)
+            except ValueError:
+                flags = {s: s in output for s in ("Status: ok", "TotalTime:", "Warning:", "Error:",
+                                                   "COLD", "WARM", "HOT", "Activity: " + package + "/")}
+                print("Unconfirmed launch:", task, "internal" if inside else "cold", flags)
+                raise
+            times.append(duration)
+            screens.append(component)
+            ids.append(self.pid(package))
+            time.sleep(.45)
+            for attempt in range(5):
+                try:
+                    focus(self.read("dumpsys", "window"), package, component)
+                    break
+                except ValueError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(.3)
+        pair = tuple(screens)
+        verify_screens(ids, pair, self.screens.setdefault(task, pair))
+        return times
+
+    def phase(self, tasks, name, loaded):
+        self.check_state(name == "disabled")
+        if not loaded and self.pid(PACKAGE):
+            raise ValueError("unexpected competitor")
+        rows = {}
+        for task in tasks:
+            self.guard()
+            self.sample(task)  # excluded warm-up
+            first = self.heartbeat() if loaded else None
+            row = dict(cold_ms=[], screen_ms=[], available_mib=[], cpu_percent=0)
+            for _ in range(5):
+                row["available_mib"].append(self.available())
+                cold, screen = self.sample(task)
+                row["cold_ms"].append(cold)
+                row["screen_ms"].append(screen)
+            if loaded:
+                row["cpu_percent"] = cpu_percent(first, self.heartbeat())
+            elif self.pid(PACKAGE):
+                raise ValueError("unexpected competitor")
+            self.check_state(name == "disabled")
+            rows[task] = row
+            print("PRESSURE_SAMPLE", task, name, json.dumps(row))
+        return rows
+
+    def cycle(self, choice, tasks):
+        self.guard()
+        if self.pid(PACKAGE):
+            raise ValueError("unexpected competitor")
+        try:
+            self.start_worker()
+            before = self.phase(tasks, "before", True)
+            with disabled(self.host.cli, choice, self.guard):
+                after = self.phase(tasks, "disabled", False)
+            self.check_state(False)
+            # Re-enabling a package does not resume its process. Replay the same workload.
+            self.start_worker()
+            restored = self.phase(tasks, "restored", True)
+            return before, after, restored
+        finally:
+            self.guard()
+            self.read("am", "force-stop", "--user", "0", PACKAGE)
+            self.check_state(False)
+            if self.pid(PACKAGE):
+                raise ValueError("load did not stop")
+
+    def run(self, choice):
+        self.original = self.host.package_state()
+        if self.original not in (0, 1):
+            raise ValueError("invalid initial package state")
+        self.check_state(False)
+        tasks = []
+        for task in TASKS:
+            try:
+                self.guard()
+                self.sample(task)
+            except (ValueError, RuntimeError) as error:
+                print("Unavailable task:", task, str(error))
+            else:
+                tasks.append(task)
+                print("PASS ordinary app cold start and next screen:", task)
+        if not tasks:
+            raise ValueError("no verified ordinary application")
+        idle = self.phase(tasks, "idle", False)
+        self.mb = min(768, self.total // 2, self.available() - self.total * 17 // 100)
+        if self.mb < 64:
+            raise ValueError("insufficient headroom for controlled load")
+        print("PRESSURE_LAB", self.api, self.total, self.mb)
+        cycles = [self.cycle(choice, tasks) for _ in range(2)]
+        if "active_receipt" in self.host.cli("cleanup-plan", choice):
+            raise ValueError("cleanup journal still active")
+        for task in tasks:
+            rows = [[phase[task] for phase in cycle] for cycle in cycles]
+            pressure = pressure_verified(rows, self.total)
+            metrics = {key: evaluate([[row[key] for row in cycle] for cycle in rows])
+                       for key in ("cold_ms", "screen_ms")}
+            print("PRESSURE_RESULT", json.dumps(dict(api=self.api, task=task, total_mib=self.total,
+                  allocated_mib=self.mb, idle=idle[task], cycles=rows, pressure_verified=pressure,
+                  metrics=metrics, rollback=True, stable_under_pressure=pressure and
+                  all(m["repeatable"] for m in metrics.values()))))
+        if len(tasks) != len(TASKS):
+            raise ValueError("ordinary app coverage incomplete")

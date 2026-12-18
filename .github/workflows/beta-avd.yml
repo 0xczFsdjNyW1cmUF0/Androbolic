@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36, settings-10]
+        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34]
 
 permissions:
   contents: read
@@ -60,12 +60,15 @@ jobs:
       contains(github.event.head_commit.message, '[compatibility-only]')))
     name: Android API ${{ matrix.api }} KVM / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: ${{ startsWith(inputs.target, 'pressure') && 35 || 18 }}
     strategy:
       fail-fast: false
       matrix:
         include: >-
           ${{ fromJSON(
+          inputs.target == 'pressure' && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
+          inputs.target == 'pressure-25' && '[{"api":25,"mode":"pressure"}]' ||
+          inputs.target == 'pressure-34' && '[{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'api-10' || inputs.target == 'settings-10') && '[{"api":10,"mode":"legacy"}]' ||
           inputs.target == 'api-21' && '[{"api":21,"mode":"legacy"}]' ||
           inputs.target == 'api-36' && '[{"api":36,"mode":"group"}]' ||

@@ -583,6 +583,28 @@ def catalog(avd, lab, api):
     print("PASS temporary catalog uninstalled")
 
 
+def pressure(choice, avd, api, lab):
+    import catalog_trial
+    import pressure_trial
+
+    trial = pressure_trial.Trial(sys.modules[__name__], api, avd)
+
+    def installed():
+        return catalog_trial.installed(shell("pm", "list", "packages").stdout, PACKAGE)
+
+    def install():
+        trial.guard()
+        invoke("adb", "-s", SERIAL, "install", "--no-incremental", "--no-streaming",
+               str(lab.parent / "fixture" / "fixture.apk"))
+
+    def remove():
+        invoke("adb", "-s", SERIAL, "uninstall", PACKAGE)
+
+    with catalog_trial.fixture(trial.guard, installed, install, remove):
+        trial.run(choice)
+    print("PASS load package removed, Home and package rollback verified.")
+
+
 def main():
     mode, avd, scratch = sys.argv[1:]
     lab = Path(scratch)
@@ -608,6 +630,8 @@ def main():
     assert inspected["reuse"]["purpose"] == "reading" and not inspected["reuse"]["live_writes"]
     assert cli("performance", choice, "--symptom", "memory")["api_level"] == api
     print("PASS version-specific inspection and memory diagnosis.")
+    if mode == "pressure":
+        pressure(choice, avd, api, lab)
     if mode in ("legacy", "inspect"):
         assert inspected["batch"]["mode"] == "read_only_only"
         blocked = invoke(sys.executable, "-B", "start.py", "cleanup-plan", choice, PACKAGE, check=False)
@@ -636,7 +660,7 @@ def main():
         quarantine(choice, lab)
         if api >= 26:
             interruptions(choice, avd, lab)
-    assert mode in ("art", "combined", "group", "maintenance", "legacy", "inspect")
+    assert mode in ("art", "combined", "group", "maintenance", "legacy", "inspect", "pressure")
     assert not invoke("git", "status", "--porcelain").stdout.strip()
 
 

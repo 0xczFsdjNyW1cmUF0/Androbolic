@@ -1,0 +1,133 @@
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / ".github"), *sys.path]):
+    import pressure_trial as lab
+
+
+class PressureTests(unittest.TestCase):
+    def test_strict_separation_and_recovery_in_both_rounds(self):
+        slow = [180, 190, 200, 210, 220]
+        fast = [70, 90, 100, 110, 125]
+        series = [[slow, fast, slow], [slow, fast, slow]]
+        result = lab.evaluate(series)
+        self.assertTrue(result["repeatable"])
+        self.assertEqual(result["gain_percent"], [50, 50])
+        # Each of these failures belongs to the second cycle alone.
+        for change, restored in (([70, 90, 100, 110, 180], slow),
+                                 (fast, [230] * 5), (fast, [140] * 5)):
+            self.assertFalse(lab.evaluate([series[0], [slow, change, restored]])["repeatable"])
+        for bad in (series[:1], [series[0], [slow, fast[:-1], slow]],
+                    [series[0], [slow, [0] + fast[1:], slow]]):
+            with self.assertRaises(ValueError):
+                lab.evaluate(bad)
+
+    def test_require_complete_launch_in_the_right_app(self):
+        good = "Status: ok\nLaunchState: COLD\nActivity: com.android.contacts/.People\nTotalTime: 501\n"
+        self.assertEqual(lab.measurement(good, "com.android.contacts"), (501, ".People"))
+        for bad in [good + "TotalTime: 500", good + "Warning: already running",
+                    good.replace("contacts", "contacts.other"), good.replace("ok", "timeout"),
+                    good.replace("501", "0"), good.replace("COLD", "HOT"), good + good]:
+            with self.assertRaises(ValueError):
+                lab.measurement(bad, "com.android.contacts")
+        with self.assertRaises(ValueError):
+            lab.measurement(good, "com.android.contacts", inside=True)
+
+    def test_memory_requires_unique_consistent_readings(self):
+        text = "MemTotal:  1024000 kB\nMemFree: 500 kB\nMemAvailable:  204800 kB\n"
+        self.assertEqual(lab.memory(text), (1000, 200))
+        for bad in (text * 2, text.replace("204800", "2048000"), text.replace("kB", "B"), ""):
+            with self.assertRaises(ValueError):
+                lab.memory(bad)
+
+    def test_rollback_even_on_failed_measurement_and_no_replay_after_guest_change(self):
+        for changed in (True, False):
+            events = []
+            def guard():
+                if changed and events:
+                    raise RuntimeError("guest changed")
+            def cli(*args):
+                events.append(args[0])
+                return {"cleanup-plan": {"action": "disable-user", "plan_id": "p", "previous_state": "default"},
+                        "cleanup": {"status": "disabled", "receipt": "r"},
+                        "rollback": {"status": "restored", "restored_state": "default"}}[args[0]]
+            with self.assertRaisesRegex(RuntimeError, "guest changed" if changed else "sample"):
+                with lab.disabled(cli, "choice", guard):
+                    raise RuntimeError("sample")
+            self.assertEqual(events, ["cleanup-plan"] if changed else ["cleanup-plan", "cleanup", "rollback"])
+
+    def test_wrong_rollback_never_passes(self):
+        results = iter([{"action": "disable-user", "plan_id": "p", "previous_state": "default"},
+                        {"status": "disabled", "receipt": "r"},
+                        {"status": "restored", "restored_state": "enabled"}])
+        with self.assertRaisesRegex(ValueError, "restor"):
+            with lab.disabled(lambda *a: next(results), "choice", lambda: None):
+                pass
+
+    def test_require_the_same_live_competitor(self):
+        token = "b" * 32
+        a = lab.pulse("noise\n" + token + " 42 300 5000 2000", token, "42", 300)
+        b = lab.pulse(token + " 42 300 8000 3500", token, "42", 300)
+        self.assertEqual(lab.cpu_percent(a, b), 50)
+        for pid, mb in [("43", 300), ("42", 256)]:
+            with self.assertRaises(ValueError):
+                lab.pulse(token + " 42 300 5000 2000", token, pid, mb)
+        with self.assertRaises(ValueError):
+            lab.cpu_percent(b, b)
+
+    def test_no_low_memory_conclusion_from_allocations_alone(self):
+        def row(mb, cpu):
+            return {"available_mib": [mb] * 5, "cpu_percent": cpu}
+        cycle = [row(210, 54), row(570, 0), row(214, 64)]
+        self.assertTrue(lab.pressure_verified([cycle, cycle], 1000))
+        for bad in (row(301, 60), row(215, 0)):
+            self.assertFalse(lab.pressure_verified([cycle, [*cycle[:2], bad]], 1000))
+        self.assertFalse(lab.pressure_verified([cycle, [cycle[0], row(239, 0), cycle[2]]], 1000))
+
+    def test_unchanged_target_or_restarted_process_is_invalid(self):
+        for ids, activities in [(("12", "13"), (".A", ".B")), (("12", "12"), (".A", ".A")),
+                                (("12", "12"), (".A", ".C"))]:
+            with self.assertRaises(ValueError):
+                lab.verify_screens(ids, activities, (".A", ".B"))
+        lab.verify_screens(("12", "12"), (".A", ".B"), (".A", ".B"))
+
+    def test_exact_focused_screen(self):
+        text = "mCurrentFocus=Window{f01 u0 com.android.settings/com.android.settings.Settings}"
+        lab.focus(text, "com.android.settings", ".Settings")
+        for bad in (text.replace(".Settings}", ".Other}"), text + "\n" + text,
+                    text.replace("u0", "u1"), text.replace("settings/", "settings.other/")):
+            with self.assertRaises(ValueError):
+                lab.focus(bad, "com.android.settings", ".Settings")
+
+    def test_lost_reply_only_recovers_verified_fixture(self):
+        for package, status in [(lab.PACKAGE, "verified"), (lab.PACKAGE, "unverified"), ("other", "verified")]:
+            calls = []
+            def cli(*args):
+                calls.append(args[0])
+                if args[0] == "cleanup":
+                    raise RuntimeError("lost")
+                if args[0] == "rollback":
+                    return {"status": "restored", "restored_state": "default"}
+                if len(args) == 2:
+                    return {"active_receipt": "r", "outcome": status, "package": package}
+                return {"action": "disable-user", "plan_id": "p", "previous_state": "default"}
+            with self.assertRaises(RuntimeError):
+                with lab.disabled(cli, "choice", lambda: None):
+                    self.fail()
+            self.assertEqual("rollback" in calls, status == "verified" and package == lab.PACKAGE)
+
+    def test_interrupted_worker_start_stops_the_fixture(self):
+        trial = object.__new__(lab.Trial)
+        events = []
+        trial.guard = lambda: None
+        trial.check_state = lambda disabled: None
+        trial.read = lambda *a: events.append(a)
+        trial.pid = lambda package: None
+        def fail():
+            raise ValueError("load not ready")
+        trial.start_worker = fail
+        with self.assertRaisesRegex(ValueError, "load not ready"):
+            trial.cycle("choice", [])
+        self.assertIn(("am", "force-stop", "--user", "0", lab.PACKAGE), events)

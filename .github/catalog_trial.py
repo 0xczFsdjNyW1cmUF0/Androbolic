@@ -69,13 +69,13 @@ def sample(log, nonce, mode, crc):
     return int(match[3]), int(match[4]), match[5]
 
 
-def installed(text):
+def installed(text, package=PACKAGE):
     # Gingerbread's PTY can produce CR CR LF, decoded as two line endings.
     rows = [line for line in text.splitlines() if line]
     if "package:com.android.settings" not in rows or not all(
             re.fullmatch(r"package:[a-zA-Z0-9._]+", s) for s in rows):
         raise ValueError("Unverified PackageManager inventory")
-    return "package:" + PACKAGE in rows
+    return "package:" + package in rows
 
 
 @contextmanager
