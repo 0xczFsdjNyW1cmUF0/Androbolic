@@ -29,8 +29,12 @@ settings put global window_animation_scale "$6" && echo applied
 """
 LAUNCH = GUARD + """
 shift 4
-stopped=$(am force-stop com.android.settings 2>&1) || exit 1
-[ -z "$stopped" ] || exit 1
+exec am start -S -W "$@" -n com.android.settings/.Settings 2>&1
+"""
+REOPEN = GUARD + """
+shift 4
+input keyevent 4 || exit 1
+sleep 1
 exec am start -W "$@" -n com.android.settings/.Settings 2>&1
 """
 
@@ -79,13 +83,18 @@ def _change(shell, identity, expected, target):
         if attempt:
             time.sleep(0.25)
         if _scale(shell) == target:
-            return
+            return True
+    if target == TARGET and shell("settings", "get", "global", SCALE) == TARGET:
+        # Older WindowManager releases read the scale at boot but do not observe
+        # subsequent writes to Settings. Undo the database change before timing.
+        return False
     raise CheckupError("Settings and WindowManager did not verify the scale. Check avd-status.")
 
 
 def _launch(shell, identity, skip_animation=False):
     flags = ("--activity-no-animation",) if skip_animation else ()
-    text = shell("sh", "-c", LAUNCH, "androbolic-launch", *identity, *flags)
+    script = LAUNCH if int(identity[0]) >= 15 else REOPEN
+    text = shell("sh", "-c", script, "androbolic-launch", *identity, *flags)
     times = re.findall(r"^TotalTime: ([0-9]{1,6})$", text, re.M)
     if (len(times) != 1 or not 0 < int(times[0]) <= 600000
             or re.findall(r"^Status: (.*)$", text, re.M) != ["ok"]
@@ -113,16 +122,19 @@ def _measure(shell, plan, phase):
 def _restore(db, avd, shell, plan, confirmed):
     if _identity(shell) != plan["identity"]:
         raise CheckupError("Guest or boot changed. Preserve the AVD record for review.")
-    current = _scale(shell)
+    current = shell("settings", "get", "global", SCALE)
     if current != plan["previous"]:
         if current != TARGET or not confirmed:
             raise CheckupError("Conflicting or uncertain AVD scale. Preserve the record and review avd-status.")
         _change(shell, plan["identity"], TARGET, plan["previous"])
+    if _scale(shell) != plan["previous"]:
+        raise CheckupError("The original scale has not been verified by WindowManager.")
     db.execute("DELETE FROM experiments WHERE avd=?", (avd,))
 
 
 def _experiment(db, avd, shell, plan):
     before = _measure(shell, plan, "before")
+    scale_trial = "not_attempted"
     # Keep a durable recovery record before the only persistent guest mutation.
     if plan["previous"]:
         token = uuid4().hex
@@ -133,7 +145,12 @@ def _experiment(db, avd, shell, plan):
         row = db.execute("SELECT stage, token, plan FROM experiments WHERE avd=?", (avd,)).fetchone()
         if not row or row[:2] != ("pending", token) or row[2] != json.dumps(plan):
             raise CheckupError("The recovery record changed before the experiment.")
-        _change(shell, plan["identity"], plan["previous"], TARGET)
+        if _change(shell, plan["identity"], plan["previous"], TARGET):
+            scale_trial = "runtime_verified"
+        else:
+            _restore(db, avd, shell, plan, True)
+            scale_trial = "inactive_restored"
+            plan = dict(plan, previous=None, action="single_launch_no_animation")
     else:
         db.execute("DELETE FROM experiments WHERE avd=?", (avd,))
     try:
@@ -153,7 +170,9 @@ def _experiment(db, avd, shell, plan):
         result = "slower"
     return {"api_level": int(plan["identity"][0]), "emulator_only": True, "action": plan["action"],
             "metric": "settings_activity_total_time_ms", "functions": "unchecked",
-            "rollback": "restored" if plan["previous"] else "no_persistent_change",
+            "scale_trial": scale_trial,
+            "launch_mode": "force_stop" if int(plan["identity"][0]) >= 15 else "reopen",
+            "rollback": "restored" if scale_trial != "not_attempted" else "no_persistent_change",
             "timing": {"before": before, "after": after, "restored": restored, "result": result,
                        "change_ms": after["median_ms"] - before["median_ms"],
                        "rollback_comparison": trial.compare_restored_timing(before, restored, "same_boot")}}
@@ -176,7 +195,7 @@ def run(adb, target, avd, directory, action, confirm=None, *, confirm_uncertain=
         identity = _identity(shell)
         if identity[3] and identity[3] != avd:
             raise CheckupError("The Android guest name differs from the authenticated AVD.")
-        old_pty = int(identity[0]) < 21
+        old_pty = int(identity[0]) <= 21
         db.execute("PRAGMA synchronous=FULL")
         db.execute("CREATE TABLE IF NOT EXISTS experiments "
                    "(avd TEXT PRIMARY KEY, stage TEXT, token TEXT, binding TEXT, plan TEXT)")
@@ -211,7 +230,8 @@ def run(adb, target, avd, directory, action, confirm=None, *, confirm_uncertain=
             db.commit()
             return {"plan_id": token, "api_level": int(identity[0]), "action": plan["action"],
                     "previous": plan["previous"], "target": TARGET if plan["previous"] else None,
-                    "effect": "Force-stop and relaunch Settings 18 times on this disposable AVD."}
+                    "fallback": "single_launch_no_animation" if plan["previous"] else None,
+                    "effect": "Open Settings 18 times on this disposable AVD. Stop it first on API 15+, use Back on older guests."}
         if action != "run" or not row or row[:3] != ("preview", confirm, binding):
             raise CheckupError("Confirm the latest avd-plan on the same connection.")
         db.execute("UPDATE experiments SET stage='consumed' WHERE avd=?", (avd,))

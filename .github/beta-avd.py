@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+from uuid import uuid4
 from tempfile import TemporaryDirectory
 
 PACKAGE = "org.androbolic.acceptance"
@@ -139,8 +140,20 @@ def group(choice, lab):
         return path, saved
 
     cli("inspect", choice)
-    shortlist = cli("cleanup-plan", choice)
-    assert PACKAGE in json.dumps(shortlist["apps_to_review"])
+    include_app = True
+    try:
+        shortlist = cli("cleanup-plan", choice)
+        assert PACKAGE in json.dumps(shortlist["apps_to_review"])
+    except RuntimeError as error:
+        if os.environ["ANDROID_API"] != "36" or "Could not verify the Android role holders for user 0" not in str(error):
+            raise
+        # Preserve the denial. Capture only the dump schema, never values, to diagnose API drift.
+        text = shell("dumpsys", "role").stdout
+        keys = set(re.findall(r"^[ \t]*([a-z_]{1,48})=", text, re.M))
+        headers = ("ROLE STATE (dumpsys role):", "ROLE MANAGER STATE (dumpsys role):")
+        print("BLOCKED package trial: unverified roles. Known header:", text.startswith(headers),
+              "field names:", sorted(keys)[:24], "user entries:", len(re.findall(r"(?m)^\s*user_id=", text)))
+        include_app = False
     await_scale("1.0")
     before_state, original_scale, home = package_state(), scale(), home_component()
     assert before_state in (0, 1) and not is_disabled()
@@ -148,26 +161,27 @@ def group(choice, lab):
     launch_time()
     baseline, before = record("before", "--scenario", task)
     manifest = lab / "group.json"
-    manifest.write_text(json.dumps([
-        {"kind": "package", "package": PACKAGE},
-        {"kind": "animation", "action": "window-animation"},
-    ]), encoding="utf-8")
+    actions = [{"kind": "animation", "action": "window-animation"}]
+    if include_app:
+        actions.insert(0, {"kind": "package", "package": PACKAGE})
+    manifest.write_text(json.dumps(actions), encoding="utf-8")
     options = ("--trial", str(baseline), "--keep-package", settings, "--keep-function", "home")
     plan = cli("group-plan", choice, str(manifest), *options)
-    assert len(plan["actions"]) == 2
+    assert len(plan["actions"]) == len(actions)
     result = cli("group-apply", choice, str(manifest), *options, "--confirm", plan["plan_id"])
     receipt = result["receipt"]
     common = ("--baseline", str(baseline), "--group", receipt)
     try:
         assert result["status"] == "applied", result.get("status")
         assert cli("group-status", choice)["receipt"] == receipt
-        assert package_state() == 3 and is_disabled() and float(scale()) == 0.5
+        assert package_state() == (3 if include_app else before_state)
+        assert is_disabled() == include_app and float(scale()) == 0.5
         await_scale("0.5")
         after_path, after = record("after", *common)
     finally:
         reverse = cli("group-rollback", choice, receipt)
     assert reverse["receipt"] == receipt and reverse["status"] == "restored"
-    assert len(reverse["steps"]) == 2 and all(step["status"] == "restored" for step in reverse["steps"])
+    assert len(reverse["steps"]) == len(actions) and all(step["status"] == "restored" for step in reverse["steps"])
     assert package_state() == before_state and not is_disabled() and scale() == original_scale
     assert cli("group-status", choice)["status"] == "idle"
     await_scale("1.0")
@@ -192,7 +206,7 @@ def group(choice, lab):
     assert report["functional_checks"]["home"] == dict.fromkeys(("before", "after", "restored"), "unchecked")
     print("PASS group report: one baseline digest, one group receipt, exact timing summaries, "
           "matching boot and no receipt in public JSON.")
-    print("PASS rollback: exact original package and animation states; journal idle.")
+    print("PASS rollback: exact original scale, journal idle. Package trial:", "restored" if include_app else "blocked")
     print("Report timing:", json.dumps(timing, sort_keys=True))
 
     for field, failure in (("receipt", "rollback receipt does not match"), ("baseline_digest", "different trial baseline")):
@@ -203,6 +217,8 @@ def group(choice, lab):
         rejected = invoke(sys.executable, "-B", "start.py", *args, str(wrong_path), check=False)
         assert rejected.returncode == 1 and failure in rejected.stderr
     print("PASS negative controls: rejected a different receipt and a different baseline.")
+    if not include_app:
+        raise AssertionError("Animation-only rollback passed, but the protected-role package trial is still blocked.")
 
 
 @contextmanager
@@ -246,14 +262,17 @@ def animation_benchmark(choice, avd):
         assert float(shell("settings", "get", "global", key).stdout.strip()) == scale
         values = []
         for sample in range(start, start + 6):
+            nonce = uuid4().hex
             shell("am", "force-stop", "--user", "0", PACKAGE)
             activity = shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity",
-                             "--ei", "sample", str(sample)).stdout
+                             "--ei", "sample", str(sample), "--es", "nonce", nonce).stdout
             assert "Status: ok" in activity
+            assert re.search(r"^Activity: org\.androbolic\.acceptance/(?:org\.androbolic\.acceptance)?\.MainActivity$",
+                             activity, re.M)
             for attempt in range(24):
                 time.sleep(0.15)
                 log = shell("logcat", "-d", "-v", "raw", "-s", "AndrobolicTime:I").stdout
-                matches = re.findall(rf"^{sample}=(\d+)$", log, re.M)
+                matches = re.findall(rf"^{nonce}/{sample}=(\d+)$", log, re.M)
                 if matches:
                     break
             assert len(matches) == 1, "expected one sample from the foreground animation"
@@ -283,9 +302,17 @@ def animation_benchmark(choice, avd):
 def legacy_benchmark(choice, avd, api):
     def experiment():
         preview = cli("avd-plan", choice, avd)
+        if api >= 21:
+            assert preview["previous"] == "1.0" and preview["action"] == "window_scale"
         assert cli("avd-status", choice, avd)["status"] == "idle"
         result = cli("avd-run", choice, avd, "--confirm", preview["plan_id"])
-        assert result["action"] == preview["action"] and result["api_level"] == api
+        assert result["api_level"] == api
+        if result["scale_trial"] == "inactive_restored":
+            assert preview["previous"] and result["action"] == preview["fallback"]
+            assert shell("settings", "get", "global", "window_animation_scale").stdout.strip() == preview["previous"]
+            print("PASS Settings write restored after inactive WindowManager update. Timed launch flag only.")
+        else:
+            assert result["action"] == preview["action"]
         assert result["rollback"] == ("restored" if preview["previous"] else "no_persistent_change")
         for phase in ("before", "after", "restored"):
             assert result["timing"][phase]["sample_count"] == 5
@@ -293,7 +320,7 @@ def legacy_benchmark(choice, avd, api):
         print("Legacy Settings benchmark:", json.dumps(result, sort_keys=True))
         denied = invoke(sys.executable, "-B", "start.py", "avd-run", choice, avd,
                         "--confirm", preview["plan_id"], check=False)
-        assert denied.returncode == 1, "repeated consent accepted"
+        assert denied.returncode == 1 and "Confirm the latest avd-plan" in denied.stderr
 
     if api >= 21:
         with scale_fixture("window_animation_scale"):
@@ -547,7 +574,13 @@ def main():
         assert inspected["batch"]["mode"] == "read_only_only"
         blocked = invoke(sys.executable, "-B", "start.py", "cleanup-plan", choice, PACKAGE, check=False)
         assert blocked.returncode == 1
-        print("PASS unsupported package operation rejected.")
+        if api == 37:
+            assert "Live cleanup supports Android API 24" in blocked.stderr
+        else:
+            assert any(reason in blocked.stderr for reason in (
+                "Cleanup requires supported Android", "Select the current foreground Android user",
+                "ADB could not run the diagnostic read"))
+        print("PASS package planning blocked by version or missing legacy prerequisites.")
         if mode == "legacy":
             legacy_benchmark(choice, avd, api)
     if mode == "art":

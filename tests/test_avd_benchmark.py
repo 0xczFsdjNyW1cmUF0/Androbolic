@@ -19,6 +19,7 @@ class Guest:
         self.events = []
         self.disconnect = False
         self.launch_error = ""
+        self.settings_only = False
         self.serial = "emulator-5554"
 
     def adb(self, *args, transport_id=None, **options):
@@ -36,6 +37,8 @@ class Guest:
         if command == ("settings", "get", "global", "window_animation_scale"):
             return self.scale
         if command[:2] == ("dumpsys", "window"):
+            if self.settings_only:
+                return "  Animation settings: disabled=false window=1.0 transition=1.0 animator=1.0"
             if self.sdk < 21:
                 return f"  mWindowAnimationScale={self.scale} mTransitionWindowAnimationScale=1.0 mAnimatorDurationScale=1.0"
             return f"  Animation settings: disabled=false window={self.scale} transition=1.0 animator=1.0"
@@ -87,6 +90,26 @@ class AvdTests(unittest.TestCase):
                 with self.assertRaises(CheckupError):
                     self.run_lab("run", plan["plan_id"])
                 self.assertEqual(self.run_lab("status")["status"], "idle")
+
+    def test_api23_settings_without_window_manager_sync_restores_before_flag_trial(self):
+        from unittest.mock import patch
+        self.guest.settings_only = True
+        with patch.object(self.module.time, "sleep"):
+            result = self.run_lab("run", self.run_lab("plan")["plan_id"])
+        self.assertEqual(self.guest.changes, ["0.5", "1.0"])
+        self.assertEqual(self.guest.scale, "1.0")
+        self.assertEqual(result["action"], "single_launch_no_animation")
+        self.assertEqual(result["scale_trial"], "inactive_restored")
+        self.assertEqual(result["rollback"], "restored")
+        self.assertEqual(self.run_lab("status")["status"], "idle")
+
+    def test_pending_settings_without_runtime_update_still_recover(self):
+        self.guest.disconnect = self.guest.settings_only = True
+        with self.assertRaises(TransportError):
+            self.run_lab("run", self.run_lab("plan")["plan_id"])
+        receipt = self.run_lab("status")["receipt"]
+        self.assertEqual(self.run_lab("rollback", receipt, uncertain=True)["status"], "restored")
+        self.assertEqual(self.guest.scale, "1.0")
 
     def test_no_persistent_write_when_global_scale_is_unavailable(self):
         for self.guest.sdk in (10, 15, 16, 19, 23):

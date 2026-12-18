@@ -33,6 +33,22 @@ class FixtureSocket:
 
 
 class AdbToolsTests(unittest.TestCase):
+    def test_missing_exec_marker_retries_only_empty_fixed_reads_on_verified_transport(self):
+        prefix = b"OKAY" + struct.pack("<Q", 7) + b"OKAY"
+        for data, cmd in ((b"", ("getprop", "ro.build.version.sdk")),
+                          (b"partial", ("getprop", "ro.build.version.sdk")),
+                          (b"", ("settings", "put", "global", "x", "1"))):
+            first = FixtureSocket(prefix + data)
+            legacy = FixtureSocket(prefix + b"21\r\n\r\n__androbolic_status__0\r\n")
+            replies = [first, FixtureSocket(b"OKAY0008selected"), legacy, FixtureSocket(b"OKAY0008selected")]
+            with patch.object(self.adb.socket, "create_connection", side_effect=replies):
+                if data or cmd[0] == "settings":
+                    with self.assertRaises(self.adb.TransportError):
+                        self.adb.pinned_shell("selected", "7", cmd)
+                    self.assertFalse(legacy.requests)
+                else:
+                    self.assertEqual(self.adb.pinned_shell("selected", "7", cmd).strip(), "21")
+
     def test_pre_exec_shell_fallback_repins_only_after_service_rejection_for_read(self):
         prefix = b"OKAY" + struct.pack("<Q", 7)
         identity = b"OKAY0008selected"

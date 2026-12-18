@@ -65,4 +65,6 @@ python start.py avd-status ID AVD
 python start.py avd-rollback ID AVD --confirm RECEIPT
 ~~~
 
+When Settings accepts a scale but WindowManager does not confirm it, the experiment restores and verifies the original setting before testing the launch flag. The report marks this as `inactive_restored`. Guests before API 15 use Back and reopen. Later guests force-stop Settings before launching. Only compare timings within one mode.
+
 After interruption rediscover the same AVD and check avd-status. If the original value has not returned, add --confirm-uncertain only when the owner confirms no independent change. Stop on a boot change or conflict. Retain the local journal. ActivityManager TotalTime measures launch time. Input readiness remains unverified. A separate KVM fixture times a View animation. Emulator results cannot establish a hardware gain.

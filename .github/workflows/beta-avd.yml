@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   avd:
+    # A branch-only compatibility retry does not repeat completed maintenance and ART guests.
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main' || !contains(github.event.head_commit.message, '[compatibility-only]')
     name: Android API ${{ matrix.api }} KVM / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -41,7 +43,10 @@ jobs:
 
   generations:
     # Opt in once for a compatibility sweep. Ordinary pushes keep the compact matrix.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[generations]'))
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (contains(github.event.head_commit.message, '[generations]') ||
+      contains(github.event.head_commit.message, '[compatibility-only]')))
     name: Android API ${{ matrix.api }} KVM / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18

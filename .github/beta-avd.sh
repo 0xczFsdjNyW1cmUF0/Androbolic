@@ -31,6 +31,7 @@ if (( ANDROID_API <= 25 )); then
 fi
 image="system-images;android-$ANDROID_API;google_apis;$abi"
 if (( ANDROID_API < 24 )); then image="system-images;android-$ANDROID_API;default;$abi"; fi
+if (( ANDROID_API == 10 )); then image="system-images;android-10;google_apis;x86"; fi
 if (( ANDROID_API == 37 )); then image="system-images;android-37.0;default;$abi"; fi
 packages=( 'emulator' "$image" )
 if [[ "$ACCEPTANCE_MODE" != legacy && "$ACCEPTANCE_MODE" != inspect ]]; then
@@ -61,6 +62,13 @@ ram=3072
 if (( ANDROID_API < 24 )); then ram=1536; fi
 if (( ANDROID_API < 17 )); then ram=768; fi
 printf '\nhw.cpu.ncore=2\nhw.ramSize=%s\n' "$ram" >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+gpu=swiftshader_indirect
+if (( ANDROID_API == 10 )); then
+  # A smaller pre-Honeycomb display and software framebuffer for Gingerbread.
+  gpu=off
+  sed -i -E '/^hw\.(cpu\.ncore|lcd\.(width|height|density))=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+  printf 'hw.cpu.ncore=1\nhw.lcd.width=480\nhw.lcd.height=800\nhw.lcd.density=240\n' >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+fi
 
 finish() {
   local status=$?
@@ -76,7 +84,7 @@ finish() {
 }
 trap finish EXIT
 adb start-server
-emulator -avd "$avd" -port 5554 -accel on -gpu swiftshader_indirect -feature -Vulkan -no-window -no-audio -no-snapshot-load -show-kernel >"$lab/emulator.log" 2>&1 &
+emulator -avd "$avd" -port 5554 -accel on -gpu "$gpu" -feature -Vulkan -no-window -no-audio -no-boot-anim -no-snapshot-load -show-kernel >"$lab/emulator.log" 2>&1 &
 emulator_pid=$!
 serial=emulator-5554
 ready=no
@@ -139,18 +147,26 @@ public final class MainActivity extends Activity {
         label.setText("Androbolic acceptance fixture");
         setContentView(label);
         final int sample = getIntent().getIntExtra("sample", -1);
-        if (sample >= 0) {
+        final String nonce = getIntent().getStringExtra("nonce");
+        if (sample >= 0 && nonce != null && nonce.matches("[0-9a-f]{32}")) {
             label.post(new Runnable() {
                 public void run() {
                     ObjectAnimator fade = ObjectAnimator.ofFloat(label, "alpha", 0.1f, 1f);
                     fade.setDuration(1000);
                     fade.addListener(new AnimatorListenerAdapter() {
                         private long start;
+                        private boolean cancelled;
+                        @Override public void onAnimationCancel(Animator a) {
+                            cancelled = true;
+                        }
                         @Override public void onAnimationStart(Animator a) {
                             start = SystemClock.elapsedRealtime();
                         }
                         @Override public void onAnimationEnd(Animator a) {
-                            Log.i("AndrobolicTime", sample + "=" + (SystemClock.elapsedRealtime() - start));
+                            if (!cancelled) {
+                                long elapsed = SystemClock.elapsedRealtime() - start;
+                                Log.i("AndrobolicTime", nonce + "/" + sample + "=" + elapsed);
+                            }
                         }
                     });
                     fade.start();

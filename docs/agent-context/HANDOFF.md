@@ -18,7 +18,9 @@ The development run of `python -B -m unittest discover -s tests` on Windows comp
 
 The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubuntu, Windows and macOS. The [KVM workflow](../../.github/workflows/beta-avd.yml) shares one guest for group timing and maintenance on each API 25, 28, 30 and 34. ART uses a separate guest. The optional generations sweep includes API 10, 15, 19, 21, 23, 36 and 37. Review successful boot, inspection, timing and rollback separately. Avoid repeating a full sweep for individual failures.
 
-Compare ActivityManager TotalTime and View animation duration separately. A verified HOME resolver leaves actual functions unchecked. Next review the exact [branch results](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/workflows/beta-avd.yml?query=branch%3Acodex%2Fandrobolic-beta-generations) and retain any unsupported emulator or firmware as unverified.
+The [first sweep](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50302770284) at `fd0f41a` passed combined maintenance on API 25, 28, 30 and 34, ART on 34, and inspection on 37. Two View animation rounds on 25 and 34 shortened the transition and returned to baseline. Settings TotalTime ranges overlapped on all four. Functional checks remain open. The [host run](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50302770268) passed 348 tests on Ubuntu, with 3 platform skips on Windows and 5 on macOS.
+
+API 10 reached ADB but did not report boot completion. API 15 and 19 rejected the launch command. API 21 lost a read marker. API 23 recorded a new scale without confirming WindowManager. API 36 rejected unverifiable roles. The follow-up handles these cases, retains the role denial and checks the actual reason for blocked operations. Review the [compatibility jobs](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/workflows/beta-avd.yml?query=branch%3Acodex%2Fandrobolic-beta-generations) separately from the first sweep.
 
 ## Physical acceptance
 

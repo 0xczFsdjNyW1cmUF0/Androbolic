@@ -202,7 +202,9 @@ def _pinned_request(serial, transport_id, args, deadline, *, legacy=False):
     except OSError as error:
         raise TransportError("Lost the selected ADB connection during inspection.") from error
     if legacy:
-        data = data.replace(b"\r\n", b"\n")
+        data = re.sub(rb"\r+\n", b"\n", data)
+    elif not data and _legacy_read(args):
+        return _pinned_request(serial, transport_id, args, deadline, legacy=True)
     marker = re.search(rb"\n" + EXIT_MARKER.encode() + rb"([0-9]{1,3})\n\Z", data)
     if marker is None:
         raise TransportError("The selected ADB connection closed before the diagnostic read finished.")
