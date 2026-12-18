@@ -44,6 +44,13 @@ input keyevent 4 || exit 1
 sleep 1
 exec am start -W "$@" -n com.android.settings/.Settings 2>&1
 """
+BACK = GUARD + """
+exec input keyevent 4
+"""
+OPEN = GUARD + """
+shift 4
+exec am start -W "$@" -n com.android.settings/.Settings 2>&1
+"""
 
 
 def _scale(shell):
@@ -103,16 +110,55 @@ def _launch_mode(identity):
     return "force_stop" if int(identity[0]) >= 16 else "reopen"
 
 
+def _gingerbread_focus(shell):
+    dump = shell("dumpsys", "window")
+    focus = re.findall(r"^\s*mCurrentFocus=([^\r\n]+)", dump, re.M)
+    if "DUMP TIMEOUT" in dump or len(focus) != 1:
+        return None
+    window = re.fullmatch(r"Window\{[0-9a-f]{1,8} ([a-zA-Z0-9./]+) paused=false\}", focus[0])
+    if not window:
+        return None
+    if window[1] in (COMPONENT, "com.android.settings/com.android.settings.Settings"):
+        return "Settings"
+    if re.fullmatch(r"com\.android\.launcher[23]?/(?:com\.android\.launcher[23]?)?\.Launcher", window[1]):
+        return "Home"
+    return None
+
+
+def _wait_for_focus(shell, expected):
+    # On Gingerbread the key event returns while the launcher is still drawing.
+    # Keep settling time outside ActivityManager's measured launch.
+    for _ in range(12):
+        time.sleep(0.5)
+        if _gingerbread_focus(shell) == expected:
+            time.sleep(0.75)
+            if _gingerbread_focus(shell) == expected:
+                return
+    raise CheckupError(f"The emulator did not settle on {expected}. No timing was accepted.")
+
+
 def _launch(shell, identity, skip_animation=False):
     flags = ("--activity-no-animation",) if skip_animation else ()
     script = LAUNCH if _launch_mode(identity) == "force_stop" else REOPEN
+    if int(identity[0]) <= 10:
+        focus = _gingerbread_focus(shell)
+        if focus is None:
+            raise CheckupError("Unexpected foreground window on Gingerbread. Open Home or Settings.")
+        if focus == "Settings":
+            shell("sh", "-c", BACK, "androbolic-back", *identity)
+        _wait_for_focus(shell, "Home")
+        script = OPEN
     text = shell("sh", "-c", script, "androbolic-launch", *identity, *flags)
     times = re.findall(r"^TotalTime: ([0-9]{1,6})$", text, re.M)
     if (len(times) != 1 or not 0 < int(times[0]) <= 600000
             or re.findall(r"^Status: (.*)$", text, re.M) != ["ok"]
             or re.findall(r"^Activity: (.*)$", text, re.M) not in ([COMPONENT], ["com.android.settings/com.android.settings.Settings"])
             or "Warning:" in text or "Error:" in text):
-        raise CheckupError("ActivityManager did not time a fresh Settings launch.")
+        reason = ("timeout" if "Status: timeout" in text else
+                  "warning" if "Warning:" in text else "invalid time" if not times else "unexpected activity or status")
+        raise CheckupError(f"ActivityManager did not time a fresh Settings launch ({reason}).")
+    if script == OPEN:
+        _wait_for_focus(shell, "Settings")
     return int(times[0])
 
 
@@ -202,7 +248,7 @@ def run(adb, target, avd, directory, action, confirm=None, *, confirm_uncertain=
     def shell(*args):
         # A single am start -W can take longer than the ordinary ADB deadline.
         # Never retry a launch or extend the timeout for a settings write.
-        options = {"transport_timeout": 60} if len(args) > 2 and args[2] in (LAUNCH, REOPEN) else {}
+        options = {"transport_timeout": 60} if len(args) > 2 and args[2] in (LAUNCH, REOPEN, OPEN) else {}
         return adb("-s", serial, "shell", *args, transport_id=transport, legacy_pty=old_pty, **options).strip()
 
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)

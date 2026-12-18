@@ -21,6 +21,8 @@ class Guest:
         self.events = []
         self.disconnect = False
         self.launch_error = ""
+        self.focus = "com.android.settings/com.android.settings.Settings"
+        self.back_stuck = False
         self.settings_only = False
         self.serial = "emulator-5554"
 
@@ -39,6 +41,8 @@ class Guest:
         if command == ("settings", "get", "global", "window_animation_scale"):
             return self.scale
         if command[:2] == ("dumpsys", "window"):
+            if command == ("dumpsys", "window"):
+                return "mCurrentFocus=Window{f01 " + self.focus + " paused=false}"
             if self.settings_only:
                 return "  Animation settings: disabled=false window=1.0 transition=1.0 animator=1.0"
             if self.sdk < 21:
@@ -46,7 +50,13 @@ class Guest:
             return f"  Animation settings: disabled=false window={self.scale} transition=1.0 animator=1.0"
         if command[0] == "sh" and command[3] == "androbolic-launch":
             assert self.boot in command and self.avd in command and "test/avd/example" in command
+            self.focus = "com.android.settings/com.android.settings.Settings"
             return self.launch_error + "Status: ok\nActivity: com.android.settings/.Settings\nTotalTime: 123\nWaitTime: 126"
+        if command[0] == "sh" and command[3] == "androbolic-back":
+            self.assert_guard_identity(command)
+            if not self.back_stuck:
+                self.focus = "com.android.launcher/com.android.launcher2.Launcher"
+            return ""
         if command[0] == "sh":
             self.assert_guard(command)
             self.scale = command[-1]
@@ -61,6 +71,9 @@ class Guest:
             return "Status: ok\nActivity: com.android.settings/.Settings\nTotalTime: 123\nWaitTime: 126"
         raise AssertionError(command)
 
+    def assert_guard_identity(self, command):
+        assert self.boot in command and self.avd in command and "test/avd/example" in command
+
     def assert_guard(self, command):
         assert command[-2] == self.scale
         assert self.boot in command and "test/avd/example" in command
@@ -69,7 +82,11 @@ class Guest:
 class AvdTests(unittest.TestCase):
     def setUp(self):
         from androbolic import avd_benchmark
+        from unittest.mock import patch
         self.module = avd_benchmark
+        clock = patch.object(avd_benchmark.time, "sleep")
+        clock.start()
+        self.addCleanup(clock.stop)
         self.guest = Guest()
         work = TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -79,8 +96,40 @@ class AvdTests(unittest.TestCase):
         return self.module.run(self.guest.adb, (self.guest.serial, "5"), avd, self.dir, action, confirm,
                                confirm_uncertain=uncertain, console=lambda port, name: contextlib.nullcontext())
 
+    def test_gingerbread_rejects_stuck_back_and_foreign_foreground(self):
+        self.guest.sdk = 10
+        self.guest.back_stuck = True
+        with self.assertRaisesRegex(CheckupError, "Home"):
+            self.run_lab("run", self.run_lab("plan")["plan_id"])
+        self.assertFalse(any("androbolic-launch" in cmd for cmd in self.guest.events))
+        self.guest.events.clear()
+        self.guest.focus = "other.com.android.settings/.Settings"
+        with self.assertRaisesRegex(CheckupError, "foreground"):
+            self.run_lab("run", self.run_lab("plan")["plan_id"])
+        self.assertFalse(any(cmd[0] == "sh" for cmd in self.guest.events))
+
+    def test_gingerbread_waits_for_an_unpaused_unique_focus(self):
+        prefix = "  mCurrentFocus=Window{f01 com.android.launcher/com.android.launcher2.Launcher "
+        home = prefix + "paused=false}"
+        for bad in (prefix + "paused=true}", home + "\n" + home, home + "\nDUMP TIMEOUT",
+                    home[:-1], prefix, home.replace("f01 ", "f01 other.app/.Title "),
+                    "mCurrentFocus=Window{f01 com.android.settings/.Settings",
+                    home.replace("com.android.launcher/", "other.com.android.launcher/")):
+            self.assertIsNone(self.module._gingerbread_focus(lambda *args: bad))
+        observations = iter([prefix + "paused=true}", home, "mCurrentFocus=null", home, home])
+        self.module._wait_for_focus(lambda *args: next(observations), "Home")
+        self.assertEqual(list(observations), [])
+
+    def test_gingerbread_checks_each_return_to_home_and_never_replays_a_timeout(self):
+        self.guest.sdk = 10
+        self.guest.launch_error = "Status: timeout\nActivity: com.android.launcher/.Launcher\n"
+        with self.assertRaises(CheckupError):
+            self.run_lab("run", self.run_lab("plan")["plan_id"])
+        self.assertEqual(sum("androbolic-launch" in cmd for cmd in self.guest.events), 1)
+        self.assertEqual(sum("androbolic-back" in cmd for cmd in self.guest.events), 1)
+
     def test_api15_toolbox_has_no_test_or_bracket_command(self):
-        for script in (self.module.REOPEN, self.module.LAUNCH, self.module.CHANGE):
+        for script in (self.module.REOPEN, self.module.LAUNCH, self.module.CHANGE, self.module.BACK, self.module.OPEN):
             self.assertNotRegex(script, r"(?:^|\s)(?:\[|test)\s")
 
     def test_slow_avd_launch_budget_does_not_extend_identity_or_write_deadlines(self):
@@ -187,7 +236,13 @@ settings() {
             self.assertEqual(len(launches), 18)
             mode = "reopen" if self.guest.sdk <= 15 else "force_stop"
             self.assertEqual(result["launch_mode"], mode)
-            self.assertTrue(all(("input keyevent 4" in cmd[2]) == (mode == "reopen") for cmd in launches))
+            if self.guest.sdk == 10:
+                back = [cmd for cmd in self.guest.events if "androbolic-back" in cmd]
+                self.assertEqual(len(back), 18)
+                self.assertTrue(all("input keyevent 4" in cmd[2] for cmd in back))
+                self.assertTrue(all("input keyevent" not in cmd[2] for cmd in launches))
+            else:
+                self.assertTrue(all(("input keyevent 4" in cmd[2]) == (mode == "reopen") for cmd in launches))
             self.assertEqual([i for i, cmd in enumerate(launches) if "--activity-no-animation" in cmd],
                              list(range(6, 12)))
             self.assertEqual(result["timing"]["after"]["sample_count"], 5)

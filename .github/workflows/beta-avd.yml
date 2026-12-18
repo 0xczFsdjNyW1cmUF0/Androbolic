@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36]
+        options: [all, api-10, api-21, api-36, settings-10]
 
 permissions:
   contents: read
@@ -66,7 +66,7 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(
-          inputs.target == 'api-10' && '[{"api":10,"mode":"legacy"}]' ||
+          (inputs.target == 'api-10' || inputs.target == 'settings-10') && '[{"api":10,"mode":"legacy"}]' ||
           inputs.target == 'api-21' && '[{"api":21,"mode":"legacy"}]' ||
           inputs.target == 'api-36' && '[{"api":36,"mode":"group"}]' ||
           github.event_name == 'push' && contains(github.event.head_commit.message, '[app-trials]') &&
@@ -82,7 +82,7 @@ jobs:
       - name: Check legacy and boundary images
         shell: bash
         env:
-          CATALOG_TRIAL: ${{ contains(fromJSON('[10,21,36]'), matrix.api) && 'yes' || 'no' }}
+          CATALOG_TRIAL: ${{ inputs.target != 'settings-10' && contains(fromJSON('[10,21,36]'), matrix.api) && 'yes' || 'no' }}
           ANDROID_API: ${{ matrix.api }}
           ACCEPTANCE_MODE: ${{ matrix.mode }}
           EXPECTED_SHA: ${{ github.sha }}
