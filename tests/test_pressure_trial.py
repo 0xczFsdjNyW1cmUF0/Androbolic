@@ -160,3 +160,59 @@ class PressureTests(unittest.TestCase):
             self.assertEqual(tasks["files"][0], pkg)
             self.assertIn(pkg + "/com.android.documentsui.files.FilesActivity", tasks["files"][1])
         self.assertNotIn("files", lab.tasks_for("package:com.android.documentsui.fake", 25))
+
+    def test_trial_rejects_non_emulator_and_boot_change_before_a_write(self):
+        from types import SimpleNamespace
+        def read(*args):
+            return SimpleNamespace(stdout=values[args])
+        values = {("getprop", "ro.kernel.qemu"): "0", ("getprop", "ro.build.version.sdk"): "34",
+                  ("am", "get-current-user"): "0", ("cat", "/proc/sys/kernel/random/boot_id"): "0" * 36}
+        name = lab.AVD
+        host = SimpleNamespace(PACKAGE=lab.PACKAGE, SERIAL="test", shell=read,
+                               invoke=lambda *a: SimpleNamespace(stdout=name))
+        with self.assertRaisesRegex(ValueError, "guest changed"):
+            lab.Trial(host, 34, name)
+        values[("getprop", "ro.kernel.qemu")] = "1"
+        probe = object.__new__(lab.Trial)
+        probe.host, probe.api, probe.boot = host, 34, "1" * 36
+        with self.assertRaisesRegex(ValueError, "guest changed"):
+            probe.guard()
+        probe.boot = "0" * 36
+        probe.guard()
+        name = "other"
+        with self.assertRaisesRegex(ValueError, "guest changed"):
+            probe.guard()
+
+    def test_cycle_replays_load_only_after_verified_recovery(self):
+        probe = object.__new__(lab.Trial)
+        events = []
+        probe.pid = lambda package: None
+        probe.read = lambda *a: events.append(a[1])
+        probe.guard = lambda: None
+        probe.check_state = lambda disabled: events.append("check")
+        probe.start_worker = lambda: events.append("load")
+        def cli(*args):
+            events.append(args[0])
+            return {"cleanup-plan": {"action": "disable-user", "plan_id": "p", "previous_state": "default"},
+                    "cleanup": {"status": "disabled", "receipt": "r"},
+                    "rollback": {"status": "restored", "restored_state": "default"}}[args[0]]
+        probe.host = type("Host", (), {"cli": staticmethod(cli)})()
+        def measure(tasks, phase, loaded):
+            events.append((phase, loaded))
+            return phase
+        probe.phase = measure
+        self.assertEqual(probe.cycle("test", ["files"]), ("before", "disabled", "restored"))
+        self.assertEqual(events, ["load", ("before", True), "cleanup-plan", "cleanup", ("disabled", False),
+                                  "rollback", "check", "load", ("restored", True), "force-stop", "check"])
+
+    def test_wait_for_asynchronous_exit_without_relaunching_or_discarding_samples(self):
+        trial = object.__new__(lab.Trial)
+        with patch.object(lab.time, "sleep"):
+            from unittest.mock import Mock
+            trial.pid = Mock(side_effect=["84", "84", None])
+            trial.await_exit("com.android.settings")
+            self.assertEqual(trial.pid.call_count, 3)
+            trial.pid = Mock(return_value="84")
+            with self.assertRaisesRegex(ValueError, "still running"):
+                trial.await_exit("com.android.settings")
+            self.assertGreater(trial.pid.call_count, 1)

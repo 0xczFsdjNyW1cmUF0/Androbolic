@@ -224,6 +224,15 @@ class Trial:
             raise ValueError("process identity unavailable")
         return text
 
+    def await_exit(self, package):
+        # ActivityManager can return while the old process is being reaped.
+        # Never launch a new timed Activity until the previous process is gone.
+        for _ in range(20):
+            if self.pid(package) is None:
+                return
+            time.sleep(.25)
+        raise ValueError("process still running after stop")
+
     def heartbeat(self):
         pid = self.pid(PACKAGE)
         if not pid or pid != self.worker:
@@ -252,14 +261,13 @@ class Trial:
         if (self.host.package_state() != expected or self.host.is_disabled() != disabled_now
                 or self.host.home_component() != self.home):
             raise ValueError("package state or Home changed")
-        if disabled_now and self.pid(PACKAGE):
-            raise ValueError("load still running after cleanup")
+        if disabled_now:
+            self.await_exit(PACKAGE)
 
     def sample(self, task):
         package, initial, action = self.tasks[task]
         self.read("am", "force-stop", "--user", "0", package)
-        if self.pid(package):
-            raise ValueError("target still running")
+        self.await_exit(package)
         times, screens, ids = [], [], []
         for inside, args in enumerate((initial, action)):
             output = self.read("am", "start", "-W", "--user", "0", *args)
@@ -340,8 +348,7 @@ class Trial:
             self.guard()
             self.read("am", "force-stop", "--user", "0", PACKAGE)
             self.check_state(False)
-            if self.pid(PACKAGE):
-                raise ValueError("load did not stop")
+            self.await_exit(PACKAGE)
 
     def run(self, choice):
         self.original = self.host.package_state()
