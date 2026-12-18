@@ -43,6 +43,14 @@ The [API 25 job](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50
 
 On `6ed503d` the local Windows suite with Git sh (`python -B -m unittest discover -s tests`) finished 393 tests with 3 platform skips. The optional `trial-record --resources` baseline captures measurement-time RAM and CPU/memory PSI observations for all phases. The offline report validates snapshots independently from the timing verdict.
 
+## Measured app selection
+
+Use [resource-scan](../resource-scan.ru.md) on API 24–36 with foreground user 0. Scan while the symptom is present. Sustained CPU or repeated high PSS during pressure can justify review. Only an explicit owner declaration can make an unnecessary app eligible for a disable suggestion. The scan creates no approval. Keep the same protections and a fresh `--resources` baseline on the separate plan and approved operation. Record a restored phase after replaying the workload. Check owner functions separately.
+
+The [resources dispatch](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50385860056) at `f1dc6e7` passed API 25 and 34. Both guests identified the disposable service by CPU without a package hint, excluded it when required, suggested cleanup only on an explicit unused declaration, verified rollback, found the replayed load and removed the fixture. The API 25 Files cold start improved in one cycle (1914 / 809 / 2194 ms), with owner checks open. No separated timing for the second screen or API 34. AppOps restriction and memory-only recommendations have host coverage. Neither guest established those paths. No stable speedup claim. The Windows host suite with Git sh at the same code revision ran 416 tests with three Linux-only skips.
+
+Retain the per-guest targets `resources-25` and `resources-34` for focused checks. Future emulator work should verify a genuinely eligible package-scoped background mode and a sustained memory-only workload with MemAvailable or PSI before extending the recommendation policy.
+
 ## Physical acceptance
 
 Follow the [physical-device protocol](../hardware-acceptance.md) on an older device before a stable release. Verify foreground profile selection, protected functions, same-device timings and rollback after reconnect and power cycling. No physical speed improvement or OEM profile has been validated for this candidate.

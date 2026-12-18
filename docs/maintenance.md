@@ -60,6 +60,12 @@ For a legacy receipt without installation details, check that the original app i
 
 `debloat.py plan` lists packages that match known advertising or analytics names and other clues. A name match is a lead. The report marks these entries `review_only` because firmware can assign an unexpected role to a package. [Checks by symptom and rollback policy](optimization-policy.md#verified-reversal-is-a-release-condition) · [Device report template](device-report.md)
 
+## Identify background load
+
+On API 24–36 with foreground user 0, run `start.py resource-scan ID` during the slowdown. Reserve important apps with `--keep-package PACKAGE`. This read-only scan excludes observed active windows and ambiguous ownership. A dedicated app UID must use at least 10% of one core in each of three intervals, or account for at least 10% of RAM by PSS during pressure in both snapshots. Missing signals stay unknown. A service may still be doing useful work.
+
+Review the suggested `next_plan` with the owner. A verified background mode may allow `background-plan`. Only rescan with `--unused-package PACKAGE` if the owner confirms the app is unnecessary. A matching finding may then suggest `cleanup-plan`. Keep `review_only` entries unchanged. The scan creates no approval. Record the baseline with `--resources`, carry over the same package and function protections into a fresh plan, then wait for approval. After rollback, reproduce the workload before recording the restored phase. The report's `optimization_review` considers timing separation, recovery and functional checks. [Detailed guide in Russian](resource-scan.ru.md).
+
 ## Measure one task
 
 Record a new baseline after any intervening operation, even if you have already restored or archived it. Changing a reviewed firmware profile also requires a fresh group plan.
