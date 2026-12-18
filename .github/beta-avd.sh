@@ -107,6 +107,41 @@ done
 [[ "$(adb -s "$serial" emu avd name | sed -n '1{s/\r//;p;}')" == "$avd" ]]
 echo "Boot complete: API $ANDROID_API, working PackageManager, expected disposable AVD."
 
+if (( ANDROID_API == 10 )); then
+  # sys.boot_completed can precede a visible Home screen. Exercise the
+  # ordinary hardware keys only on this fresh, credential-free AVD.
+  [[ "$avd" == androbolic-legacy-ci ]]
+  [[ "$(adb -s "$serial" shell -n getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
+  gingerbread_focus() {
+    local windows
+    windows=$(adb -s "$serial" shell -n dumpsys window | tr -d '\r')
+    if grep -Eiq 'mCurrentFocus=.*(Keyguard|LockScreen)' <<<"$windows"; then
+      echo "keyguard"
+    elif grep -Eiq 'mCurrentFocus=.*launcher' <<<"$windows"; then
+      echo "launcher"
+    elif grep -Eiq 'mCurrentFocus=.*com\.android\.settings' <<<"$windows"; then
+      echo "settings"
+    else
+      echo "other"
+    fi
+  }
+  echo "Gingerbread focus before setup: $(gingerbread_focus)"
+  adb -s "$serial" shell -n input keyevent 82
+  adb -s "$serial" shell -n input keyevent 3
+  for ((i=0;i<12;i++)); do
+    sleep 1
+    [[ "$(gingerbread_focus)" != launcher ]] || break
+  done
+  echo "Gingerbread focus after setup: $(gingerbread_focus)"
+  # Put Settings on top so the first Back in REOPEN has a known target.
+  adb -s "$serial" shell -n am start -W -n com.android.settings/.Settings >/dev/null
+  for ((i=0;i<12;i++)); do
+    sleep 1
+    [[ "$(gingerbread_focus)" != settings ]] || break
+  done
+  echo "Gingerbread focus before measurements: $(gingerbread_focus)"
+fi
+
 acceptance() {
   local primary=0 catalog=0
   mkdir "$lab/scratch"

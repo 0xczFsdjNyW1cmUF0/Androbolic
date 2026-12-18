@@ -6,6 +6,12 @@ on:
   push:
     branches: [main, 'codex/androbolic-beta-*']
   workflow_dispatch:
+    inputs:
+      target:
+        description: Disposable emulator to recheck
+        type: choice
+        default: all
+        options: [all, api-10, api-21, api-36]
 
 permissions:
   contents: read
@@ -14,9 +20,10 @@ jobs:
   avd:
     # A branch-only compatibility retry does not repeat completed maintenance and ART guests.
     if: >-
-      github.event_name != 'push' || github.ref == 'refs/heads/main' ||
+      (github.event_name != 'workflow_dispatch' || inputs.target == 'all') &&
+      (github.event_name != 'push' || github.ref == 'refs/heads/main' ||
       (!contains(github.event.head_commit.message, '[compatibility-only]') &&
-      !contains(github.event.head_commit.message, '[app-trials]'))
+      !contains(github.event.head_commit.message, '[app-trials]')))
     name: Android API ${{ matrix.api }} KVM / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -57,7 +64,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'push' && contains(github.event.head_commit.message, '[app-trials]') && '[{"api":10,"mode":"legacy"},{"api":21,"mode":"legacy"},{"api":36,"mode":"group"}]' || '[{"api":10,"mode":"legacy"},{"api":15,"mode":"legacy"},{"api":19,"mode":"legacy"},{"api":21,"mode":"legacy"},{"api":23,"mode":"legacy"},{"api":36,"mode":"group"},{"api":37,"mode":"inspect"}]') }}
+        include: >-
+          ${{ fromJSON(
+          inputs.target == 'api-10' && '[{"api":10,"mode":"legacy"}]' ||
+          inputs.target == 'api-21' && '[{"api":21,"mode":"legacy"}]' ||
+          inputs.target == 'api-36' && '[{"api":36,"mode":"group"}]' ||
+          github.event_name == 'push' && contains(github.event.head_commit.message, '[app-trials]') &&
+          '[{"api":10,"mode":"legacy"},{"api":21,"mode":"legacy"},{"api":36,"mode":"group"}]' ||
+          '[{"api":10,"mode":"legacy"},{"api":15,"mode":"legacy"},{"api":19,"mode":"legacy"},{"api":21,"mode":"legacy"},{"api":23,"mode":"legacy"},{"api":36,"mode":"group"},{"api":37,"mode":"inspect"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
