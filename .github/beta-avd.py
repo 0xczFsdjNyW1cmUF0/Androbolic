@@ -127,7 +127,7 @@ def group(choice, lab):
         values = [launch_time() for _ in range(5)]
         path = lab / (phase + ".trial.json")
         result = cli("trial-record", choice, phase, "app-start", str(path),
-                     "--mode", "cold", "--check-function", "home=works", *options,
+                     "--mode", "cold", "--check-function", "home=unchecked", *options,
                      "--samples-ms", *map(str, values))
         assert result["sample_count"] == 5 and result["collection"] == "owner_entered"
         saved = json.loads(path.read_text(encoding="utf-8"))
@@ -188,7 +188,7 @@ def group(choice, lab):
         values = row["samples_ms"]
         assert timing[row["phase"]] == {"sample_count": len(values), "median_ms": median(values),
                                         "min_ms": min(values), "max_ms": max(values)}
-    assert report["functional_checks"]["home"] == dict.fromkeys(("before", "after", "restored"), "works")
+    assert report["functional_checks"]["home"] == dict.fromkeys(("before", "after", "restored"), "unchecked")
     print("PASS group report: one baseline digest, one group receipt, exact timing summaries, "
           "matching boot and no receipt in public JSON.")
     print("PASS rollback: exact original package and animation states; journal idle.")
@@ -326,7 +326,7 @@ def interruptions(choice, avd, lab):
     quarantine = "/storage/emulated/0/.androbolic-quarantine"
     ndk = str(Path(os.environ["ANDROID_HOME"]) / "ndk/27.3.13750724")
     shell("mkdir", "-p", DOWNLOAD)
-    for command in ("reserve-copy", "fill-copy", "retire-copy"):
+    for command in ("reserve-copy", "fill-copy", "partial-copy", "retire-copy"):
         name = f"androbolic-interrupted-{command}.txt"
         fixture = lab / name
         fixture.write_bytes((name.encode() + b"\x00\xff\n") * 2048)
@@ -340,18 +340,31 @@ def interruptions(choice, avd, lab):
         apply_args = ("quarantine", choice, "--backup", str(backup), "--ndk", ndk,
                       "--confirm", plan["plan_id"], "--", name)
         if command != "retire-copy":
-            result = cut_cli(command, *apply_args)
+            result = cut_cli("fill-copy" if command == "partial-copy" else command, *apply_args)
             receipt = result["receipt_id"]
+            assert re.fullmatch(r"[a-f0-9]{32}", receipt)
             choice = reconnect(avd)
             assert result["status"] == "uncertain"
             assert digest(source) == expected
-            if command == "fill-copy":
-                assert digest(f"{quarantine}/{receipt}") == expected
-                print("Observed both complete copies after the lost copy reply.")
+            if command in ("fill-copy", "partial-copy"):
+                target = f"{quarantine}/{receipt}"
+                assert digest(target) == expected
+                if command == "partial-copy":
+                    # Simulate a short write on the disposable fixture. The journal
+                    # knows the reserved inode but has not received a final stamp.
+                    inode = shell("stat", "-c", "%i", target).stdout.strip()
+                    assert inode.isdigit()
+                    shell("truncate", "-s", "4096", target)
+                    assert shell("stat", "-c", "%i", target).stdout.strip() == inode
+                    assert digest(target) == hashlib.sha256(fixture.read_bytes()[:4096]).hexdigest()
+                    print("Simulated a partial copy on the original reserved inode.")
+                else:
+                    print("Observed both complete copies after the lost copy reply.")
             else:
                 marker = shell("cat", f"{quarantine}/{receipt}").stdout.strip()
                 assert marker == f"AQ1 reservation {receipt} 0"
                 print("Observed the durable reservation after its reply was lost.")
+            if command in ("reserve-copy", "partial-copy"):
                 interrupted = cut_cli("cancel-copy", "quarantine-rollback", choice, receipt)
                 assert interrupted["status"] == "uncertain"
                 choice = reconnect(avd)
