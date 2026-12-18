@@ -61,6 +61,7 @@ class DeviceBatch:
                                     exclusive=self._no_single_change, on_start=cleanup.record_change)
 
     def _no_single_change(self, db):
+        cleanup.require_fresh_baseline(db, self.device)
         if cleanup.active(db, self.device):
             raise CheckupError("Resolve the active single-operation receipt before starting a group.")
 
@@ -76,7 +77,7 @@ class DeviceBatch:
                 profile_path = base / Path(action["profile"])
                 steps.append(firmware_cleanup.plan(
                     self.device, action["package"], profile_path, kind=kind,
-                    keep_packages=keep_packages, keep_functions=keep_functions,
+                    keep_packages=keep_packages, keep_functions=keep_functions, approval_scope=self.journal.scope,
                 ))
                 continue
             arguments = [action[field] for field in _FIELDS[kind]]
@@ -119,9 +120,17 @@ class DeviceBatch:
     def stale_reason(self, step):
         # Only positive evidence can release independent, earlier actions.
         # Ordinary drift, transport loss and an unreadable package remain blocking.
+        if step["id"].startswith("firmware:"):
+            from . import firmware_cleanup
+            return firmware_cleanup.stale_reason(self.device, step)
         plan = step["before"].get("plan")
         if not plan or self.device.build != plan["build"]:
             return None
+        if step["id"].startswith("animation:"):
+            current = debloat.animation_value(self.device.shell, plan["setting"])
+            if (current is not None and current != plan["value"] and float(current) == float(plan["value"])
+                    and cleanup.window_scale_matches(self.device, plan["setting"], current, require_enabled=False)):
+                return "setting_reformatted"
         if plan.get("kind") in ("kernel_resource", "governor") or "package" in plan:
             reason = cleanup.stale_reason(self.device, plan)
             if reason in ("app_removed", "app_changed", "app_enabled_state_changed", "app_uid_changed",
@@ -159,9 +168,13 @@ class DeviceBatch:
 
     def read_for_recovery(self, key):
         try:
-            return self.read(key, recovering=True)
+            current = self.read(key, recovering=True)
+            step = self.steps[key]
+            if key.startswith("firmware:") and current not in (step["before"], step["after"]):
+                return None
+            return current
         except CheckupError:
-            if key.startswith(("package:", "background:")) and self.stale_reason(self.steps[key]):
+            if key.startswith(("package:", "background:", "firmware:", "governor:", "resource:")) and self.stale_reason(self.steps[key]):
                 return None
             raise
 
@@ -219,6 +232,8 @@ class DeviceBatch:
                 cleanup.background_trial.apply(device.shell, cleanup.background_writer(device, plan),
                                                  device.api, plan["package"], plan)
             elif "setting" in plan:
+                if not cleanup.window_scale_matches(device, plan["setting"], plan["previous"]):
+                    raise ChangeRejected("Animation settings are unavailable or disabled.")
                 cleanup.change_animation(device, plan["setting"], plan["previous"], plan["value"])
             else:
                 device.change("disable-user", plan["package"], plan["version"], plan["previous"],
@@ -254,7 +269,7 @@ def run(device, directory, args):
         return journal.rollback(args.receipt, confirm_uncertain=args.confirm_uncertain)
     if journal.active():
         raise CheckupError("Resolve the active group receipt first. Use group-status to find it.")
-    trial_id = cleanup.digest(trial.baseline_for(device, args.trial)) if args.trial else None
+    trial_id = cleanup.digest(trial.baseline_for(device, args.trial, starting_in=directory)) if args.trial else None
     actions = load_manifest(args.manifest)
     journal.scope.extend((actions, sorted(set(args.keep_package)), sorted(set(args.keep_function)), trial_id))
     steps = group.prepare(actions, keep_packages=args.keep_package, keep_functions=args.keep_function,

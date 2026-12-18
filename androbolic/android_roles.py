@@ -37,8 +37,8 @@ def _repeated(record, key):
     return value if isinstance(value, list) else [value]
 
 
-def role_holders(output):
-    error = "Could not verify the Android role holders for user 0."
+def role_holders(output, user_id="0"):
+    error = f"Could not verify the Android role holders for user {user_id}."
     lines = iter(line.strip() for line in output.splitlines() if line.strip())
     if next(lines, None) not in ("ROLE STATE (dumpsys role):", "ROLE MANAGER STATE (dumpsys role):"):
         raise CheckupError(error)
@@ -53,7 +53,7 @@ def role_holders(output):
     users = _repeated(root, "user_states")
     if any(not isinstance(user, dict) for user in users):
         raise CheckupError(error)
-    primary = [user for user in users if user.get("user_id") == "0"]
+    primary = [user for user in users if user.get("user_id") == user_id]
     if len(primary) != 1 or set(primary[0]) - {"user_id", "version", "packages_hash", "roles"}:
         raise CheckupError(error)
     roles = _repeated(primary[0], "roles")

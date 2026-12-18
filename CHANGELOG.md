@@ -2,6 +2,15 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
+## 0.1.0-beta.5
+
+- Use `--user N` to clean up one optional app in an explicitly selected foreground profile. Verify the selected ADB transport even when two devices report the same serial.
+- Compare installation and update timestamps independently of time zones when Android provides machine-readable values. Recheck roles without treating a change to the inventory hash as a role change. Require confirmation for legacy recovery records without installation metadata.
+- Bind group approval to the reviewed firmware evidence and invalidate it after another operation. Record a fresh baseline after an intervening operation, including an archived one.
+- Restore independent steps when a factory app changes, the kernel restarts or an untouched resource becomes unavailable. Recheck power saving before writing an animation scale. Recognise equivalent spellings of the original scale and preserve evidence of manual changes.
+- Recheck the published backup and calculate SHA-256 locally on older Android systems without `sha256sum`. Record reverse moves before dispatch. Preserve unknown files after an interrupted reservation. Keep the original source and NDK for existing quarantine receipts.
+- Exercise cleanup and group recovery on Android 7.1, 9, 11 and 14 with KVM. Quarantine setup requires API 26 or higher. ART writes remain exclusive to a dedicated disposable Android 14 emulator.
+
 ## 0.1.0-beta.4
 
 - Bind single approvals to one use and the latest plan. Recheck Android roles, application UID and update time before changing optional apps. Allow reviewed archival after an independent enabled-state change.

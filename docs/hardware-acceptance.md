@@ -2,7 +2,7 @@
 
 [← Androbolic](../README.md) · [Русский](hardware-acceptance.ru.md)
 
-Use this protocol to qualify a specific release candidate on hardware you own or administer. Set aside the Android 14 KVM run as emulator evidence. Record the exact Androbolic commit, firmware, Android API, kernel, device type and available connection. Save the private measurement files and receipts outside the checkout.
+Use this protocol to qualify a specific release candidate on hardware you own or administer. Treat KVM runs on Android 7.1, 9, 11 and 14 as emulator evidence only. Record the exact Androbolic commit, firmware, Android API, kernel, device type and available connection. Save the private measurement files and receipts outside the checkout.
 
 | First targets | Timed task and essential checks |
 | --- | --- |

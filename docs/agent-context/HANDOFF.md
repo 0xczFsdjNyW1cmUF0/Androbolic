@@ -2,26 +2,23 @@
 
 ## Current goal
 
-Release 0.1.0-beta.4 from the tested pull request based on `b9aaaaa`. The [changelog](../../CHANGELOG.md) covers the release and the [maintenance guide](../maintenance.md) describes the recovery commands. Keep stable release decisions separate from beta preparation.
+Prepare 0.1.0-beta.5 from beta.4 (`e9abc9a`). The [changelog](../../CHANGELOG.md) covers the candidate and the [maintenance guide](../maintenance.md) describes the recovery commands. Publication and stable qualification remain separate decisions.
 
-## What changed
+## Recovery constraints
 
-- Single-operation approvals expire on use or replacement. Application checks bind the installation and recheck role information before writing. A manual enabled-state change can be reviewed and archived.
-- Recovery can restore independent steps after a package update or kernel restart. A group with a verified stale step stays pending until explicit archival. Unexpected conflicts still stop recovery. Power saving allows restoration of a matching recorded animation scale.
-- Kernel actions check the encoded ADB requests in both directions. CPUFreq recovery requires the original boot. Measurements reject an intervening operation across single and grouped trials.
-- Local backup publication checks the staged data again. Quarantine recovery verifies the final Downloads entry and can cancel a verified partial copy. After a firmware change, archival requires a matching local backup and explicit confirmation. Archival leaves files on the device unchanged.
+- Single-app cleanup supports an explicit foreground profile. Reuse the same `--user N` through recovery. Timing, global settings, groups and storage remain scoped to user 0.
+- Preserve the original quarantine helper source and NDK for existing receipts. A receipt pins the executable digest. Keep unverified entries, especially after an interrupted reservation. A short write can be resumed or cancelled only when ownership is established.
+- Verify the original installation before confirming an old receipt. A stale step does not authorise a new write. Replan after any evidence change and record a new baseline after intervening operations.
+- An updated factory application may have a hidden factory copy. Only a verified active package can establish the reason for archival. A missing resource alone cannot establish a reboot.
 
-## Verified on the beta.4 working tree
+## Verification
 
-- `python -B -m unittest discover -s tests -v` exited 0 on Windows with Python 3.13.17 (297 passed, three Linux-only skips) and on Debian with Python 3.13.5 (300 passed, no skips). The suite includes 22 new test methods. The Linux input files matched the working tree byte for byte.
-- Both platforms passed `batch.py simulate --api-level 24 --launcher-failure`, `batch.py plan --api-level 37`, `start.py demo` and the complete, reject and disconnect lab scenarios. The lab reported the original state in each synthetic scenario.
-- Bash parsed nine device scripts. A simulated package change accepted matching evidence and rejected a different UID, update time or role digest.
-- The pinned Android NDK r27d built the helper twice for arm64-v8a, armeabi-v7a, x86_64 and x86. Each pair matched byte for byte. The native execution tests ran on Linux.
+The beta.4 suite had 300 methods. The candidate adds coverage for device binding, grouped recovery, trial histories, old Android tools and storage faults. Run `python -B -m unittest discover -s tests -v`. The native fixture also exercises zero-byte and partial marker writes under Linux file-size limits. Three tests require Linux, including the native and descriptor fixtures.
 
-## Recovery and remaining acceptance
+The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubuntu, Windows and macOS. The [KVM workflow](../../.github/workflows/beta-avd.yml) checks the selected commit on API 25, 28, 30 and 34. Each version exercises app cleanup and group recovery. Older systems must reject unsupported actions. API 34 also checks repeatable builds for all four helper ABIs and runs ART on a dedicated emulator. Review both workflow results on the exact candidate before release.
 
-Keep the original helper source and NDK for active quarantine receipts. Recovery checks the pinned digest. A legacy helper lacks partial-copy cancellation. Unknown file ownership or insufficient room for recovery metadata can still require manual review.
+During development, the [first matrix](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50271396533) exposed an API 25 startup problem and an API 28 directory-access failure. The [next matrix](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50273606171) verified API 25 group rollback and API 28 quarantine, and exposed missing SHA-256 tooling on API 25. Check all nine jobs in the [candidate runs](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/workflows/beta-avd.yml?query=branch%3Acodex%2Fandrobolic-beta-5). The group checks cover HOME resolution. Actual functions remain unchecked.
 
-The [test matrix](../../.github/workflows/tests.yml) covers Python 3.12 on Ubuntu, Windows and macOS. The [Android workflow](../../.github/workflows/beta-avd.yml) uses three disposable Android 14 emulators to exercise maintenance, group measurements and ART against the PR head and again on main. The [first PR matrix](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50255866792) and [three emulator jobs](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50255866758) passed at `c80d9e8`. The expanded acceptance also checks cancellation of a short copy on its reserved inode. A matching HOME resolver leaves functional status unchecked. Use the workflow results for the final commit when assessing a release.
+## Physical acceptance
 
-Follow the [physical-device protocol](../hardware-acceptance.md) on an older device before a stable release. Verify protected functions, same-device timings and rollback after reconnect and power cycling. No physical speed improvement or OEM profile has been validated for this release.
+Follow the [physical-device protocol](../hardware-acceptance.md) on an older device before a stable release. Verify foreground profile selection, protected functions, same-device timings and rollback after reconnect and power cycling. No physical speed improvement or OEM profile has been validated for this candidate.

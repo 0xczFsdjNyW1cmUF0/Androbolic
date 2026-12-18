@@ -63,6 +63,33 @@ class BackupTests(unittest.TestCase):
             self.copy()
         self.assertFalse(self.output.exists())
 
+    def test_legacy_android_checks_sha256_locally_on_independent_reads(self):
+        calls = []
+
+        def legacy(*args):
+            if args[3] == "androbolic-storage-stamp":
+                return f"1 100 {len(CONTENTS)} local"
+            calls.append(args[-1])
+            return "hex:" + CONTENTS.hex(" ")
+
+        self.fixture.shell = legacy
+        self.assertEqual(self.copy()["sha256"], hashlib.sha256(CONTENTS).hexdigest())
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(self.output.read_bytes(), CONTENTS)
+
+    def test_legacy_android_same_size_replacement_blocks_publication(self):
+        blocks = iter([CONTENTS, CONTENTS, b"x" * len(CONTENTS)])
+
+        def legacy(*args):
+            if args[3] == "androbolic-storage-stamp":
+                return f"1 100 {len(CONTENTS)} local"
+            return "hex:" + next(blocks).hex()
+
+        self.fixture.shell = legacy
+        with self.assertRaises(CheckupError):
+            self.copy()
+        self.assertFalse(self.output.exists())
+
     def test_exact_verified_copy_with_spaces_and_unicode(self):
         result = self.copy()
         self.assertEqual(self.output.read_bytes(), CONTENTS)

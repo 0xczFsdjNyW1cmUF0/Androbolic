@@ -89,6 +89,8 @@ class Android:
                 return ("ROLE STATE (dumpsys role):\n{\nuser_states={\n  user_id=0\n"
                         f"  roles={{\n    name=android.app.role.BROWSER\n"
                         f"    holders={holders}\n  }}\n}}\n}}")
+            if command == ("dumpsys", "package", "--checkin", PACKAGE):
+                return ""  # OEM without machine-readable package metadata
             assert command == ("dumpsys", "package", PACKAGE)
             if self.remove_during_prepare:
                 self.remove_during_prepare -= 1

@@ -210,6 +210,22 @@ class NativeQuarantineFixtureTests(unittest.TestCase):
 
             expected = invoke("stamp", "downloads", document.name).split()[2:]
             transfer = ("downloads", document.name, "quarantine", receipt, *expected)
+            # Impose a real OS write limit on the native process. The very
+            # first marker write either fails or stops after a short prefix.
+            limited = ("import os,resource,signal,sys;"
+                       "signal.signal(signal.SIGXFSZ,signal.SIG_IGN);"
+                       "resource.setrlimit(resource.RLIMIT_FSIZE,(int(sys.argv[1]),)*2);"
+                       "os.execv(sys.argv[2],sys.argv[2:])")
+            for limit in ("0", "7"):
+                reserved = subprocess.check_output(
+                    [sys.executable, "-c", limited, limit, helper, "reserve-copy", *transfer],
+                    text=True, timeout=5).strip()
+                self.assertEqual(reserved, f"AQ1 RESERVED {target.stat().st_ino}")
+                self.assertEqual(target.read_bytes(), b"")
+                self.assertEqual(invoke("probe-reservation", *transfer), "AQ1 ERROR CHANGED")
+                self.assertEqual(invoke("cancel-copy", *transfer, reserved.split()[-1]), "AQ1 REMOVED")
+                self.assertFalse(target.exists())
+                self.assertEqual(document.read_bytes(), data)
             reserved = invoke("reserve-copy", *transfer)
             self.assertTrue(reserved.startswith("AQ1 RESERVED "), reserved)
             self.assertEqual(invoke("probe-reservation", *transfer), reserved)

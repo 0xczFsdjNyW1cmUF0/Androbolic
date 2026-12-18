@@ -2,12 +2,12 @@
 
 [← Androbolic](../README.md) · [Русский](maintenance.ru.md)
 
-Start with an optional app you recognise. Androbolic disables it for the main Android user and keeps its data. While it is disabled, its icon, notifications and integrations may disappear. A local recovery record lets you restore the original enabled state.
+Start with an optional app you recognise. Androbolic disables it for the selected foreground Android user and keeps its data. While it is disabled, its icon, notifications and integrations may disappear. A local recovery record lets you restore the original enabled state.
 
 ## Clean up from your computer
 
 1. [Connect and select the device](setup.md#terminal-commands). Run the checkup. To measure a change, pick one task and [record its baseline before cleanup](#measure-one-task).
-2. Run `cleanup-plan` with the device ID and choose a launchable third-party app you recognise. The shortlist excludes system apps, Home providers, known protected components, and apps handling camera capture or navigation. On Android 10 and later, Androbolic also checks system roles for the main user. An incomplete role check stops planning.
+2. Run `cleanup-plan` with the device ID and choose a launchable third-party app you recognise. The shortlist excludes system apps, Home providers, known protected components, and apps handling camera capture or navigation. On Android 10 and later, Androbolic also checks system roles for the selected user. An incomplete role check stops planning.
 3. Use the resulting plan ID to approve the change. Androbolic verifies that the app is disabled and Android still resolves the same Home screen. Test the functions you use and repeat the timed task if you took a baseline.
 
 ```text
@@ -16,9 +16,11 @@ python3 start.py cleanup-plan ID PACKAGE
 python3 start.py cleanup ID PACKAGE --confirm PLAN_ID
 ```
 
-Replace the uppercase placeholders with values from the local output. Use `py -3` or `python` on Windows. The eligible set is limited to enabled third-party apps with a launcher entry, for Android API 24–36 and the foreground Android user 0. Cleanup rejects system packages, Home providers and recognised protected components. Manufacturer packages found during diagnostics remain under review for their exact firmware.
+Replace the uppercase placeholders with values from the local output. Use `py -3` or `python` on Windows. The eligible set is limited to enabled third-party apps with a launcher entry, on Android API 24–36. Cleanup rejects system packages, Home providers and recognised protected components. Manufacturer packages found during diagnostics remain under review for their exact firmware.
 
 Use the latest single-operation plan once. After a rollback, an installation change or a new plan, review the new preview and obtain fresh approval. A changed role, UID or update time can stop a write. If you enabled an app yourself and rollback refuses to overwrite your choice, verify it and use the reviewed archive procedure below. A CPUFreq receipt is bound to the original boot. After a reboot, verify the live policy before archiving a stale receipt.
+
+The default profile is user 0. For a different foreground driver profile, confirm its numeric ID locally and add the same `--user N` to `cleanup-plan`, `cleanup`, `rollback` and `archive-receipt`. The ID must match the active profile. Switch back to that profile before recovery. This option is limited to individual app cleanup without `--trial`. Keep group operations, system tuning and storage recovery on user 0.
 
 ## Choose what to check
 
@@ -52,11 +54,15 @@ Avoid updating or reinstalling the app during the trial. If the build or the ins
 python3 start.py archive-receipt ID RECEIPT --confirm-reviewed
 ```
 
+For a legacy receipt without installation details, check that the original app is still installed and nobody changed it independently before using `--confirm-uncertain`. A group step previously marked stale can also require this check. If in doubt, keep the receipt open.
+
 ## Read the diagnostic candidates
 
 `debloat.py plan` lists packages that match known advertising or analytics names and other clues. A name match is a lead. The report marks these entries `review_only` because firmware can assign an unexpected role to a package. [Checks by symptom and rollback policy](optimization-policy.md#verified-reversal-is-a-release-condition) · [Device report template](device-report.md)
 
 ## Measure one task
+
+Record a new baseline after any intervening operation, even if you have already restored or archived it. Changing a reviewed firmware profile also requires a fresh group plan.
 
 Pick a repeatable task such as opening a streaming app to the point where it responds. Use the same device, task, readiness criterion and timing method throughout. Record five runs in each phase in a local terminal, or supply 5–30 measured whole-millisecond values with `--samples-ms`. The timer includes your reactions, so treat small or variable differences as uncertain. Keep cold and warm starts separate with `--mode cold` or `--mode warm` if you can reproduce those conditions.
 
@@ -151,7 +157,9 @@ Use the helper on a trusted device where another process cannot modify its conte
 
 Where Android storage rejects an atomic no-replace rename, quarantine creates the other file exclusively, checks its contents and modification time, and records the new file identity before removing the confirmed duplicate. If a reply is lost after the copy was reserved, rollback can resume the same file and clear the verified temporary retirement directory. A missing reservation or a replaced file requires manual review; the tool preserves unverified files. Use the existing receipt and keep the verified backup until recovery is complete.
 
-When the disk fills during a move, keep the original and the verified backup. The beta.4 helper can cancel its own incomplete forward copy after verifying the original, reserved inode and copied prefix. A mismatched file, insufficient space for directory metadata or an older helper can still require manual review. If the result is `uncertain`, keep the receipt, free space outside quarantine and retry recovery with the original helper.
+When the disk fills during a move, keep the original and the verified backup. The helper can cancel its own incomplete forward copy after verifying the original, reserved inode and copied prefix. A mismatched file, insufficient space for directory metadata or an older helper can still require manual review. If the result is `uncertain`, keep the receipt, free space outside quarantine and retry recovery with the original helper.
+
+If rollback reports `reservation_unverified`, the device could not prove ownership of the destination. Preserve both files and the backup. Check the original and the incomplete entry manually before retrying. Never remove an entry based on its name alone. On devices without `sha256sum`, backup reads the source twice more to compute independent SHA-256 digests on the computer.
 
 If `quarantine-status` reports `build_changed`, locate and check the local backup and review the files on the updated device. Use `quarantine-archive ID RECEIPT --backup LOCAL_COPY --confirm RECEIPT` only after that review. The command checks the saved size and SHA-256, preserves the old record locally and releases the active slot. It leaves files on Android untouched. Archiving does not restore the file to Downloads.
 

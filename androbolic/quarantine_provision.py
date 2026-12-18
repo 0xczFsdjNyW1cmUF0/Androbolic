@@ -174,6 +174,9 @@ def ensure_helper(device, ndk=None, *, install=True, expected_checksum=None):
         raise CheckupError("The rebuilt helper does not match the saved quarantine receipt.")
     if install:
         _install(device, payload, checksum)
-        if run_helper(device, checksum, "prepare", provisioned=True) != "AQ1 PREPARED":
-            raise CheckupError("The installed helper could not verify Downloads and prepare quarantine storage.")
+        response = run_helper(device, checksum, "prepare", provisioned=True)
+        if response != "AQ1 PREPARED":
+            reason = {"AQ1 ERROR UNSAFE": "path check", "AQ1 ERROR UNAVAILABLE": "directory creation",
+                      "AQ1 ERROR UNSUPPORTED": "different mounts"}.get(response, "helper check")
+            raise CheckupError(f"The installed helper could not verify Downloads and prepare quarantine storage ({reason}).")
     return checksum

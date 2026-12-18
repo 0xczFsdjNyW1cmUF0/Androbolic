@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+from tempfile import TemporaryDirectory
 
 PACKAGE = "org.androbolic.acceptance"
 SERIAL = "emulator-5554"
@@ -213,12 +214,34 @@ def quarantine(choice, lab):
     ndk = str(Path(os.environ["ANDROID_HOME"]) / "ndk/27.3.13750724")
     shell("mkdir", "-p", DOWNLOAD)
     invoke("adb", "-s", SERIAL, "push", str(file), source)
-    assert shell("sha256sum", source).stdout.split()[0] == expected
+    assert digest(source) == expected
     helper_pattern = "find /data/local/tmp -maxdepth 1 -type f -name 'androbolic-quarantine-*'"
     assert not shell(helper_pattern).stdout.strip(), "fixture must start without a quarantine helper"
-    copied = cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
+    try:
+        copied = cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
+    except RuntimeError:
+        # Restrict failure diagnostics to stage numbers and known tool names.
+        sys.path.insert(0, str(Path.cwd()))
+        from androbolic.storage_backup import FILE_STAMP, READ_BLOCK
+        import shlex
+        for label, script in (("stamp", FILE_STAMP), ("read", READ_BLOCK)):
+            numbered = script.split("exit 1")
+            traced = "".join(part + f"exit {n}" for n, part in enumerate(numbered[:-1], 21)) + numbered[-1]
+            probe = shell(shlex.join(["sh", "-c", traced, "probe", source, "0"] if label == "read"
+                                     else ["sh", "-c", traced, "probe", source]), check=False)
+            print(f"Storage {label} probe exit {probe.returncode}.")
+        for tool in ("stat", "sha256sum", "base64", "od"):
+            print(f"Storage tool {tool} available: {shell('command -v ' + tool, check=False).returncode == 0}")
+        raise
     assert copied["status"] == "verified_copy" and copied["sha256"] == expected
     assert hashlib.sha256(backup.read_bytes()).hexdigest() == expected
+    if int(os.environ["ANDROID_API"]) < 26:
+        rejected = invoke(sys.executable, "-B", "start.py", "quarantine-plan", choice, "--backup", str(backup),
+                          "--ndk", ndk, "--", FILENAME, check=False)
+        assert rejected.returncode == 1 and "API 26" in rejected.stderr
+        assert digest(source) == expected and not shell(helper_pattern).stdout.strip()
+        print("PASS backup: exact bytes and unsupported helper rejected before installation.")
+        return
     plan = cli("quarantine-plan", choice, "--backup", str(backup), "--ndk", ndk, "--", FILENAME)
     auto = shell(helper_pattern).stdout.splitlines()
     assert len(auto) == 1, "quarantine-plan must automatically publish exactly one helper"
@@ -235,7 +258,7 @@ def quarantine(choice, lab):
     finally:
         restored = cli("quarantine-rollback", choice, receipt)
     assert restored["status"] == "restored"
-    assert shell("sha256sum", source).stdout.split()[0] == expected
+    assert digest(source) == expected
     assert shell("test", "-e", destination, check=False).returncode == 1
     assert cli("quarantine-status", choice)["status"] == "idle"
     print("PASS quarantine: built-in backup, automatic verified helper, move and exact SHA-256 after rollback.")
@@ -319,6 +342,11 @@ def absent(path):
 
 
 def digest(path):
+    if int(os.environ["ANDROID_API"]) == 25:
+        with TemporaryDirectory() as work:
+            copy = Path(work) / "independent-copy"
+            invoke("adb", "-s", SERIAL, "pull", path, str(copy))
+            return hashlib.sha256(copy.read_bytes()).hexdigest()
     return shell("sha256sum", path).stdout.split()[0]
 
 
@@ -417,9 +445,16 @@ def main():
         group(choice, lab)
     else:
         assert mode == "maintenance"
+        api = int(os.environ["ANDROID_API"])
+        if api < 34:
+            rejected = invoke(sys.executable, "-B", "start.py", "art-plan", choice, "androbolic-art-ci",
+                              PACKAGE, "speed", check=False)
+            assert rejected.returncode == 1 and "Android 14" in rejected.stderr
+            print("PASS ART trial rejected on unsupported Android.")
         cleanup(choice)
         quarantine(choice, lab)
-        interruptions(choice, avd, lab)
+        if api >= 26:
+            interruptions(choice, avd, lab)
     assert not invoke("git", "status", "--porcelain").stdout.strip()
 
 
