@@ -4,6 +4,18 @@
 
 Extend published beta.5 (`c8736d0`) across Android generations on `codex/androbolic-beta-generations`. Keep VERSION at beta.5 pending a release decision. [Generation plans](../android-batches.md) cover API 1–37, with read-only legacy inventory, device and task checks and a dedicated legacy emulator experiment. The [maintenance guide](../maintenance.md) covers ordinary recovery. No physical device is part of this milestone.
 
+## Brand and ADB setup
+
+2026-12-18 UTC, work paused on `codex/androbolic-beta-generations`. The branch includes the verified ADB changes through `f663b82`, setup guides and the [brand policy](../brand-policy.md). Both Apache 2.0 licence files remain unchanged. No PR, main update or release.
+
+[ADB setup](../setup.md#prepare-adb) prefers the verified managed build, then compatible local ADB. When missing, it fetches pinned android-tools-static 36.0.1 and the host SBOM. `start.py setup-adb --source open` skips SDK lookup. Only `--source google` offers a new Google download when ADB is missing. Leave both decisions to the owner. Never include the tools cache in a release. See the [component review](../adb-licensing.ru.md) for SDK section 3.5, Windows Platform-Tools 37.0.1, the independent DLLs and limits on redistribution.
+
+[Open ADB acceptance](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50396710038) at `9568af1` verified installation, cache, client and the listening server on native macOS 15 Intel and Apple Silicon (41 tests each) and Linux x86-64. Six additional Linux architectures ran `adb version` in QEMU user mode only. On both KVM guests the same verified server was observed at setup, boot and completion. Scans detected the disposable load, protected the required package and suggested cleanup only after its explicit unused declaration. Rollback, Home, replayed load and fixture removal passed.
+
+Files medians in ms, five samples per phase (loaded / disabled / restored with load replayed). [API 25](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50396710038/job/155488475099) cold 1815 / 472 / 1283, next screen 102 / 106 / 102. [API 34](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50396710038/job/155488474793) cold 1126 / 1132 / 1126, next screen 279 / 269 / 272. Only API 25 met the pressure criterion and had separated cold times. One cycle per guest. Required user functions remain unchecked.
+
+The Linux suite after the API 25 trial failed one mock that returned an invalid version for the installed ADB. `f663b82` isolates the mock and verifies server override filtering for both commands. [Linux host-only retry](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50398336260) passed all 433 tests with the populated cache. Only the test and workflow changed between commits. Windows previously ran 433 tests with three Linux-only skips. The six checkup tests also passed locally after the fix with populated and empty caches. Recheck licences and provenance before changing pins or distributing binaries.
+
 ## Recovery constraints
 
 - Single-app cleanup supports an explicit foreground profile. Reuse the same `--user N` through recovery. Timing, global settings, groups and storage remain scoped to user 0.

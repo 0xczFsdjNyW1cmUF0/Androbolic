@@ -16,6 +16,8 @@ Androbolic помогает с компьютера очистить и наст
 https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md
 ```
 
+Если на компьютере нет совместимого ADB, Androbolic [автоматически установит открытую сборку](docs/setup.ru.md#подготовка-adb) из проекта android-tools-static.
+
 **Повторное использование.** Если ваш помощник поддерживает Agent Skills, можно установить [навык Androbolic](docs/setup.ru.md#установка-навыка-androbolic). Выберите `androbolic` в списке навыков или вызовите `$androbolic`, если клиент поддерживает такой синтаксис. Если по одной ссылке поиск не начался, используйте [готовый запрос для помощника](docs/setup.ru.md#готовый-запрос-для-помощника).
 
 <p align="center">
@@ -52,4 +54,4 @@ https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md
 
 Исходники находятся в [androbolic/](androbolic/), помощник для Android — в [native/](native/), тесты — в [tests/](tests/).
 
-[Apache License 2.0](LICENSE) · [Условия лицензирования](docs/licensing.ru.md)
+[Apache License 2.0](LICENSE) · [Условия лицензирования](docs/licensing.ru.md) · [Правила использования бренда](docs/brand-policy.ru.md) · [Подготовка ADB](docs/setup.ru.md#подготовка-adb)

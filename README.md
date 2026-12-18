@@ -16,6 +16,8 @@ This branch adds [reuse plans for Android 1–17](docs/android-batches.md). Each
 https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md
 ```
 
+If your computer has no compatible ADB, Androbolic [automatically installs the open-source build](docs/setup.md#prepare-adb) from android-tools-static.
+
 **Repeat use.** Install the optional [Androbolic skill](docs/setup.md#install-the-androbolic-skill) if your assistant supports Agent Skills. Select `androbolic` or invoke `$androbolic` where supported. If the link alone does not start discovery, use the [copyable prompt](docs/setup.md#copyable-prompt).
 
 <p align="center">
@@ -52,4 +54,4 @@ Works from Windows, macOS and Linux, without an Android app or root access. [Con
 
 Source code lives in [androbolic/](androbolic/), with the Android helper in [native/](native/) and tests in [tests/](tests/).
 
-[Apache License 2.0](LICENSE) · [Licensing notes](docs/licensing.md)
+[Apache License 2.0](LICENSE) · [Licensing notes](docs/licensing.md) · [Brand policy](docs/brand-policy.md) · [ADB setup](docs/setup.md#prepare-adb)
