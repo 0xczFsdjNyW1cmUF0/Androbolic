@@ -74,7 +74,22 @@ GUARDED_APP = GUARDED_IDENTITY + (
     'done\n'
     'pm list packages --user 0 -3 | grep -Fxq "package:$5" || reject\n'
 )
-GUARDED_CHANGE = GUARDED_APP + (
+# Appended arguments pin the installation and the role dump read immediately
+# before dispatch. Undo checks the installation even when a role has changed.
+_INSTALL_AND_ROLES = r"""
+uid="$(printf '%s\n' "$details" | sed -nE 's/^[[:blank:]]*(userId|appId)=([0-9]+)([[:blank:]].*)?$/\2/p')" || reject
+updated="$(printf '%s\n' "$details" | sed -nE 's/^[[:blank:]]*lastUpdateTime=(.*)$/\1/p')" || reject
+[ "$uid" = "$install_uid" ] && [ "$updated" = "$install_time" ] || reject
+"""
+GUARDED_ROLES = r"""
+if [ "$role_hash" != - ]; then
+    roles="$(dumpsys role)" || reject
+    actual="$(printf '%s' "$roles" | sha256sum)" || reject
+    [ "${actual%% *}" = "$role_hash" ] || reject
+fi
+"""
+_INSTALL_AND_ROLES += GUARDED_ROLES
+GUARDED_CHANGE = GUARDED_APP + 'install_uid="$9" install_time="${10}" role_hash="${11}"\n' + _INSTALL_AND_ROLES + (
     'exec pm "$4" --user 0 "$5"'
 )
 GUARDED_BACKGROUND = GUARDED_APP + (
@@ -89,6 +104,8 @@ GUARDED_BACKGROUND = GUARDED_APP + (
     'printf "%s\\n" "$mode" | grep -Exq "RUN_ANY_IN_BACKGROUND: ${10}'
     '(; time=[+0-9dhms-]+ ago)?(; rejectTime=[+0-9dhms-]+ ago)?'
     '(; duration=[+0-9dhms-]+| [(]running[)])?" || reject\n'
+    'install_uid="${12}" install_time="${13}" role_hash="${14}"\n'
+) + _INSTALL_AND_ROLES + (
     'exec cmd appops set --user 0 "$5" RUN_ANY_IN_BACKGROUND "${11}"'
 )
 
@@ -151,10 +168,11 @@ class Device:
     def shell(self, *args):
         return self.adb("-s", self.serial, "shell", *args, transport_id=self.transport).strip()
 
-    def change(self, action, package, stamp, expected):
+    def change(self, action, package, stamp, expected, installation):
         self.require_supported()
         response = self.shell("sh", "-c", GUARDED_CHANGE, "androbolic", *self.identity,
-                              action, package, *stamp, str(expected))
+                              action, package, *stamp, str(expected), *installation,
+                              role_guard(self, package, action == "disable-user"))
         if response == "androbolic_precondition_failed":
             raise WriteRejected("The device or app changed during preflight. No change was sent.")
 
@@ -187,6 +205,31 @@ def has_protected_components(details):
         return True
     actions = re.findall(r'^[ \t]*(?:([\w.]+):|Action: "([\w.]+)")[ \t]*$', details, re.M)
     return any((table or intent_filter) in (*CAMERA_ACTIONS, CAMERA_BUTTON) for table, intent_filter in actions)
+
+
+def installation_stamp(details):
+    ids = re.findall(r"^[ \t]*(?:userId|appId)=(\d+)(?:[ \t].*)?$", details, re.M)
+    times = re.findall(r"^[ \t]*lastUpdateTime=(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$", details, re.M)
+    if len(ids) != 1 or len(times) != 1:
+        raise CheckupError("Could not verify the package UID and installation time.")
+    return [ids[0], times[0]]
+
+
+def same_installation(plan, details):
+    # Old receipts have only version and path. Keep their original recovery checks.
+    return "installation" not in plan or installation_stamp(details) == plan["installation"]
+
+
+def role_guard(device, package, forward):
+    if not forward or device.api < 29:
+        return "-"
+    try:
+        roles = device.shell("dumpsys", "role")
+        if package in role_holders(roles):
+            raise WriteRejected("The app now holds a protected Android role.")
+    except (CheckupError, TransportError) as error:
+        raise WriteRejected("Could not confirm an optional app at dispatch.") from error
+    return hashlib.sha256(roles.encode()).hexdigest()
 
 
 def app_state(device, package):
@@ -275,7 +318,8 @@ def prepare(device, package, keep_packages=(), keep_functions=(), trial_id=None)
         raise CheckupError("Cleanup requires a currently enabled app.")
     if set(kept) - enabled:
         raise CheckupError("At least one required app could not be verified as enabled.")
-    plan = {"package": package, "version": version, "previous": previous, "home": home, "build": device.build}
+    plan = {"package": package, "version": version, "installation": installation_stamp(details),
+            "previous": previous, "home": home, "build": device.build}
     if kept:
         plan["keep_packages"] = kept
     if checks:
@@ -303,9 +347,37 @@ def journal(directory):
             "CREATE TABLE IF NOT EXISTS archived_cleanup "
             "(receipt TEXT PRIMARY KEY, device TEXT NOT NULL, plan TEXT NOT NULL, reason TEXT NOT NULL)"
         )
+        database.execute("CREATE TABLE IF NOT EXISTS latest_change "
+                         "(device TEXT PRIMARY KEY, receipt TEXT NOT NULL)")
+        database.execute("CREATE TABLE IF NOT EXISTS single_approval "
+                         "(device TEXT PRIMARY KEY, digest TEXT NOT NULL, token TEXT NOT NULL)")
         yield database
     finally:
         database.close()
+
+
+def record_change(db, device_key, receipt):
+    # Mark the start inside the transaction that creates the receipt. Keep
+    # historical evidence, even when a later experiment makes it incomparable.
+    db.execute("REPLACE INTO latest_change VALUES (?, ?)", (device_key, receipt))
+    db.execute("DELETE FROM single_approval WHERE device=?", (device_key,))
+
+
+def require_latest_change(db, device_key, receipt):
+    row = db.execute("SELECT receipt FROM latest_change WHERE device=?", (device_key,)).fetchone()
+    if row and row != (receipt,):
+        raise CheckupError("A newer operation was started after this measurement trial.")
+
+
+def issue_approval(device, directory, plan):
+    token = uuid4().hex
+    with journal(directory) as database, database:
+        database.execute("BEGIN IMMEDIATE")
+        if active(database, device) or active_on(database, device.key):
+            raise CheckupError("Finish the active change before planning another operation.")
+        database.execute("REPLACE INTO single_approval VALUES (?, ?, ?)",
+                         (device.key, digest(device.key, device.transport, plan), token))
+    return token
 
 
 def active(database, device):
@@ -361,7 +433,7 @@ def tune_plan(device, directory, keep_functions=(), trial_id=None, *, action="wi
     return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
             "effect": "shorter_" + plan["setting"].removesuffix("_scale"),
             "speedup_measured": False, "scope": "device_global",
-            "plan_id": digest(device.key, device.transport, plan),
+            "plan_id": issue_approval(device, directory, plan),
             "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked")}
 
 
@@ -434,7 +506,7 @@ def cleanup_plan(device, directory, package=None, keep_packages=(), keep_functio
         "package": package,
         "action": "disable-user",
         "previous_state": "default" if plan["previous"] == 0 else "enabled",
-        "plan_id": digest(device.key, device.transport, plan),
+        "plan_id": issue_approval(device, directory, plan),
         "protected_packages": plan.get("keep_packages", []),
         "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked"),
     }
@@ -444,8 +516,9 @@ def restore_app(device, plan, *, allow_disabled_restore=True):
     package = plan["package"]
     if device.build != plan["build"]:
         raise CheckupError("Android build changed since cleanup.")
-    version, current, _ = app_state(device, package)
-    if version != plan["version"] or package not in inventory(device, "-3") or package in inventory(device, "-s"):
+    version, current, details = app_state(device, package)
+    if (version != plan["version"] or not same_installation(plan, details)
+            or package not in inventory(device, "-3") or package in inventory(device, "-s")):
         raise CheckupError("The installed app changed since cleanup.")
     original = plan["previous"]
     if current != original:
@@ -454,8 +527,9 @@ def restore_app(device, plan, *, allow_disabled_restore=True):
         if not allow_disabled_restore:
             raise CheckupError("The cleanup outcome was unverified. Confirm that nobody changed the app independently "
                                "before using --confirm-uncertain.")
-        device.change({0: "default-state", 1: "enable"}[original], package, version, current)
-        if app_state(device, package)[:2] != (version, original):
+        device.change({0: "default-state", 1: "enable"}[original], package, version, current,
+                      installation_stamp(details))
+        if not change_matches(device, plan, applied=False):
             raise CheckupError("Android did not restore the app's original enabled state.")
     if package not in inventory(device, "-e"):
         raise CheckupError("Android did not restore the app's original enabled state.")
@@ -487,7 +561,7 @@ def background_plan(device, directory, package, keep_packages=(), keep_functions
     require_no_active(device, directory)
     plan = prepare_background(device, package, keep_packages, keep_functions, trial_id)
     return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
-            "plan_id": digest(device.key, device.transport, plan),
+            "plan_id": issue_approval(device, directory, plan),
             "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked"),
             "speedup_measured": False}
 
@@ -499,9 +573,11 @@ def apply_background(device, directory, package, approval, keep_packages=(), kee
 
 def background_writer(device, plan):
     def write(package, uid, expected, target):
+        installation = plan.get("installation") or installation_stamp(package_details(device, package))
         response = device.shell("sh", "-c", GUARDED_BACKGROUND, "androbolic-background", *device.identity,
                                 "background", package, *plan["version"], str(plan["enabled"]),
-                                str(uid), expected, target)
+                                str(uid), expected, target, *installation,
+                                role_guard(device, package, target == plan["value"]))
         if response == "androbolic_precondition_failed":
             raise WriteRejected("The Android device, app or AppOps state changed before the write.")
 
@@ -510,8 +586,9 @@ def background_writer(device, plan):
 
 def background_app_matches(device, plan):
     package = plan["package"]
-    return (device.build == plan["build"]
-            and app_state(device, package)[:2] == (plan["version"], plan["enabled"])
+    version, enabled, details = app_state(device, package)
+    return (device.build == plan["build"] and same_installation(plan, details)
+            and (version, enabled) == (plan["version"], plan["enabled"])
             and package in inventory(device, "-3") and package not in inventory(device, "-s")
             and package in inventory(device, "-e"))
 
@@ -530,7 +607,7 @@ def governor_plan(device, directory, policy, governor, keep_functions, trial_id)
     require_no_active(device, directory)
     plan = prepare_governor(device, policy, governor, keep_functions, trial_id)
     return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
-            "kernel_release": plan["kernel_release"], "plan_id": digest(device.key, device.transport, plan),
+            "kernel_release": plan["kernel_release"], "plan_id": issue_approval(device, directory, plan),
             "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked"), "speedup_measured": False}
 
 
@@ -554,7 +631,7 @@ def specialized_plan(device, directory, kind, arguments, keep_functions, trial_i
     require_no_active(device, directory)
     plan = prepare_specialized(device, kind, arguments, keep_functions, trial_id)
     return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
-            "plan_id": digest(device.key, device.transport, plan),
+            "plan_id": issue_approval(device, directory, plan),
             "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked"), "speedup_measured": False}
 
 
@@ -563,7 +640,7 @@ def apply_specialized(device, directory, kind, arguments, approval, keep_functio
                         lambda: prepare_specialized(device, kind, arguments, keep_functions, trial_id))
 
 
-def change_matches(device, plan, applied):
+def change_matches(device, plan, applied, *, recovering=False):
     adapter = SETTING_BACKENDS.get(plan.get("kind"))
     if adapter:
         return adapter.matches(device, plan, applied=applied)
@@ -573,9 +650,10 @@ def change_matches(device, plan, applied):
         )
     if "setting" in plan:
         expected = plan["value"] if applied else plan["previous"]
-        return verify_animation(device, plan["setting"], expected, require_enabled=applied)
+        return verify_animation(device, plan["setting"], expected, require_enabled=applied and not recovering)
     expected = 3 if applied else plan["previous"]
-    return app_state(device, plan["package"])[:2] == (plan["version"], expected)
+    version, current, details = app_state(device, plan["package"])
+    return (version, current) == (plan["version"], expected) and same_installation(plan, details)
 
 
 def restore_change(device, plan, *, allow_disabled_restore=True):
@@ -609,8 +687,7 @@ def restore_change(device, plan, *, allow_disabled_restore=True):
 
 def apply_change(device, directory, approval, prepare_change):
     plan = prepare_change()
-    if approval != digest(device.key, device.transport, plan):
-        raise CheckupError("The cleanup plan changed. Generate a new plan and confirm it with the owner.")
+    binding = digest(device.key, device.transport, plan)
     receipt = uuid4().hex
     with journal(directory) as database:
         with database:
@@ -620,6 +697,11 @@ def apply_change(device, directory, approval, prepare_change):
             row = active(database, device)
             if row:
                 raise CheckupError(f"Roll back the active cleanup first using receipt {row[0]}.")
+            consumed = database.execute("DELETE FROM single_approval WHERE device=? AND digest=? AND token=?",
+                                        (device.key, binding, approval))
+            if consumed.rowcount != 1:
+                raise CheckupError("Generate and confirm a fresh plan. The previous approval is stale or already used.")
+            record_change(database, device.key, receipt)
             database.execute("INSERT INTO active_cleanup VALUES (?, ?, ?)", (device.key, receipt, json.dumps(plan)))
         # A committed receipt survives a crash or a lost transport. A second
         # transaction serialises the device change with all rollback attempts.
@@ -648,7 +730,8 @@ def apply_change(device, directory, approval, prepare_change):
                 elif "setting" in plan:
                     change_animation(device, plan["setting"], plan["previous"], plan["value"])
                 else:
-                    device.change("disable-user", plan["package"], plan["version"], plan["previous"])
+                    device.change("disable-user", plan["package"], plan["version"], plan["previous"],
+                                  plan["installation"])
                 if not change_matches(device, plan, applied=True) or debloat.launcher(device.shell) != plan["home"]:
                     raise CheckupError("Could not verify the change and Home resolution.")
                 if plan.get("keep_packages") and set(plan["keep_packages"]) - inventory(device, "-e"):
@@ -688,6 +771,7 @@ def trial_checkpoint(device, directory, phase, trial_id):
         if not row:
             raise CheckupError("There is no cleanup receipt for this measurement phase.")
         receipt, raw_plan = row
+        require_latest_change(database, device.key, receipt)
         plan = json.loads(raw_plan)
         if plan.get("trial_id") != trial_id:
             raise CheckupError("The cleanup receipt belongs to a different baseline.")
@@ -757,8 +841,10 @@ def stale_reason(device, plan):
         if len(hidden) == len(suspended) == 1 and (hidden == ["true"] or suspended == ["true"]):
             return "app_policy_changed"
     version, enabled, _ = parse_app_state(details)
-    if version != plan["version"]:
+    if version != plan["version"] or not same_installation(plan, details):
         return "app_changed"
+    if plan.get("kind") != "background" and enabled not in (plan["previous"], 3):
+        return "app_enabled_state_changed"
     if plan.get("kind") == "background":
         if enabled != plan["enabled"]:
             return "app_enabled_state_changed"

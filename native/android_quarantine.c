@@ -471,6 +471,71 @@ static int retire_source(const int dirs[2], int from, const char *source, int to
     return report(moved ? "AQ1 ERROR RETAINED" : "AQ1 ERROR CHANGED");
 }
 
+/* Cancel only a receipt-owned, incomplete forward copy. The Downloads file
+ * remains the authoritative copy. A retry may find the partial file in the
+ * retirement directory if the helper stopped between rename and unlink. */
+static int cancel_copy(const int dirs[2], const char *source, const char *receipt,
+                       char *const expected[5], const char *reservation) {
+    if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
+    struct stat original, partial, entry;
+    int input = open_expected(dirs[0], source, expected, &original);
+    if (input < 0) return report("AQ1 ERROR CHANGED");
+    char hold[HOLD_SIZE], inode[32];
+    hold_name(hold, receipt, 1);
+    int holder = openat(dirs[1], hold, DIR_FLAGS);
+    int absent = holder < 0 && errno == ENOENT;
+    int result = 0;
+    int directory = holder >= 0 ? holder : dirs[1];
+    const char *name = holder >= 0 ? "source" : receipt;
+    if (holder < 0 && !absent) goto done;
+    if (holder >= 0) {
+        if (fstatat(dirs[1], receipt, &entry, AT_SYMLINK_NOFOLLOW) == 0) {
+            /* A previous attempt may have stopped between mkdir and rename.
+             * AT_REMOVEDIR refuses any directory that contains a retained file. */
+            if (!roots_unchanged(dirs) || !same_directory(dirs[1], hold, holder) ||
+                unlinkat(dirs[1], hold, AT_REMOVEDIR) != 0 || fsync(dirs[1]) != 0) goto done;
+            close(holder);
+            holder = -1;
+            directory = dirs[1];
+            name = receipt;
+        } else if (errno != ENOENT) {
+            goto done;
+        }
+    }
+    int file = openat(directory, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (file < 0) {
+        result = errno == ENOENT;
+    } else {
+        if (fstat(file, &partial) == 0 && S_ISREG(partial.st_mode) && !same_inode(&original, &partial)) {
+            snprintf(inode, sizeof(inode), "%ju", (uintmax_t)partial.st_ino);
+            result = !strcmp(inode, reservation) && partial.st_size >= 0 &&
+                     (is_reservation(file, &partial, 0, source, receipt) ||
+                      (partial.st_size < original.st_size && lseek(input, 0, SEEK_SET) == 0 &&
+                       matching_prefix(input, file, partial.st_size))) &&
+                     named_unchanged(directory, name, &partial) && named_unchanged(dirs[0], source, &original) &&
+                     roots_unchanged(dirs);
+        }
+        close(file);
+        if (result && holder < 0) {
+            close(input);
+            return retire_source(dirs, 1, receipt, 0, source, &partial, &original, 0);
+        }
+        if (result) {
+            result = same_directory(dirs[1], hold, holder) && fsync(dirs[0]) == 0 &&
+                     named_unchanged(holder, name, &partial) && named_unchanged(dirs[0], source, &original) &&
+                     roots_unchanged(dirs) && unlinkat(holder, name, 0) == 0;
+        }
+    }
+    if (result && holder >= 0) {
+        result = same_directory(dirs[1], hold, holder) && fsync(holder) == 0 &&
+                 unlinkat(dirs[1], hold, AT_REMOVEDIR) == 0 && fsync(dirs[1]) == 0;
+    }
+done:
+    if (holder >= 0) close(holder);
+    close(input);
+    return report(result ? "AQ1 REMOVED" : "AQ1 ERROR CHANGED");
+}
+
 static int remove_copy(const int dirs[2], int from, const char *source, int to, const char *destination,
                        char *const expected[5], char *const survivor[5], int defer) {
     if (!roots_unchanged(dirs)) return report("AQ1 ERROR UNSAFE");
@@ -528,6 +593,7 @@ static int publish_helper(const char *session, const char *checksum) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "version") == 0) return report("AQ1 READY");
+    if (argc == 2 && strcmp(argv[1], "cancel-version") == 0) return report("AQ1 CANCEL");
     if (argc == 2 && strcmp(argv[1], "recovery-version") == 0) return report("AQ1 RECOVERY");
     if (argc == 4 && strcmp(argv[1], "publish") == 0) return publish_helper(argv[2], argv[3]);
     int prepare = argc == 2 && strcmp(argv[1], "prepare") == 0;
@@ -536,12 +602,13 @@ int main(int argc, char **argv) {
     int copy = argc == 11 && strcmp(argv[1], "copy") == 0;
     int reserve = argc == 11 && strcmp(argv[1], "reserve-copy") == 0;
     int probe = argc == 11 && strcmp(argv[1], "probe-reservation") == 0;
+    int cancel = argc == 12 && strcmp(argv[1], "cancel-copy") == 0;
     int fill = argc == 12 && strcmp(argv[1], "fill-copy") == 0;
     int remove = argc == 16 && strcmp(argv[1], "remove-copy") == 0;
     int retire = argc == 16 && strcmp(argv[1], "retire-copy") == 0;
     int finish = argc == 16 && strcmp(argv[1], "finish-retirement") == 0;
     int clean = argc == 3 && strcmp(argv[1], "recovery-clean") == 0 && exact_hex(argv[2], 32);
-    int transfer = rename || copy || reserve || probe || fill || remove || retire || finish;
+    int transfer = cancel || rename || copy || reserve || probe || fill || remove || retire || finish;
     if (!prepare && !clean && !stamp && !transfer) return report("AQ1 ERROR UNSAFE");
     int from = prepare || clean ? -1 : location(argv[2], argv[3]);
     int to = transfer ? location(argv[4], argv[5]) : -1;
@@ -573,6 +640,8 @@ int main(int argc, char **argv) {
     if (prepare) return report(roots_unchanged(dirs) ? "AQ1 PREPARED" : "AQ1 ERROR CHANGED");
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return report("AQ1 ERROR FAILED");
     if (clean) return recovery_clean(dirs[1], argv[2]);
+    if (cancel) return from == 0 && to == 1 ? cancel_copy(dirs, argv[3], argv[5], argv + 6, argv[11])
+                                           : report("AQ1 ERROR UNSAFE");
     if (reserve || probe) return reserve_copy(dirs, from, argv[3], to, argv[5], argv + 6, probe);
     if (copy || fill) return copy_file(dirs, from, argv[3], to, argv[5], argv + 6, fill ? argv[11] : NULL);
     if (finish) return finish_retirement(dirs, from, argv[3], to, argv[5], argv + 6, argv + 11);

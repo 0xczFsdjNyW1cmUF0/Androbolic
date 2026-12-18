@@ -58,6 +58,34 @@ class Shell:
 
 
 class KernelResourceTests(unittest.TestCase):
+    def test_long_disk_path_cannot_leave_an_oversized_rollback(self):
+        device = Shell()
+        device.identity = ("s" * 24, "0" * 16, "device/" + "f" * 160)
+        device.resource = "/sys/devices/platform/" + ("a" * 42 + "/") * 9 + "b" * 22 + "/block/mmcblk1"
+        device.scheduler = "none bfq [mq-deadline] kyber"
+        with self.assertRaises(CheckupError):
+            kernel.prepare(device, "io-scheduler", "mmcblk1", "bfq")
+        self.assertEqual(device.scheduler, "none bfq [mq-deadline] kyber")
+
+    def test_resource_commands_fit_the_transport_in_both_directions(self):
+        from unittest.mock import patch, MagicMock
+        from androbolic import adb_tools
+
+        for action, selector, target in (("swappiness", "vm", 29), ("io-scheduler", "mmcblk1", "mq-deadline")):
+            with self.subTest(action=action):
+                device = Shell()
+                device.identity = ("s" * 24, "0" * 16, "device/" + "f" * 160)
+                plan = kernel.prepare(device, action, selector, target)
+                kernel.write(device, plan)
+                kernel.write(device, plan, restore=True)
+                for command in device.calls:
+                    socket = MagicMock()
+                    socket.recv.side_effect = [b"OKAY", (1).to_bytes(8, "little"), b"OKAY",
+                                               b"ok\n__androbolic_status__0\n", b""]
+                    with patch.object(adb_tools, "connect_local", return_value=(socket, None)), \
+                            patch.object(adb_tools, "check_serial"):
+                        self.assertEqual(adb_tools.pinned_shell("fixture", "1", command), "ok")
+
     def test_swappiness_captures_type_guard_readback_and_exact_rollback(self):
         device = Shell()
         plan = kernel.prepare(device, "swappiness", "vm", 29)

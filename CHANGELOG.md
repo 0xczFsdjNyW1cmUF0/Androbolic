@@ -2,7 +2,13 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
-## Unreleased
+## 0.1.0-beta.4
+
+- Bind single approvals to one use and the latest plan. Recheck Android roles, application UID and update time before changing optional apps. Allow reviewed archival after an independent enabled-state change.
+- Recover independent group steps after a package update or kernel reboot. Keep stale steps visible until explicit archival. Restore recorded animation scales even when power saving temporarily hides their effect.
+- Check both kernel commands against the ADB request limit and bind CPUFreq writes to the original boot. Reject restored measurements after an intervening operation.
+- Verify local backup publication, recheck Downloads after interrupted recovery and let the new helper cancel an identified partial quarantine copy. Firmware changes require explicit archival with a matching local backup.
+- Keep the original checkout and NDK for existing quarantine receipts. A new helper cannot replace a binary pinned by a previous release.
 
 - Timing reports require matching boot markers for a faster or slower result and compare the restored median with the original reference range.
 - Added a physical-device protocol for performance, compatibility and rollback checks.

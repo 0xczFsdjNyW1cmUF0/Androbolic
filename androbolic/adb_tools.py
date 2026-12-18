@@ -108,10 +108,20 @@ def receive_exact(sock, size, deadline):
     return data
 
 
-def request(sock, service, deadline):
+def service_payload(service):
     payload = service.encode("utf-8")
     if len(payload) > 4096:
         raise CheckupError("The ADB service request is too large.")
+    return payload
+
+
+def shell_service(args):
+    # exec: supports legacy devices and returns a raw stream without an exit code.
+    return f"exec:{shlex.join(args)} 2>/dev/null; printf '\\n{EXIT_MARKER}%s\\n' \"$?\""
+
+
+def request(sock, service, deadline):
+    payload = service_payload(service)
     sock.sendall(f"{len(payload):04x}".encode("ascii") + payload)
     return receive_exact(sock, 4, deadline) == b"OKAY"
 
@@ -153,9 +163,7 @@ def pinned_shell(serial, transport_id, args):
                 raise TransportError("The selected ADB transport changed during inspection.")
             check_serial(endpoint, transport_id, serial, deadline)
 
-            # exec: supports legacy devices and returns a raw stream without an exit code.
-            command = f"{shlex.join(args)} 2>/dev/null; printf '\\n{EXIT_MARKER}%s\\n' \"$?\""
-            if not request(sock, f"exec:{command}", deadline):
+            if not request(sock, shell_service(args), deadline):
                 raise CheckupError("ADB could not run the diagnostic read.")
             data = bytearray()
             while chunk := receive(sock, 65536, deadline):

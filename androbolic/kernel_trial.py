@@ -9,7 +9,7 @@ GOVERNORS = ("schedutil", "ondemand", "powersave")
 _POLICY = r"policy(?:0|[1-9][0-9]{0,3})"
 _TOKEN = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}"
 _RELEASE = r"[0-9]{1,5}\.[0-9]{1,5}[A-Za-z0-9._+~-]{0,116}"
-_FIELDS = ("kernel_release", "driver", "governor", "available_governors", "min_khz", "max_khz", "related_cpus")
+_FIELDS = ("kernel_release", "driver", "governor", "available_governors", "min_khz", "max_khz", "related_cpus", "boot_id")
 _REJECTED = "androbolic_kernel_precondition_failed"
 _COMPLETED = "androbolic_kernel_write_complete"
 
@@ -36,6 +36,7 @@ read_policy() {
     if [ "$2" = writable ]; then
         [ -w scaling_governor ] || return 1
     fi
+    boot="$(cat /proc/sys/kernel/random/boot_id)" &&
     release="$(uname -r)" &&
     driver="$(cat scaling_driver)" &&
     current="$(cat scaling_governor)" &&
@@ -51,7 +52,7 @@ read_policy() {
 """
 _READ = _POLICY_FUNCTION + r"""
 read_policy "$1" "$2" || exit 1
-printf '%s\000' "$release" "$driver" "$current" "$available" "$lower" "$upper" "$cpus"
+printf '%s\000' "$release" "$driver" "$current" "$available" "$lower" "$upper" "$cpus" "$boot"
 """
 _WRITE = _POLICY_FUNCTION + rf"""
 reject() {{ printf '%s' '{_REJECTED}'; exit 0; }}
@@ -62,7 +63,8 @@ reject() {{ printf '%s' '{_REJECTED}'; exit 0; }}
 read_policy "$4" writable || reject
 [ "$release" = "$5" ] && [ "$driver" = "$6" ] &&
 [ "$available" = "$7" ] && [ "$lower" = "$8" ] &&
-[ "$upper" = "$9" ] && [ "$cpus" = "${{10}}" ] && [ "$current" = "${{11}}" ] || reject
+[ "$upper" = "$9" ] && [ "$cpus" = "${{10}}" ] && [ "$current" = "${{11}}" ] &&
+[ "$boot" = "${{13}}" ] || reject
 printf '%s\n' "${{12}}" > scaling_governor || exit 1
 printf '%s' '{_COMPLETED}'
 """
@@ -74,13 +76,14 @@ def _read(device, policy, *, writable=False):
     data = device.shell("sh", "-c", _READ, "androbolic-kernel-read", policy,
                         "writable" if writable else "read-only")
     fields = data.split("\0") if isinstance(data, str) and len(data) <= 8192 else []
-    if len(fields) != 8 or fields[-1]:
+    if len(fields) != 9 or fields[-1]:
         raise CheckupError("CPUFreq policy did not return a complete record.")
-    release, driver, current, choices, lower, upper, cpus = fields[:-1]
+    release, driver, current, choices, lower, upper, cpus, boot = fields[:-1]
     governors = choices.split(" ")
     cpu_numbers = cpus.split(" ")
     if (
-        not re.fullmatch(_RELEASE, release) or not re.fullmatch(_TOKEN, driver)
+        not re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", boot)
+        or not re.fullmatch(_RELEASE, release) or not re.fullmatch(_TOKEN, driver)
         or not 1 <= len(governors) <= 32 or len(governors) != len(set(governors))
         or not all(re.fullmatch(_TOKEN, item) for item in governors) or current not in governors
         or not all(re.fullmatch(r"[1-9][0-9]{0,8}", freq) for freq in (lower, upper))
@@ -90,7 +93,7 @@ def _read(device, policy, *, writable=False):
     ):
         raise CheckupError("CPUFreq policy returned unsupported kernel or policy data.")
     return dict(zip(_FIELDS, (release, driver, current, governors, int(lower), int(upper),
-                             [int(cpu) for cpu in cpu_numbers])))
+                             [int(cpu) for cpu in cpu_numbers], boot)))
 
 
 def prepare(device, policy, governor):
@@ -112,7 +115,8 @@ def _expected(plan, *, applied):
 
 def matches(device, plan, *, applied):
     """Verify the same policy and governor without performing any write."""
-    return device.build == plan["build"] and _read(device, plan["policy"]) == _expected(plan, applied=applied)
+    return (device.build == plan["build"] and "boot_id" in plan
+            and _read(device, plan["policy"]) == _expected(plan, applied=applied))
 
 
 def archive_reason(device, plan):
@@ -120,6 +124,10 @@ def archive_reason(device, plan):
     state = _read(device, plan["policy"])
     if state["kernel_release"] != plan["kernel_release"]:
         return "kernel_changed"
+    if not plan.get("boot_id"):
+        return "boot_unbound"
+    if state["boot_id"] != plan["boot_id"]:
+        return "boot_changed"
     governor = state.pop("governor")
     if any(state[field] != plan[field] for field in state):
         return "policy_changed"
@@ -134,6 +142,8 @@ def write(device, plan, *, restore=False):
         device.require_supported()
         if device.build != plan["build"]:
             raise CheckupError("Firmware changed.")
+        if not plan.get("boot_id"):
+            raise CheckupError("The original boot cannot be verified.")
         expected = _expected(plan, applied=restore)
         state = _read(device, plan["policy"])
         if restore and state == _expected(plan, applied=False):
@@ -150,7 +160,7 @@ def write(device, plan, *, restore=False):
         "sh", "-c", _WRITE, "androbolic-kernel-write", *device.identity, policy,
         state["kernel_release"], state["driver"], " ".join(state["available_governors"]),
         str(state["min_khz"]), str(state["max_khz"]), " ".join(str(cpu) for cpu in state["related_cpus"]),
-        original, requested,
+        original, requested, state["boot_id"],
     )
     if result == _REJECTED:
         raise PreconditionChanged("CPUFreq policy changed or is no longer writable.")

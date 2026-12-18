@@ -30,6 +30,38 @@ class QuarantineDevice(Android):
 
 
 class QuarantineCliTests(unittest.TestCase):
+    def test_ota_requires_confirmed_archive_with_a_verified_backup(self):
+        device = QuarantineDevice()
+        name, content = "sample.bin", b"fixture file"
+        device.helper.fs.put(source_file(name), content)
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            backup = folder / "local-copy"
+            backup.write_bytes(content)
+            command = lambda *args: cli(device.adb, folder, *args)
+            choice = command("discover", "--wait", "0")["devices"][0]["id"]
+            options = ("--helper-sha256", device.helper_hash, "--backup", backup)
+            plan = command("quarantine-plan", choice, name, *options)
+            receipt = command("quarantine", choice, name, *options, "--confirm", plan["plan_id"])["receipt_id"]
+            archive = ("quarantine-archive", choice, receipt, "--backup", backup, "--confirm")
+            calls = list(device.helper.calls)
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                command(*archive, receipt)
+            device.build = "updated/device/build"
+            self.assertEqual(command("quarantine-status", choice)["recovery_blocked"], "build_changed")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                command(*archive, "0" * 32)
+            backup.write_bytes(b"wrong")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                command(*archive, receipt)
+            backup.write_bytes(content)
+            archived = command(*archive, receipt)
+            self.assertEqual(archived["status"], "archived")
+            self.assertFalse(archived["device_writes"])
+            self.assertEqual(command("quarantine-status", choice)["status"], "idle")
+            self.assertEqual(calls, device.helper.calls)
+            self.assertEqual(len(device.helper.fs.paths()), 1)
+
     def test_auto_setup_and_recovery_use_receipt_checksum_without_ndk(self):
         device = QuarantineDevice()
         name, content = "sample.bin", b"fixture file"

@@ -11,6 +11,7 @@ class FixtureDevice:
     def __init__(self):
         self.settings = ["5.10.100-test", "cpufreq-dt", "performance", "performance schedutil powersave ondemand",
                          "300000", "1800000", "0 1 2 3"]
+        self.boot = "12345678-0000-0000-0000-000000000001"
         self.writable = True
         self.writes = []
         self.reads = []
@@ -29,13 +30,13 @@ class FixtureDevice:
         if name == "androbolic-kernel-read":
             if not self.writable:
                 raise CheckupError("permissions")
-            return "\0".join(self.settings) + "\0"
+            return "\0".join([*self.settings, self.boot]) + "\0"
         if name != "androbolic-kernel-write":
             raise AssertionError(args)
-        identity, (policy, release, driver, governors, lower, upper, cpus, expected, target) = values[:3], values[3:]
+        identity, (policy, release, driver, governors, lower, upper, cpus, expected, target, boot) = values[:3], values[3:]
         assert identity == list(self.identity) and policy == "policy0"
         assert "am get-current-user" in script and ' > scaling_governor' in script
-        if self.reject or [release, driver, expected, governors, lower, upper, cpus] != self.settings:
+        if self.reject or boot != self.boot or [release, driver, expected, governors, lower, upper, cpus] != self.settings:
             return "androbolic_kernel_precondition_failed"
         self.writes.append((policy, expected, target))
         if self.apply_effect:
@@ -48,6 +49,16 @@ class FixtureDevice:
 class KernelTrialTests(unittest.TestCase):
     def setUp(self):
         self.device = FixtureDevice()
+
+    def test_reboot_invalidates_governor_even_if_the_policy_looks_identical(self):
+        plan = prepare(self.device, "policy0", "schedutil")
+        write(self.device, plan)
+        self.device.boot = "12345678-0000-0000-0000-000000000002"
+        with self.assertRaises(PreconditionChanged):
+            write(self.device, plan, restore=True)
+        self.assertFalse(matches(self.device, plan, applied=True))
+        self.assertEqual(archive_reason(self.device, plan), "boot_changed")
+        self.assertEqual(len(self.device.writes), 1)
 
     def test_round_trip_restores_original_governor_for_the_exact_policy(self):
         plan = prepare(self.device, "policy0", "schedutil")

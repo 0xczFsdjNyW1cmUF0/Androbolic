@@ -193,6 +193,54 @@ class QuarantineTests(unittest.TestCase):
         self.assertEqual(self.backend.read(destination), b"independent replacement")
         self.assertEqual(self.backend.read(self.source), b"original sample")
 
+    def test_retry_rechecks_downloads_after_finishing_retirement(self):
+        cut = []
+        self._resumable_backend(cut)
+        receipt = self.apply()["receipt_id"]
+        cut.append("retire")
+        self.assertEqual(self.workflow.rollback(receipt)["status"], "uncertain")
+        finish = self.backend.finish_retirement
+
+        def concurrent(*args):
+            finish(*args)
+            self.backend.put(self.source, b"independent replacement")
+
+        self.backend.finish_retirement = concurrent
+        self.assertEqual(self.workflow.rollback(receipt)["status"], "uncertain")
+        self.assertIsNotNone(self.workflow.active())
+        self.assertEqual(self.backend.read(self.source), b"independent replacement")
+
+    def test_rollback_cancels_only_its_partial_copy_without_more_space(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from errno import ENOSPC
+
+        self._resumable_backend([])
+        backend = self.backend
+        attempts = []
+
+        def no_space(source, destination, expected, inode):
+            attempts.append(inode)
+            part = backend.read(source)[:8]
+            backend._files[destination] = (replace(expected, inode=inode, size=len(part),
+                                                   sha256=sha256(part).hexdigest()), part)
+            raise OSError(ENOSPC, "disk full")
+
+        def cancel(source, destination, expected, inode):
+            self.assertEqual(backend.stamp(source), expected)
+            self.assertEqual(backend.stamp(destination).inode, inode)
+            self.assertEqual(backend.read(destination), backend.read(source)[:8])
+            del backend._files[destination]
+
+        backend.fill_copy = no_space
+        backend.cancel_copy = cancel
+        moved = self.apply()
+        self.assertEqual(moved["status"], "uncertain")
+        self.assertEqual(self.workflow.rollback(moved["receipt_id"])["status"], "restored")
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(backend.paths(), (self.source,))
+        self.assertEqual(backend.read(self.source), self.backup.read_bytes())
+
     def test_retry_clears_the_interrupted_retirement_before_closing_receipt(self):
         from androbolic.quarantine import Quarantine
 
