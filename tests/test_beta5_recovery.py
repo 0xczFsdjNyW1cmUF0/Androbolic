@@ -45,6 +45,21 @@ class RecoveryTests(unittest.TestCase):
             command(*args)
         self.assertEqual(failure.exception.code, 1)
 
+    def test_single_operation_invalidates_group_even_after_undo(self):
+        t = self.fixture(batches.DeviceBatchTests)
+        group = t.plan()
+        single = t.command("tune-plan", t.choice, "window-animation")
+        receipt = t.command("tune", t.choice, "window-animation", "--confirm", single["plan_id"])["receipt"]
+        t.command("rollback", t.choice, receipt)
+        self.rejected(t.apply, group)
+
+    def test_group_accepts_equivalent_original_scale_but_does_not_rewrite_it(self):
+        t = self.fixture(batches.DeviceBatchTests)
+        receipt = t.apply(t.plan())["receipt"]
+        t.android.scale = "1"
+        self.assertEqual(t.command("group-rollback", t.choice, receipt)["status"], "restored")
+        self.assertEqual(t.android.scale, "1")
+
     def test_external_change_does_not_restore_write_permission(self):
         t = self.fixture(batches.DeviceBatchTests)
         receipt = t.apply(t.plan())["receipt"]
@@ -140,6 +155,24 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(status["steps"][-1]["status"], "stale")
                 self.assertEqual(t.command("group-archive", t.choice, receipt, "--confirm", receipt)["status"],
                                  "archived")
+
+    def test_updated_factory_with_hidden_original_releases_animation(self):
+        t = self.factory()
+        receipt = t.apply(t.plan())["receipt"]
+        original = t.android.adb
+
+        def updated(*args, **kwargs):
+            result = original(*args, **kwargs)
+            if args[3:] == ("dumpsys", "package", batches.OEM_PACKAGE):
+                return (result.replace(t.android.code_path, "/data/app/updated")
+                        + "\nHidden system packages:\n" + result.split("Packages:")[-1])
+            return result
+
+        t.android.adb = updated
+        status = t.command("group-rollback", t.choice, receipt)
+        self.assertEqual(t.android.scale, "1.0")
+        self.assertEqual(status["steps"][-1]["reason"], "app_changed")
+        self.assertEqual(t.command("group-archive", t.choice, receipt, "--confirm", receipt)["status"], "archived")
 
     def test_replacing_reviewed_evidence_requires_a_new_plan(self):
         t = self.factory()

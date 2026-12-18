@@ -139,7 +139,16 @@ def stale_reason(device, step):
     if _firmware(device) != before["firmware"]:
         return None
     package = _package(step["id"])
-    stamp, state, _ = cleanup.app_state(device, package)
+    details = cleanup.package_details(device, package)
+    # An updated system app can have a second, hidden factory copy. Only
+    # classify the active package. Never use this reduced dump for a write.
+    active, hidden, _ = details.partition("\nHidden system packages:")
+    if hidden:
+        blocks = re.findall(r"^Packages:\s*\n", active, re.M)
+        names = re.findall(r"^[ \t]*Package \[([^\]]+)\] \(", active, re.M)
+        if len(blocks) != 1 or names != [package]:
+            return None
+    stamp, state, _ = cleanup.parse_app_state(active, device.user)
     if stamp != before["stamp"]:
         return "app_changed"
     if _dedicated_uid(device.shell, package) != before["uid"]:

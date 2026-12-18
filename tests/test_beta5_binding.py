@@ -71,13 +71,15 @@ class BindingTests(unittest.TestCase):
         t = self.t
         a = t.android
         original = a.adb
+        a.api = "34"
         epoch = 1767225600000
 
         def checkin(*args, **kwargs):
             if args[3:] == ("dumpsys", "package", "--checkin", PACKAGE):
-                return f"pkg,{PACKAGE},{a.app_uid},{a.version},{epoch},?\n"
+                return (f"pkg,{PACKAGE},{a.app_uid},{a.version},{epoch},?\n"
+                        "pkg-usr,0,IbsuSlia,0,?,1767225500000\n")
             if args[3:5] == ("sh", "-c"):
-                assert args[-2] == f"ms:{epoch}" and "--checkin" in args[5]
+                assert args[-2] == f"ms:u:{epoch},1767225500000" and "--checkin" in args[5]
                 args = (*args[:-2], a.updated, args[-1])
             return original(*args, **kwargs)
 
@@ -89,6 +91,22 @@ class BindingTests(unittest.TestCase):
             t.call("rollback", receipt)
         epoch -= 1
         self.assertEqual(t.call("rollback", receipt)["status"], "restored")
+
+    def test_legacy_android_checkin_binds_update_and_install_time(self):
+        a = self.t.android
+        original = a.adb
+        update = 1767225600000
+
+        def checkin(*args, **kwargs):
+            if args[3:] == ("dumpsys", "package", "--checkin", PACKAGE):
+                return f"pkg,{PACKAGE},{a.app_uid},{a.version},1767225500000,{update},?\n"
+            return original(*args, **kwargs)
+
+        device = cleanup.Device(checkin, (a.port, a.transport))
+        device.api = 30
+        plan = cleanup.prepare(device, PACKAGE)
+        update += 1
+        self.assertFalse(cleanup.same_installation(device, plan, cleanup.package_details(device, PACKAGE)))
 
     def test_ignore_only_volatile_role_metadata(self):
         a = self.t.android

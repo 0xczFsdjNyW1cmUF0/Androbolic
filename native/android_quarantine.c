@@ -330,8 +330,25 @@ static int reserve_copy(const int dirs[2], int from, const char *source, int to,
     if (output < 0) return report(errno == EEXIST ? "AQ1 ERROR COLLISION" : "AQ1 ERROR FAILED");
     char marker[RESERVATION_SIZE];
     size_t length = reservation_marker(marker, from, source, destination);
-    int ready = (probe || write_all(output, (const unsigned char *)marker, length)) &&
-                fstat(output, &file) == 0 && is_reservation(output, &file, from, source, destination) &&
+    /* A full volume can stop even the first marker write. Only the creator
+     * has an O_EXCL descriptor. Verify its exact short write before clearing
+     * our prefix and returning the inode for the normal resume/cancel path.
+     * A later probe must never claim an empty or partially marked file. */
+    int empty = 0;
+    if (!probe) {
+        ssize_t sent;
+        do { sent = write(output, marker, length); } while (sent < 0 && errno == EINTR);
+        if (sent < 0 && (errno == ENOSPC || errno == EDQUOT || errno == EFBIG)) sent = 0;
+        if (sent >= 0 && (size_t)sent < length) {
+            char prefix[RESERVATION_SIZE];
+            empty = fstat(output, &file) == 0 && S_ISREG(file.st_mode) && file.st_size == sent &&
+                    pread(output, prefix, (size_t)sent, 0) == sent && !memcmp(marker, prefix, (size_t)sent) &&
+                    named_unchanged(dirs[to], destination, &file) && named_unchanged(dirs[from], source, &before) &&
+                    roots_unchanged(dirs) && (sent == 0 || ftruncate(output, 0) == 0);
+        }
+    }
+    int ready = fstat(output, &file) == 0 &&
+                ((empty && file.st_size == 0) || is_reservation(output, &file, from, source, destination)) &&
                 (probe || (fsync(output) == 0 && fsync(dirs[to]) == 0)) &&
                 named_unchanged(dirs[to], destination, &file) &&
                 named_unchanged(dirs[from], source, &before) && roots_unchanged(dirs);

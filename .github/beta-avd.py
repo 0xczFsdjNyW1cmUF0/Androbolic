@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+from tempfile import TemporaryDirectory
 
 PACKAGE = "org.androbolic.acceptance"
 SERIAL = "emulator-5554"
@@ -213,7 +214,7 @@ def quarantine(choice, lab):
     ndk = str(Path(os.environ["ANDROID_HOME"]) / "ndk/27.3.13750724")
     shell("mkdir", "-p", DOWNLOAD)
     invoke("adb", "-s", SERIAL, "push", str(file), source)
-    assert shell("sha256sum", source).stdout.split()[0] == expected
+    assert digest(source) == expected
     helper_pattern = "find /data/local/tmp -maxdepth 1 -type f -name 'androbolic-quarantine-*'"
     assert not shell(helper_pattern).stdout.strip(), "fixture must start without a quarantine helper"
     copied = cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
@@ -242,7 +243,7 @@ def quarantine(choice, lab):
     finally:
         restored = cli("quarantine-rollback", choice, receipt)
     assert restored["status"] == "restored"
-    assert shell("sha256sum", source).stdout.split()[0] == expected
+    assert digest(source) == expected
     assert shell("test", "-e", destination, check=False).returncode == 1
     assert cli("quarantine-status", choice)["status"] == "idle"
     print("PASS quarantine: built-in backup, automatic verified helper, move and exact SHA-256 after rollback.")
@@ -326,6 +327,11 @@ def absent(path):
 
 
 def digest(path):
+    if int(os.environ["ANDROID_API"]) == 25:
+        with TemporaryDirectory() as work:
+            copy = Path(work) / "independent-copy"
+            invoke("adb", "-s", SERIAL, "pull", path, str(copy))
+            return hashlib.sha256(copy.read_bytes()).hexdigest()
     return shell("sha256sum", path).stdout.split()[0]
 
 

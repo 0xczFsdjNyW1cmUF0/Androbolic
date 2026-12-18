@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 from contextlib import contextmanager
-from .batch_journal import active_on
+from .batch_journal import active_on, invalidate_approval
 from pathlib import Path
 from uuid import uuid4
 
@@ -80,7 +80,14 @@ _INSTALL_AND_ROLES = r"""
 uid="$(printf '%s\n' "$details" | sed -nE 's/^[[:blank:]]*(userId|appId)=([0-9]+)([[:blank:]].*)?$/\2/p')" || reject
 updated="$(printf '%s\n' "$details" | sed -nE 's/^[[:blank:]]*lastUpdateTime=(.*)$/\1/p')" || reject
 case "$install_time" in
-    ms:*) updated="$(dumpsys package --checkin "$5" | grep -F "pkg,$5,$uid," | cut -d, -f5 | sed 's/^/ms:/')" ;;
+    ms:*)
+        checkin="$(dumpsys package --checkin "$5")" || reject
+        row="$(printf '%s\n' "$checkin" | grep -F "pkg,$5,$uid,$6,")" || reject
+        case "$install_time" in
+            ms:u:*) installed="$(printf '%s\n' "$checkin" | grep '^pkg-usr,0,' | cut -d, -f6)"
+                    updated="ms:u:$(echo "$row" | cut -d, -f5),$installed" ;;
+            *) updated="ms:$(echo "$row" | cut -d, -f5,6)" ;;
+        esac ;;
 esac
 [ "$uid" = "$install_uid" ] && [ "$updated" = "$install_time" ] || reject
 """
@@ -184,6 +191,7 @@ class Device:
         self.require_supported()
         guard = (GUARDED_CHANGE.replace("--user 0", f"--user {self.user}")
                  .replace("User 0:", f"User {self.user}:")
+                 .replace("pkg-usr,0,", f"pkg-usr,{self.user},")
                  .replace('get-current-user)" = 0', f'get-current-user)" = {self.user}'))
         response = self.shell("sh", "-c", guard, "androbolic", *self.identity,
                               action, package, *stamp, str(expected), *installation,
@@ -234,10 +242,23 @@ def installation_stamp(device, package, details, *, legacy=False):
             raw = ""
         rows = [line.split(",") for line in raw.splitlines() if line.startswith(f"pkg,{package},")]
         if rows:
-            if (len(rows) != 1 or len(rows[0]) < 5 or rows[0][2] != ids[0]
-                    or not re.fullmatch(r"[1-9][0-9]{10,15}", rows[0][4])):
-                raise CheckupError("Could not verify the package installation timestamp.")
-            return [ids[0], "ms:" + rows[0][4]]
+            error = "Could not verify the package installation timestamps."
+            if len(rows) != 1 or len(rows[0]) < 6 or rows[0][2] != ids[0]:
+                raise CheckupError(error)
+            # Through Android 12L, pkg carries firstInstallTime,lastUpdateTime.
+            # From Android 13 the install time belongs to the individual user.
+            prefix = "ms:"
+            values = rows[0][4:6]
+            if device.api >= 33:
+                users = [line.split(",") for line in raw.splitlines()
+                         if line.startswith(f"pkg-usr,{device.user},")]
+                if len(users) != 1 or len(users[0]) < 6:
+                    raise CheckupError(error)
+                prefix = "ms:u:"
+                values[1] = users[0][5]
+            if not all(re.fullmatch(r"[1-9][0-9]{10,15}", value) for value in values):
+                raise CheckupError(error)
+            return [ids[0], prefix + ",".join(values)]
     return [ids[0], times[0]]
 
 
@@ -405,6 +426,7 @@ def record_change(db, device_key, receipt):
     # historical evidence, even when a later experiment makes it incomparable.
     db.execute("REPLACE INTO latest_change VALUES (?, ?)", (device_key, receipt))
     db.execute("DELETE FROM single_approval WHERE device=?", (device_key,))
+    invalidate_approval(db, device_key)
 
 
 def require_latest_change(db, device_key, receipt):
@@ -506,11 +528,12 @@ def window_scale_matches(device, setting, expected, *, require_enabled=True):
             and (not require_enabled or disabled == "false") and float(scale) == float(expected))
 
 
-def verify_animation(device, setting, expected, *, require_enabled):
+def verify_animation(device, setting, expected, *, require_enabled, original=False):
     for attempt in range(4):
         if attempt:
             time.sleep(0.25)
-        if (debloat.animation_value(device.shell, setting) == expected
+        value = debloat.animation_value(device.shell, setting)
+        if ((value == expected or (original and value is not None and float(value) == float(expected)))
                 and window_scale_matches(device, setting, expected, require_enabled=require_enabled)):
             return True
     return False
@@ -572,7 +595,7 @@ def restore_app(device, plan, *, allow_disabled_restore=True):
             raise CheckupError("The cleanup outcome was unverified. Confirm that nobody changed the app independently "
                                "before using --confirm-uncertain.")
         device.change({0: "default-state", 1: "enable"}[original], package, version, current,
-                      installation_stamp(device, package, details))
+                      plan.get("installation") or installation_stamp(device, package, details))
         if not change_matches(device, plan, applied=False):
             raise CheckupError("Android did not restore the app's original enabled state.")
     if package not in inventory(device, "-e"):
@@ -694,7 +717,8 @@ def change_matches(device, plan, applied, *, recovering=False):
         )
     if "setting" in plan:
         expected = plan["value"] if applied else plan["previous"]
-        return verify_animation(device, plan["setting"], expected, require_enabled=applied and not recovering)
+        return verify_animation(device, plan["setting"], expected, require_enabled=applied and not recovering,
+                                original=not applied)
     expected = 3 if applied else plan["previous"]
     version, current, details = app_state(device, plan["package"])
     return (version, current) == (plan["version"], expected) and same_installation(device, plan, details)

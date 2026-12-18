@@ -30,14 +30,15 @@ FILE_STAMP = OPEN_FILE + (
     'stamp="$(stat -Lc "%i %Y %s" /proc/self/fd/0 <&3)" || exit 1\n'
     'set -- "$@" $stamp\n'
     '[ "$#" = 4 ] && [ "$4" -le 268435456 ] || exit 1\n'
-    'digest="$(sha256sum <&3)" || exit 1\n'
+    'if command -v sha256sum >/dev/null; then digest="$(sha256sum <&3)" || exit 1; else digest=local; fi\n'
     '[ "$(stat -Lc "%i %Y %s" /proc/self/fd/0 <&3)" = "$stamp" ] && '
     '[ "$(stat -c "%i %Y %s" "$file")" = "$stamp" ] && '
     '[ "$file" -ef /proc/self/fd/3 ] && [ ! -L "$file" ] || exit 1\n'
     'printf "%s %s\\n" "$stamp" "${digest%% *}"'
 )
 READ_BLOCK = OPEN_FILE + (
-    'dd bs=1048576 skip="$2" count=1 <&3 2>/dev/null | base64'
+    'if command -v base64 >/dev/null; then dd bs=1048576 skip="$2" count=1 <&3 2>/dev/null | base64; '
+    'else printf "hex:"; dd bs=1048576 skip="$2" count=1 <&3 2>/dev/null | od -An -v -tx1; fi'
 )
 
 
@@ -47,24 +48,44 @@ def source_file(name):
     return f"{DOWNLOADS}/{name}"
 
 
-def file_stamp(shell, source):
+def _metadata(shell, source):
     data = shell("sh", "-c", FILE_STAMP, "androbolic-storage-stamp", source)
-    m = re.fullmatch(r"([0-9]{1,20}) (-?[0-9]{1,20}) ([0-9]{1,12}) ([a-f0-9]{64})", data.strip())
+    m = re.fullmatch(r"([0-9]{1,20}) (-?[0-9]{1,20}) ([0-9]{1,12}) ([a-f0-9]{64}|local)", data.strip())
     if m is None or int(m[3]) > MAX_BACKUP_BYTES:
         raise CheckupError("Could not verify a regular Downloads file within the 256 MiB backup limit.")
     return int(m[1]), int(m[2]), int(m[3]), m[4]
 
 
+def _blocks(shell, source, size):
+    for offset in range(0, size, MIB):
+        reply = shell("sh", "-c", READ_BLOCK, "androbolic-storage-read", source, str(offset // MIB))
+        try:
+            block = (bytes.fromhex(reply[4:]) if reply.startswith("hex:") else
+                     base64.b64decode("".join(reply.split()), validate=True))
+        except (ValueError, binascii.Error) as error:
+            raise CheckupError("Android returned an invalid file block.") from error
+        if len(block) != min(size - offset, MIB):
+            raise CheckupError("Android returned an incomplete file block.")
+        yield block
+
+
+def file_stamp(shell, source):
+    snapshot = _metadata(shell, source)
+    if snapshot[3] != "local":
+        return snapshot
+    # Some Nougat images lack sha256sum. Independently hash the source
+    # before and after the actual transfer, checking the same file each time.
+    digest = hashlib.sha256()
+    for block in _blocks(shell, source, snapshot[2]):
+        digest.update(block)
+    if _metadata(shell, source) != snapshot:
+        raise CheckupError("The Android file changed during verification.")
+    return (*snapshot[:3], digest.hexdigest())
+
+
 def stream_file(shell, source, output, size):
     with output.open("r+b") as dest:
-        for offset in range(0, size, MIB):
-            reply = shell("sh", "-c", READ_BLOCK, "androbolic-storage-read", source, str(offset // MIB))
-            try:
-                block = base64.b64decode("".join(reply.split()), validate=True)
-            except (ValueError, binascii.Error) as error:
-                raise CheckupError("Android returned an invalid file block.") from error
-            if len(block) != min(size - offset, MIB):
-                raise CheckupError("Android returned an incomplete file block.")
+        for block in _blocks(shell, source, size):
             dest.write(block)
 
 

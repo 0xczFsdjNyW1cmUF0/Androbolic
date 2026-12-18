@@ -40,6 +40,11 @@ def _equal(left, right):
     return _encoded(left) == _encoded(right)
 
 
+def invalidate_approval(db, identity):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='group_approval'").fetchone():
+        db.execute("DELETE FROM group_approval WHERE target=?", (_encoded(identity),))
+
+
 def active_on(db, identity):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").fetchone():
         return None
