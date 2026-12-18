@@ -26,7 +26,8 @@ public final class Pressure extends Activity {
     public static final class Load extends Service {
         private volatile boolean active;
         private volatile long check;
-        private MemoryFile pages;
+        // A 32-bit process may not have one contiguous address range for the whole load.
+        private final java.util.List<MemoryFile> chunks = new java.util.ArrayList<>();
 
         @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -54,9 +55,11 @@ public final class Pressure extends Activity {
             try {
                 byte[] block = new byte[65536];
                 Random random = new Random(45);
-                if (mb > 0) {
-                    pages = new MemoryFile("load", mb << 20);
-                    for (int i = 0; active && i < mb * 16; ++i) {
+                for (int left = mb; active && left > 0; left -= 16) {
+                    int size = Math.min(16, left);
+                    MemoryFile pages = new MemoryFile("load", size << 20);
+                    chunks.add(pages);
+                    for (int i = 0; active && i < size * 16; ++i) {
                         random.nextBytes(block);
                         pages.writeBytes(block, 0, i * block.length, block.length);
                     }
@@ -79,7 +82,7 @@ public final class Pressure extends Activity {
                 Log.e("LabLoad", "Allocation failed");
             } finally {
                 active = false;
-                if (pages != null) pages.close();
+                for (MemoryFile pages : chunks) pages.close();
                 stopSelf();
             }
         }

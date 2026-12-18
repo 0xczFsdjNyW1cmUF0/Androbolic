@@ -258,3 +258,23 @@ class PressureTests(unittest.TestCase):
         with patch("builtins.print"):
             self.assertEqual(probe.preflight(), ["files"])
         self.assertEqual(events, ["settings", "files", "files"])
+
+    def test_worker_readiness_uses_heartbeat_not_a_finished_activity_draw(self):
+        probe = object.__new__(lab.Trial)
+        probe.guard = lambda: None
+        probe.mb = 500
+        calls = []
+        def read(*args):
+            calls.append(args)
+            if args[0] == "am":
+                return "Starting"
+            return probe.token + " 42 500 1000 500"
+        probe.read = read
+        pids = iter([None, "42"])
+        probe.pid = lambda pkg: next(pids)
+        with patch.object(lab.time, "sleep"):
+            probe.start_worker()
+        self.assertNotIn("-W", calls[0])
+        self.assertIn(lab.PACKAGE + "/.Pressure", calls[0])
+        self.assertEqual(probe.worker, "42")
+        self.assertEqual(calls[-1][0], "logcat")

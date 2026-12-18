@@ -244,7 +244,9 @@ class Trial:
         if self.pid(PACKAGE):
             raise ValueError("load already active")
         self.token = uuid4().hex
-        self.read("am", "start", "-W", "-n", PACKAGE + "/.Pressure", "--es", "run", self.token,
+        # This trampoline finishes without drawing. Wait for the worker's
+        # matching run marker, not a window that Nougat may never draw.
+        self.read("am", "start", "-n", PACKAGE + "/.Pressure", "--es", "run", self.token,
                   "--ei", "mb", str(self.mb), "--ez", "cpu", "true")
         for _ in range(45):
             time.sleep(1)
