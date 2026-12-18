@@ -28,6 +28,10 @@ The Windows run of `python -B -m unittest discover -s tests` with Git sh availab
 
 On API 10 the local AVD passed inspection, memory diagnosis, early cleanup rejection and the shell guard. A single flagged launch succeeded, but the control series timed out inside Android and returned Home. Do not count it as a valid timing series. Only a disposable guest launch gets a longer ADB deadline. No pending recovery remained on the three local guests.
 
+## Focused application trials
+
+The `[app-trials]` branch push selects API 10, 21 and 36 only. Each guest runs the system trial and a separate [catalog benchmark](../catalog-trial.ru.md). The latter uses a private indexed copy, checks the output against a host reference, and measures launch, content draw and subsequent queries independently. A real API 10 emulator on Windows verified APK installation, an equal result checksum before, during and after indexing, exact restoration of the source hash, zero extra bytes and uninstallation. WHPX reported launch timeouts, so the local rehearsal is functional evidence only.
+
 ## Physical acceptance
 
 Follow the [physical-device protocol](../hardware-acceptance.md) on an older device before a stable release. Verify foreground profile selection, protected functions, same-device timings and rollback after reconnect and power cycling. No physical speed improvement or OEM profile has been validated for this candidate.

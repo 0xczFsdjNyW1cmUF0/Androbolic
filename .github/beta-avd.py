@@ -551,10 +551,43 @@ def interruptions(choice, avd, lab):
     return choice
 
 
+def catalog(avd, lab, api):
+    import catalog_trial
+
+    assert api in (10, 21, 36)
+    assert avd == ("androbolic-group-ci" if api == 36 else "androbolic-legacy-ci")
+    assert shell("getprop", "ro.kernel.qemu").stdout.strip() == "1"
+    assert shell("getprop", "ro.build.version.sdk").stdout.strip() == str(api)
+    manifest = json.loads((lab / "manifest.json").read_text(encoding="utf-8"))
+    package = catalog_trial.PACKAGE
+    boot = shell("cat", "/proc/sys/kernel/random/boot_id").stdout.strip()
+    assert re.fullmatch("[0-9a-f-]{36}", boot)
+
+    def guard():
+        assert invoke("adb", "-s", SERIAL, "emu", "avd", "name").stdout.splitlines()[0] == avd
+        assert shell("getprop", "ro.build.version.sdk").stdout.strip() == str(api)
+        assert shell("cat", "/proc/sys/kernel/random/boot_id").stdout.strip() == boot
+
+    def installed():
+        return catalog_trial.installed(shell("pm", "list", "packages").stdout)
+
+    def install():
+        guard()
+        invoke("adb", "-s", SERIAL, "install", "--no-incremental", "--no-streaming", str(lab / "catalog.apk"))
+
+    def remove():
+        invoke("adb", "-s", SERIAL, "uninstall", package)
+
+    with catalog_trial.fixture(guard, installed, install, remove):
+        catalog_trial.run(shell, api, manifest, guard)
+    print("PASS temporary catalog uninstalled")
+
+
 def main():
     mode, avd, scratch = sys.argv[1:]
     lab = Path(scratch)
-    assert not list(lab.iterdir())
+    if mode != "catalog":
+        assert not list(lab.iterdir())
     revision = os.environ["EXPECTED_SHA"]
     assert re.fullmatch(r"[a-f0-9]{40}", revision)
     assert invoke("git", "rev-parse", "HEAD").stdout.strip() == revision
@@ -564,6 +597,9 @@ def main():
     assert version == "Androbolic " + Path("VERSION").read_text(encoding="utf-8").strip()
     print("Verified checkout:", revision, version)
     assert invoke("adb", "-s", SERIAL, "emu", "avd", "name").stdout.splitlines()[0] == avd
+    if mode == "catalog":
+        catalog(avd, lab, int(os.environ["ANDROID_API"]))
+        return
     assert avd == f"androbolic-{mode}-ci"
     choice = choose()
     api = int(os.environ["ANDROID_API"])

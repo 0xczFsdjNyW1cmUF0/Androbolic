@@ -56,6 +56,10 @@ The local library scans up to 256 top-level directory entries. Keep a single [re
 
 ## Legacy emulator experiment
 
+The [offline catalog benchmark](../.github/catalog_trial.py) runs separately from Settings on disposable API 10, 21 and 36 guests. It compares the same 96 rows from 12 queries over 65,536 generated records across two baseline, indexed and restored cycles. The index lives in a temporary private copy of the test app's database. The harness verifies the original file hash and checks for leftover copy files and journals. It does not modify any other app's data.
+
+Read ActivityManager launch time (ms), time from onCreate to the first content draw (µs) and the next six queries (µs) separately. API 10 reopens the activity. API 21 and 36 require a fresh process. For a repeatable result, both sets of five indexed observations must be faster than every corresponding baseline and restored sample, with each restored median inside its initial range. A system launch timeout fails the job even when the app returns valid internal timings.
+
 Use a dedicated local androbolic-legacy-* AVD on API 9–23 with an authenticated console and a verifiable boot marker. Select it from the latest discover output. Preview the forced Settings restarts before approval. Each phase has one warm-up and five timed launches. On API 17–23 an explicit window scale above 0.5 confirmed by Settings and WindowManager enables a reversible trial at 0.5. Otherwise the no-animation flag applies to individual launches only.
 
 ~~~text

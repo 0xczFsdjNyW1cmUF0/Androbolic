@@ -34,7 +34,7 @@ if (( ANDROID_API < 24 )); then image="system-images;android-$ANDROID_API;defaul
 if (( ANDROID_API == 10 )); then image="system-images;android-10;google_apis;x86"; fi
 if (( ANDROID_API == 37 )); then image="system-images;android-37.0;default;$abi"; fi
 packages=( 'emulator' "$image" )
-if [[ "$ACCEPTANCE_MODE" != legacy && "$ACCEPTANCE_MODE" != inspect ]]; then
+if [[ "${CATALOG_TRIAL:-no}" == yes || ( "$ACCEPTANCE_MODE" != legacy && "$ACCEPTANCE_MODE" != inspect ) ]]; then
   packages+=( 'platforms;android-34' 'build-tools;34.0.0' )
 fi
 if [[ "$ACCEPTANCE_MODE" == maintenance || "$ACCEPTANCE_MODE" == combined ]]; then
@@ -107,9 +107,20 @@ done
 [[ "$(adb -s "$serial" emu avd name | sed -n '1{s/\r//;p;}')" == "$avd" ]]
 echo "Boot complete: API $ANDROID_API, working PackageManager, expected disposable AVD."
 
-if [[ "$ACCEPTANCE_MODE" == legacy || "$ACCEPTANCE_MODE" == inspect ]]; then
+acceptance() {
+  local primary=0 catalog=0
   mkdir "$lab/scratch"
-  python3 -B -u "$harness" "$ACCEPTANCE_MODE" "$avd" "$lab/scratch"
+  python3 -B -u "$harness" "$ACCEPTANCE_MODE" "$avd" "$lab/scratch" || primary=$?
+  if [[ "${CATALOG_TRIAL:-no}" == yes ]]; then
+    # Distinct package and files. A failed stage never becomes a passing job.
+    bash .github/catalog-avd.sh "$lab" "$avd" || catalog=$?
+    echo "Acceptance exit codes: system=$primary catalog=$catalog"
+  fi
+  (( primary == 0 && catalog == 0 ))
+}
+
+if [[ "$ACCEPTANCE_MODE" == legacy || "$ACCEPTANCE_MODE" == inspect ]]; then
+  acceptance
   exit
 fi
 
@@ -187,6 +198,5 @@ openssl pkcs8 -topk8 -nocrypt -in key.pem -outform DER -out key.pk8
 "$bt/apksigner" verify fixture.apk
 timeout 90 adb -s "$serial" install --no-incremental --no-streaming fixture.apk
 
-mkdir "$lab/scratch"
 cd "$repo"
-python3 -B -u "$harness" "$ACCEPTANCE_MODE" "$avd" "$lab/scratch"
+acceptance
