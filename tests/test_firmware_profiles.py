@@ -45,6 +45,27 @@ def reviewed_profile():
 
 
 class FirmwareProfileTests(unittest.TestCase):
+    def test_library_needs_one_exact_match_and_cannot_grant_writes(self):
+        from androbolic import firmware_profiles
+        with tempfile.TemporaryDirectory() as work:
+            library = Path(work)
+            for name in ("first", "second"):
+                (library / (name + ".json")).write_text(json.dumps(reviewed_profile()), encoding="utf-8")
+                report = firmware_profiles.evaluate_library(library, IDENTITY, PACKAGE, ("media",))
+                self.assertFalse(report["write_authorized"])
+                if name == "first":
+                    self.assertEqual(report["status"], "evidence_matched")
+                    self.assertNotIn(PACKAGE, str(report))
+                else:
+                    self.assertEqual(report["reason"], "multiple_matching_profiles")
+            unmatched = firmware_profiles.evaluate_library(library, {**IDENTITY, "sdk": 12}, PACKAGE)
+            self.assertEqual(unmatched["status"], "review_only")
+            failure = reviewed_profile()
+            failure["trial"]["functions"]["media"]["after"] = "fails"
+            (library / "second.json").write_text(json.dumps(failure), encoding="utf-8")
+            conflict = firmware_profiles.evaluate_library(library, IDENTITY, PACKAGE, ("media",))
+            self.assertEqual(conflict["status"], "review_only")
+
     def evaluate(self, profile=None, *, identity=IDENTITY, package=PACKAGE, required=("media",)):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "profile.json"

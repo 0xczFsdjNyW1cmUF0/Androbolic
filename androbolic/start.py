@@ -23,6 +23,7 @@ from uuid import uuid4
 
 from . import batch
 from . import cleanup
+from . import reuse
 from .features import SYMPTOMS
 from .kernel_trial import GOVERNORS
 from .storage_inventory import MAX_LIMIT, MAX_MINIMUM_MIB
@@ -356,8 +357,9 @@ def connect_choice(adb, choice, request_code=read_pairing_code, wait=25, *, read
     return connect(adb, selected, request_code, wait)
 
 
-def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25):
-    return batch.inspect(adb, connect_choice(adb, choice, request_code, wait))
+def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25, *, purpose=None, device_type=None):
+    return batch.inspect(adb, connect_choice(adb, choice, request_code, wait),
+                         purpose=purpose, device_type=device_type)
 
 
 def main():
@@ -370,6 +372,7 @@ def main():
                       help="time to keep scanning for USB and Wi-Fi devices (default: 8)")
     inspect = commands.add_parser("inspect", help="connect to the chosen device and run read-only diagnostics")
     inspect.add_argument("choice", help="the ID returned by discover")
+    reuse.arguments(inspect)
     diagnosis = commands.add_parser("performance", help="read performance signals on the selected Android")
     diagnosis.add_argument("choice", help="the ID returned by discover")
     diagnosis.add_argument("--symptom", choices=SYMPTOMS)
@@ -441,7 +444,9 @@ def main():
     firmware_review = commands.add_parser("firmware-review", help="match reviewed package evidence to this firmware")
     firmware_review.add_argument("choice", help="the ID returned by discover")
     firmware_review.add_argument("package")
-    firmware_review.add_argument("--profile", type=Path, help="a local evidence record")
+    evidence = firmware_review.add_mutually_exclusive_group()
+    evidence.add_argument("--profile", type=Path, help="a local evidence record")
+    evidence.add_argument("--library", type=Path, help="a local directory of reviewed firmware records")
     firmware_review.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
     tune_plan = commands.add_parser("tune-plan", help="plan a reversible system setting trial")
     tune = commands.add_parser("tune", help="apply an owner-approved system setting trial")
@@ -530,6 +535,15 @@ def main():
     report.add_argument("--include-device-profile", action="store_true",
                         help="include the recorded model, Android API and build in the report")
     commands.add_parser("demo", help="show a synthetic cleanup, functional failure and rollback without ADB")
+    for action in ("plan", "run", "status", "rollback"):
+        avd = commands.add_parser("avd-" + action, help="legacy launch experiment on a disposable emulator")
+        avd.add_argument("choice", help="the ID returned by discover")
+        avd.add_argument("avd", help="dedicated local androbolic-legacy-* emulator")
+        if action in ("run", "rollback"):
+            avd.add_argument("--confirm", required=True, help="fresh plan ID or active rollback receipt")
+        if action == "rollback":
+            avd.add_argument("--confirm-uncertain", action="store_true",
+                             help="confirm no independent change followed the lost response")
     from .lab import SCENARIOS
 
     lab = commands.add_parser("lab", help="rehearse a complete synthetic maintenance batch and rollback")
@@ -560,7 +574,13 @@ def main():
         choice = latest_choice(directory, args.choice) if hasattr(args, "choice") else None
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
         if args.command == "inspect":
-            result = inspect_choice(adb, choice)
+            result = inspect_choice(adb, choice, purpose=args.purpose, device_type=args.device_type)
+        elif args.command.startswith("avd-"):
+            from .avd_benchmark import run as benchmark
+
+            target = connect_choice(adb, choice, ready_only=True)
+            result = benchmark(adb, target, args.avd, directory, args.command[4:], getattr(args, "confirm", None),
+                               confirm_uncertain=getattr(args, "confirm_uncertain", False))
         elif args.command in ("art-assess", "art-plan", "art-apply", "art-status", "art-rollback"):
             from . import art_trial
 
@@ -630,7 +650,7 @@ def main():
 
                     result = profile(shell, int(api), args.package)
                 else:
-                    from .firmware_profiles import evaluate_profile
+                    from .firmware_profiles import evaluate_library, evaluate_profile
 
                     identity = {
                         "manufacturer": shell("getprop", "ro.product.manufacturer"),
@@ -639,7 +659,10 @@ def main():
                         "sdk": int(api),
                         "kernel": shell("uname", "-r"),
                     }
-                    result = evaluate_profile(args.profile, identity, args.package, args.keep_function)
+                    if args.library:
+                        result = evaluate_library(args.library, identity, args.package, args.keep_function)
+                    else:
+                        result = evaluate_profile(args.profile, identity, args.package, args.keep_function)
         elif args.command in ("cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt",
                               "tune-plan", "tune", "background-plan", "background", "governor-plan", "governor",
                               "dns-plan", "dns", "resource-plan", "resource", "freezer-plan", "freezer"):

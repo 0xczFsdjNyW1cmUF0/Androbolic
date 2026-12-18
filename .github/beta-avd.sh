@@ -22,18 +22,25 @@ with open('/dev/kvm','r+b',buffering=0) as kvm:
     print('KVM API 12 and KVM_CREATE_VM passed',flush=True)
 PY
 
-case "$ANDROID_API" in 25|28|30|34) ;; *) exit 2 ;; esac
+case "$ANDROID_API" in 10|15|19|21|23|25|28|30|34|36|37) ;; *) exit 2 ;; esac
 abi=x86_64
 profile=pixel_6
-if [[ "$ANDROID_API" == 25 ]]; then
+if (( ANDROID_API <= 25 )); then
   abi=x86
   profile=Nexus\ 5
 fi
 image="system-images;android-$ANDROID_API;google_apis;$abi"
-packages=( 'emulator' "$image" 'platforms;android-34' 'build-tools;34.0.0' )
-if [[ "$ACCEPTANCE_MODE" == maintenance ]]; then packages+=( 'ndk;27.3.13750724' ); fi
+if (( ANDROID_API < 24 )); then image="system-images;android-$ANDROID_API;default;$abi"; fi
+if (( ANDROID_API == 37 )); then image="system-images;android-37.0;default;$abi"; fi
+packages=( 'emulator' "$image" )
+if [[ "$ACCEPTANCE_MODE" != legacy && "$ACCEPTANCE_MODE" != inspect ]]; then
+  packages+=( 'platforms;android-34' 'build-tools;34.0.0' )
+fi
+if [[ "$ACCEPTANCE_MODE" == maintenance || "$ACCEPTANCE_MODE" == combined ]]; then
+  packages+=( 'ndk;27.3.13750724' )
+fi
 sdkmanager --install "${packages[@]}"
-if [[ "$ANDROID_API" == 34 && "$ACCEPTANCE_MODE" == maintenance ]]; then
+if [[ "$ANDROID_API" == 34 && ( "$ACCEPTANCE_MODE" == maintenance || "$ACCEPTANCE_MODE" == combined ) ]]; then
   python3 -B - <<'PY'
 from pathlib import Path
 import os
@@ -50,14 +57,17 @@ adb version
 avd="androbolic-${ACCEPTANCE_MODE}-ci"
 printf 'no\n' | avdmanager create avd --name "$avd" --package "$image" --device "$profile"
 sed -i -E '/^hw\.(cpu\.ncore|ramSize)=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
-printf '\nhw.cpu.ncore=2\nhw.ramSize=3072\n' >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+ram=3072
+if (( ANDROID_API < 24 )); then ram=1536; fi
+if (( ANDROID_API < 17 )); then ram=768; fi
+printf '\nhw.cpu.ncore=2\nhw.ramSize=%s\n' "$ram" >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
 
 finish() {
   local status=$?
   if ((status != 0)); then
     echo 'Emulator setup or acceptance failed.'
     if [[ -f "$lab/emulator.log" ]]; then
-      for token in 'Kernel panic' 'Fatal signal' 'init: starting service' 'Failed to load' 'KVM internal error'; do
+      for token in 'Kernel panic' 'Fatal signal' 'init: starting service' 'Failed to load' 'KVM internal error' 'classic' 'kernel-ranchu' 'unsupported' 'missing a kernel' 'not supported'; do
         if grep -Fq "$token" "$lab/emulator.log"; then echo "Boot log contains $token"; fi
       done
     fi
@@ -78,7 +88,7 @@ for ((i=0;i<100;i++)); do
     elif [[ "$(adb -s "$serial" get-state 2>/dev/null || true)" == device ]]; then echo "ADB online, awaiting boot."
     else echo "Waiting for ADB."; fi
   fi
-  if [[ "$boot" == 1 ]] && timeout 12 adb -s "$serial" shell -n pm path com.android.shell | grep -q '^package:'; then
+  if [[ "$boot" == 1 ]] && timeout 12 adb -s "$serial" shell -n pm path com.android.settings | grep -q '^package:'; then
     ready=yes
     break
   fi
@@ -88,6 +98,12 @@ done
 [[ "$(adb -s "$serial" shell -n getprop ro.build.version.sdk | tr -d '\r')" == "$ANDROID_API" ]]
 [[ "$(adb -s "$serial" emu avd name | sed -n '1{s/\r//;p;}')" == "$avd" ]]
 echo "Boot complete: API $ANDROID_API, working PackageManager, expected disposable AVD."
+
+if [[ "$ACCEPTANCE_MODE" == legacy || "$ACCEPTANCE_MODE" == inspect ]]; then
+  mkdir "$lab/scratch"
+  python3 -B -u "$harness" "$ACCEPTANCE_MODE" "$avd" "$lab/scratch"
+  exit
+fi
 
 fixture="$lab/fixture"
 mkdir -p "$fixture/classes" "$fixture/dex"
@@ -108,7 +124,12 @@ cat > MainActivity.java <<'EOF'
 package org.androbolic.acceptance;
 
 import android.app.Activity;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ObjectAnimator;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
 import android.widget.TextView;
 
 public final class MainActivity extends Activity {
@@ -117,11 +138,30 @@ public final class MainActivity extends Activity {
         TextView label = new TextView(this);
         label.setText("Androbolic acceptance fixture");
         setContentView(label);
+        final int sample = getIntent().getIntExtra("sample", -1);
+        if (sample >= 0) {
+            label.post(new Runnable() {
+                public void run() {
+                    ObjectAnimator fade = ObjectAnimator.ofFloat(label, "alpha", 0.1f, 1f);
+                    fade.setDuration(1000);
+                    fade.addListener(new AnimatorListenerAdapter() {
+                        private long start;
+                        @Override public void onAnimationStart(Animator a) {
+                            start = SystemClock.elapsedRealtime();
+                        }
+                        @Override public void onAnimationEnd(Animator a) {
+                            Log.i("AndrobolicTime", sample + "=" + (SystemClock.elapsedRealtime() - start));
+                        }
+                    });
+                    fade.start();
+                }
+            });
+        }
     }
 }
 EOF
 javac --release 8 -cp "$jar" -d classes MainActivity.java
-"$bt/d8" --min-api 25 --lib "$jar" --output dex classes/org/androbolic/acceptance/MainActivity.class
+"$bt/d8" --min-api 25 --lib "$jar" --output dex classes/org/androbolic/acceptance/*.class
 "$bt/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
 (cd dex && "$bt/aapt" add ../unsigned.apk classes.dex)
 "$bt/zipalign" -f 4 unsigned.apk aligned.apk

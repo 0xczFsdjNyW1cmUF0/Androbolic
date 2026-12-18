@@ -4,6 +4,8 @@ Help the owner make an older Android device they own or administer more responsi
 
 ## Start from a link
 
+For reuse on an older device, choose the [workload and device type](docs/android-batches.md) with inspect. Carry the suggested function checks into the owner's plan. On API 1–23, API 37 or an unknown version, stop at diagnostics and recommendations. Skip ordinary cleanup planning on those versions. Only run avd-plan and avd-run on a dedicated disposable legacy emulator after approval. Keep the consent and recovery IDs local.
+
 A message containing only the [Androbolic launch link](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/blob/main/AGENTS.md) is a request to start device discovery on the local laptop. If you opened this file from that message, start the workflow below now. In an open Androbolic checkout, the repository URL alone starts the same workflow.
 
 1. Reuse an Androbolic checkout in the current workspace, or clone `https://github.com/0xczFsdjNyW1cmUF0/Androbolic.git` into that workspace. Read [setup](docs/setup.md#local-agent-workflow), prepare Python if needed and run **start.py discover** yourself. The launcher prepares ADB and searches for devices. Show a short numbered list and ask the owner to choose, even if there is only one entry. Use only a choice from the latest list.

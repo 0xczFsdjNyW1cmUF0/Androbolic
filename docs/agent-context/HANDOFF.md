@@ -2,7 +2,7 @@
 
 ## Current goal
 
-Prepare 0.1.0-beta.5 from beta.4 (`e9abc9a`). The [changelog](../../CHANGELOG.md) covers the candidate and the [maintenance guide](../maintenance.md) describes the recovery commands. Publication and stable qualification remain separate decisions.
+Extend published beta.5 (`c8736d0`) across Android generations on `codex/androbolic-beta-generations`. Keep VERSION at beta.5 pending a release decision. [Generation plans](../android-batches.md) cover API 1–37, with read-only legacy inventory, device and task checks and a dedicated legacy emulator experiment. The [maintenance guide](../maintenance.md) covers ordinary recovery. No physical device is part of this milestone.
 
 ## Recovery constraints
 
@@ -10,14 +10,15 @@ Prepare 0.1.0-beta.5 from beta.4 (`e9abc9a`). The [changelog](../../CHANGELOG.md
 - Preserve the original quarantine helper source and NDK for existing receipts. A receipt pins the executable digest. Keep unverified entries, especially after an interrupted reservation. A short write can be resumed or cancelled only when ownership is established.
 - Verify the original installation before confirming an old receipt. A stale step does not authorise a new write. Replan after any evidence change and record a new baseline after intervening operations.
 - An updated factory application may have a hidden factory copy. Only a verified active package can establish the reason for archival. A missing resource alone cannot establish a reboot.
+- Legacy AVD plans and single-use consent are bound to an authenticated console, guest identity, transport and boot. Recover interrupted global-scale changes with avd-status and avd-rollback. Leave conflicts unresolved. The launch flag alternative has no persistent setting.
 
 ## Verification
 
-The beta.4 suite had 300 methods. The candidate adds coverage for device binding, grouped recovery, trial histories, old Android tools and storage faults. Run `python -B -m unittest discover -s tests -v`. The native fixture also exercises zero-byte and partial marker writes under Linux file-size limits. Three tests require Linux, including the native and descriptor fixtures.
+The development run of `python -B -m unittest discover -s tests` on Windows completed 348 tests with 3 platform skips. The focused run additionally checked interrupted recovery, approval replay after a failed launch, duplicate samples, catalogue boundaries and ambiguous OEM evidence. Use the exact revision's CI for final host and guest results.
 
-The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubuntu, Windows and macOS. The [KVM workflow](../../.github/workflows/beta-avd.yml) checks the selected commit on API 25, 28, 30 and 34. Each version exercises app cleanup and group recovery. Older systems must reject unsupported actions. API 34 also checks repeatable builds for all four helper ABIs and runs ART on a dedicated emulator. Review both workflow results on the exact candidate before release.
+The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubuntu, Windows and macOS. The [KVM workflow](../../.github/workflows/beta-avd.yml) shares one guest for group timing and maintenance on each API 25, 28, 30 and 34. ART uses a separate guest. The optional generations sweep includes API 10, 15, 19, 21, 23, 36 and 37. Review successful boot, inspection, timing and rollback separately. Avoid repeating a full sweep for individual failures.
 
-During development, the [first matrix](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50271396533) exposed an API 25 startup problem and an API 28 directory-access failure. The [next matrix](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50273606171) verified API 25 group rollback and API 28 quarantine, and exposed missing SHA-256 tooling on API 25. Check all nine jobs in the [candidate runs](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/workflows/beta-avd.yml?query=branch%3Acodex%2Fandrobolic-beta-5). The group checks cover HOME resolution. Actual functions remain unchecked.
+Compare ActivityManager TotalTime and View animation duration separately. A verified HOME resolver leaves actual functions unchecked. Next review the exact [branch results](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/workflows/beta-avd.yml?query=branch%3Acodex%2Fandrobolic-beta-generations) and retain any unsupported emulator or firmware as unverified.
 
 ## Physical acceptance
 

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from statistics import median
@@ -115,6 +116,33 @@ def _measured_benefit(benefit):
             "recovered": recovered_median}
 
 
+def evaluate_library(directory, identity, package, required_functions=()):
+    """Look up one unambiguous record in a bounded local collection, never granting write access."""
+    root = Path(directory)
+    if str(root).startswith(("\\\\", "//")) or root.is_symlink() or not root.is_dir():
+        return _report("invalid_library")
+    match = None
+    try:
+        with os.scandir(root) as entries:
+            for index, entry in enumerate(entries):
+                if index >= 256:
+                    return _report("library_too_large")
+                if not entry.name.lower().endswith(".json") or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    record = _read_profile(entry.path)
+                except (RuntimeError, ValueError, RecursionError):
+                    return _report("invalid_library")
+                if not isinstance(record, dict) or record.get("identity") != identity or record.get("package") != package:
+                    continue
+                if match is not None:
+                    return _report("multiple_matching_profiles")
+                match = _evaluate(record, identity, package, required_functions, False)
+    except OSError:
+        return _report("invalid_library")
+    return match or _report("no_matching_profile")
+
+
 def evaluate_profile(path, identity, package, required_functions=(), *, bind_review=False):
     """Report matching evidence from one owner-reviewed file. Identity values come from the inspected device.
 
@@ -129,7 +157,13 @@ def evaluate_profile(path, identity, package, required_functions=(), *, bind_rev
         return _report("invalid_package")
     try:
         profile = _read_profile(path)
-    except (OSError, RuntimeError, TypeError, ValueError):
+    except (OSError, RuntimeError, TypeError, ValueError, RecursionError):
+        return _report("invalid_profile")
+    return _evaluate(profile, identity, package, required_functions, bind_review)
+
+
+def _evaluate(profile, identity, package, required_functions, bind_review):
+    if not _valid_identity(identity) or not _valid_package(package):
         return _report("invalid_profile")
     if not _exact_keys(profile, "schema_version", "identity", "package", "review_ref", "purpose",
                        "dependencies_ref", "trial", "benefit"):

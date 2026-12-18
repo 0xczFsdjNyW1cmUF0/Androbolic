@@ -1,5 +1,6 @@
 """Live acceptance using the checked-out commit and an isolated runner AVD."""
 import hashlib
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -140,7 +141,6 @@ def group(choice, lab):
     cli("inspect", choice)
     shortlist = cli("cleanup-plan", choice)
     assert PACKAGE in json.dumps(shortlist["apps_to_review"])
-    shell("settings", "put", "global", "window_animation_scale", "1.0")
     await_scale("1.0")
     before_state, original_scale, home = package_state(), scale(), home_component()
     assert before_state in (0, 1) and not is_disabled()
@@ -203,6 +203,104 @@ def group(choice, lab):
         rejected = invoke(sys.executable, "-B", "start.py", *args, str(wrong_path), check=False)
         assert rejected.returncode == 1 and failure in rejected.stderr
     print("PASS negative controls: rejected a different receipt and a different baseline.")
+
+
+@contextmanager
+def scale_fixture(key):
+    """Provision an explicit fixture, including when a fresh guest has no stored value."""
+    def read():
+        return shell("settings", "get", "global", key).stdout.strip()
+
+    original = read()
+    assert original == "null" or re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,4})?", original)
+    if original != "1.0":
+        shell("settings", "put", "global", key, "1.0")
+    try:
+        assert read() == "1.0"
+        yield
+    finally:
+        assert read() == "1.0", "the product must restore its baseline before fixture teardown"
+        if original == "null":
+            shell("settings", "delete", "global", key)
+        elif original != "1.0":
+            shell("settings", "put", "global", key, original)
+        assert read() == original
+        print("PASS fixture teardown restored the exact pre-test setting, including absence.")
+
+
+def animation_benchmark(choice, avd):
+    """Measure an actual one-second View animation independently of ActivityManager launch time."""
+    sys.path.insert(0, str(Path.cwd()))
+    from androbolic.trial import emulator_series
+
+    boot = shell("cat", "/proc/sys/kernel/random/boot_id").stdout.strip()
+    assert re.fullmatch("[0-9a-f-]{36}", boot)
+    key = "animator_duration_scale"
+
+    def check_origin():
+        assert invoke("adb", "-s", SERIAL, "emu", "avd", "name").stdout.splitlines()[0] == avd
+        assert shell("cat", "/proc/sys/kernel/random/boot_id").stdout.strip() == boot
+
+    def measure(start, scale):
+        check_origin()
+        assert float(shell("settings", "get", "global", key).stdout.strip()) == scale
+        values = []
+        for sample in range(start, start + 6):
+            shell("am", "force-stop", "--user", "0", PACKAGE)
+            activity = shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity",
+                             "--ei", "sample", str(sample)).stdout
+            assert "Status: ok" in activity
+            for attempt in range(24):
+                time.sleep(0.15)
+                log = shell("logcat", "-d", "-v", "raw", "-s", "AndrobolicTime:I").stdout
+                matches = re.findall(rf"^{sample}=(\d+)$", log, re.M)
+                if matches:
+                    break
+            assert len(matches) == 1, "expected one sample from the foreground animation"
+            if sample != start:
+                values.append(int(matches[0]))
+        check_origin()
+        return values
+
+    series = []
+    with scale_fixture(key):
+        for index in range(2):
+            start = index * 100
+            before = measure(start, 1.0)
+            plan = cli("tune-plan", choice, "animator-duration")
+            receipt = cli("tune", choice, "animator-duration", "--confirm", plan["plan_id"])
+            try:
+                assert receipt["status"] == "changed"
+                after = measure(start + 10, 0.5)
+            finally:
+                result = cli("rollback", choice, receipt["receipt"])
+            assert result["status"] == "restored" and result["home_check"] == "matches"
+            restored = measure(start + 20, 1.0)
+            series.append(dict(before=before, after=after, restored=restored))
+    print("View animation only (ms):", json.dumps(emulator_series(series), sort_keys=True))
+
+
+def legacy_benchmark(choice, avd, api):
+    def experiment():
+        preview = cli("avd-plan", choice, avd)
+        assert cli("avd-status", choice, avd)["status"] == "idle"
+        result = cli("avd-run", choice, avd, "--confirm", preview["plan_id"])
+        assert result["action"] == preview["action"] and result["api_level"] == api
+        assert result["rollback"] == ("restored" if preview["previous"] else "no_persistent_change")
+        for phase in ("before", "after", "restored"):
+            assert result["timing"][phase]["sample_count"] == 5
+        assert cli("avd-status", choice, avd)["status"] == "idle"
+        print("Legacy Settings benchmark:", json.dumps(result, sort_keys=True))
+        denied = invoke(sys.executable, "-B", "start.py", "avd-run", choice, avd,
+                        "--confirm", preview["plan_id"], check=False)
+        assert denied.returncode == 1, "repeated consent accepted"
+
+    if api >= 21:
+        with scale_fixture("window_animation_scale"):
+            time.sleep(1)
+            experiment()
+    else:
+        experiment()
 
 
 def quarantine(choice, lab):
@@ -439,13 +537,27 @@ def main():
     assert invoke("adb", "-s", SERIAL, "emu", "avd", "name").stdout.splitlines()[0] == avd
     assert avd == f"androbolic-{mode}-ci"
     choice = choose()
+    api = int(os.environ["ANDROID_API"])
+    inspected = cli("inspect", choice, "--purpose", "reading", "--device-type", "tablet")
+    assert inspected["profile"]["api_level"] == api and inspected["batch"]["android"]
+    assert inspected["reuse"]["purpose"] == "reading" and not inspected["reuse"]["live_writes"]
+    assert cli("performance", choice, "--symptom", "memory")["api_level"] == api
+    print("PASS version-specific inspection and memory diagnosis.")
+    if mode in ("legacy", "inspect"):
+        assert inspected["batch"]["mode"] == "read_only_only"
+        blocked = invoke(sys.executable, "-B", "start.py", "cleanup-plan", choice, PACKAGE, check=False)
+        assert blocked.returncode == 1
+        print("PASS unsupported package operation rejected.")
+        if mode == "legacy":
+            legacy_benchmark(choice, avd, api)
     if mode == "art":
         art(choice, avd)
-    elif mode == "group":
-        group(choice, lab)
-    else:
-        assert mode == "maintenance"
-        api = int(os.environ["ANDROID_API"])
+    if mode in ("combined", "group"):
+        with scale_fixture("window_animation_scale"):
+            group(choice, lab)
+        if api in (25, 34):
+            animation_benchmark(choice, avd)
+    if mode in ("combined", "maintenance"):
         if api < 34:
             rejected = invoke(sys.executable, "-B", "start.py", "art-plan", choice, "androbolic-art-ci",
                               PACKAGE, "speed", check=False)
@@ -455,6 +567,7 @@ def main():
         quarantine(choice, lab)
         if api >= 26:
             interruptions(choice, avd, lab)
+    assert mode in ("art", "combined", "group", "maintenance", "legacy", "inspect")
     assert not invoke("git", "status", "--porcelain").stdout.strip()
 
 

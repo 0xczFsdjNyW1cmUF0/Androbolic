@@ -35,13 +35,14 @@ def select_device(output):
 def storage_available(output):
     for line in output.splitlines():
         fields = line.split()
-        if len(fields) >= 6 and fields[-2].endswith("%") and fields[-3].isdigit():
+        if (len(fields) >= 6 and fields[-1] == "/data" and fields[-2].endswith("%")
+                and re.fullmatch(r"[0-9]{1,20}", fields[-3])):
             return int(fields[-3])
     return None
 
 
 def memory_numbers(output):
-    fields = re.findall(r"^(MemTotal|MemAvailable):\s+([0-9]+)\s+kB\s*$", output, re.M)
+    fields = re.findall(r"^(MemTotal|MemAvailable):\s+([0-9]{1,20})\s+kB\s*$", output, re.M)
     return {name: int(number) for name, number in fields}
 
 

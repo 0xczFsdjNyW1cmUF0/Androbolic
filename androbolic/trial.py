@@ -272,6 +272,23 @@ def compare_restored_timing(reference, restored, boot_comparability):
             "result": result}
 
 
+def emulator_series(series):
+    """Summarise repeated A/B/A observations from one isolated, same-boot harness."""
+    rounds = []
+    seen = set()
+    for row in series:
+        if set(row) != {"before", "after", "restored"}:
+            raise CheckupError("An emulator round requires all three phases.")
+        values = {key: stats({"samples_ms": samples(times)}) for key, times in row.items()}
+        seen.add(tuple(tuple(row[phase]) for phase in ("before", "after", "restored")))
+        baseline = values["before"]
+        values["separated"] = values["after"]["max_ms"] < baseline["min_ms"]
+        values["returned"] = baseline["min_ms"] <= values["restored"]["median_ms"] <= baseline["max_ms"]
+        rounds.append(values)
+    repeatable = len(seen) >= 2 and all(r["separated"] and r["returned"] for r in rounds)
+    return {"rounds": rounds, "result": "repeatable_in_emulator" if repeatable else "unclear"}
+
+
 def report(before, after, *, control=None, restored=None, include_device_profile=False):
     records = {"before": before, "after": after}
     if control is not None:

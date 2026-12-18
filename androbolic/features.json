@@ -186,6 +186,8 @@
   },
   {
     "id": "verified_package_disable",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "automatic",
     "status": "experimental",
     "symptoms": [
@@ -202,6 +204,8 @@
   },
   {
     "id": "rollback_batch",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "automatic",
     "status": "experimental",
     "symptoms": [
@@ -221,6 +225,8 @@
   },
   {
     "id": "window_animation",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "opt_in",
     "status": "experimental",
     "symptoms": [
@@ -236,6 +242,8 @@
   },
   {
     "id": "transition_and_animator",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "opt_in",
     "status": "experimental",
     "symptoms": [
@@ -294,6 +302,7 @@
   },
   {
     "id": "per_app_background",
+    "max_api": 36,
     "tier": "opt_in",
     "status": "experimental",
     "symptoms": [
@@ -340,6 +349,7 @@
   },
   {
     "id": "private_dns",
+    "max_api": 36,
     "tier": "opt_in",
     "status": "experimental",
     "symptoms": [
@@ -355,6 +365,8 @@
   },
   {
     "id": "staged_file_cleanup",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "opt_in",
     "status": "experimental",
     "symptoms": [
@@ -368,6 +380,7 @@
   },
   {
     "id": "cached_app_freezer",
+    "max_api": 36,
     "tier": "expert",
     "status": "experimental",
     "symptoms": [
@@ -385,6 +398,8 @@
   },
   {
     "id": "memory_policy",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "expert",
     "status": "experimental",
     "symptoms": [
@@ -401,6 +416,8 @@
   },
   {
     "id": "zram_policy",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "expert",
     "status": "planned",
     "symptoms": [
@@ -463,6 +480,8 @@
   },
   {
     "id": "cpu_policy",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "expert",
     "status": "experimental",
     "symptoms": [
@@ -479,6 +498,8 @@
   },
   {
     "id": "gpu_policy",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "expert",
     "status": "planned",
     "symptoms": [
@@ -494,6 +515,8 @@
   },
   {
     "id": "block_io",
+    "min_api": 24,
+    "max_api": 36,
     "tier": "expert",
     "status": "experimental",
     "symptoms": [

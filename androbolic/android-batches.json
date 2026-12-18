@@ -2,6 +2,396 @@
   "schema_version": 1,
   "versions": [
     {
+      "api_level": 1,
+      "android": "1.0",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "early_build_properties"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 2,
+      "android": "1.1",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "early_build_properties"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 3,
+      "android": "1.5",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "early_build_properties"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 4,
+      "android": "1.6",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "early_build_properties"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 5,
+      "android": "2.0",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 6,
+      "android": "2.0.1",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 7,
+      "android": "2.1",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 8,
+      "android": "2.2",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 9,
+      "android": "2.3",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 10,
+      "android": "2.3.3",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 11,
+      "android": "3.0",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "tablet_layout"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 12,
+      "android": "3.1",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "tablet_layout"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 13,
+      "android": "3.2",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "tablet_layout"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 14,
+      "android": "4.0",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 15,
+      "android": "4.0.3",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 16,
+      "android": "4.1",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 17,
+      "android": "4.2",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state",
+        "global_animation_readback"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 18,
+      "android": "4.3",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state",
+        "global_animation_readback"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 19,
+      "android": "4.4",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik_or_art",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state",
+        "global_animation_readback"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 20,
+      "android": "4.4W",
+      "checks": [
+        "legacy_package_inventory",
+        "dalvik_or_art",
+        "legacy_shell",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state",
+        "global_animation_readback",
+        "wearable_only"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 21,
+      "android": "5.0",
+      "checks": [
+        "legacy_package_inventory",
+        "art",
+        "exec_transport",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state",
+        "global_animation_readback"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 22,
+      "android": "5.1",
+      "checks": [
+        "legacy_package_inventory",
+        "art",
+        "exec_transport",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state",
+        "global_animation_readback"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
+      "api_level": 23,
+      "android": "6.0",
+      "checks": [
+        "legacy_package_inventory",
+        "art",
+        "exec_transport",
+        "keep_stock_home",
+        "cpu0_governors",
+        "disabled_user_state",
+        "global_animation_readback",
+        "doze_and_app_standby"
+      ],
+      "feature_ids": [
+        "hardware_limits",
+        "thermal_profile",
+        "app_isolation"
+      ]
+    },
+    {
       "api_level": 24,
       "android": "7.0",
       "checks": [

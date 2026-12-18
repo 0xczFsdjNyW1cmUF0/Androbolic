@@ -4,7 +4,7 @@
 
 See the [version-specific optimisation scenarios](landscape.md#version-specific-scenarios) for planned profiles and hardware checks.
 
-The [version matrix](../androbolic/android-batches.json) has a plan for each Android API level from 24 to 37. Inspection reads the device profile, resource readings and package inventory. The plan also lists topics for further investigation on that Android version. [Full catalogue](feature-catalogue.md)
+The [version matrix](../androbolic/android-batches.json) has a plan for each Android API level from 1 to 37. Inspection reads the device profile, resource readings and package inventory. The plan also lists topics for further investigation on that Android version. [Full catalogue](feature-catalogue.md)
 
 ~~~text
 python3 batch.py inspect
@@ -17,6 +17,12 @@ On Windows, use `py -3` or `python`. Start with [guided discovery](setup.md#term
 
 | API | Android | Topics for further investigation |
 | --- | --- | --- |
+| 1–4 | 1.0–1.6 | Early properties, memory and storage. An exact release string may hint at a missing SDK for reading only. |
+| 5–10 | 2.0–2.3.7 | Dalvik, CPU0 governors, older df and ps formats. |
+| 11–13 | 3.0–3.2 | Honeycomb and tablet workloads. |
+| 14–16 | 4.0–4.1 | Inspect packages without assuming an Android user. |
+| 17–20 | 4.2–4.4W | Global settings, check Dalvik or ART on KitKat. API 20 is for wearables. |
+| 21–23 | 5.0–6.0 | ART and animation verification. Consider Doze and App Standby on Android 6. |
 | 24–25 | 7.0–7.1 | Legacy ADB and dexopt checks. Do not assume Wireless debugging or a modern freezer. |
 | 26–27 | 8.0–8.1 | Review Android 8 background limits before proposing any per-app restriction. |
 | 28–29 | 9–10 | Add App Standby and Private DNS compatibility checks. Android 10 adds PSI as a device-dependent signal. |
@@ -31,3 +37,32 @@ Test fixtures deliberately use an absent animation setting on older profiles and
 [Live cleanup](maintenance.md) is available for one eligible third-party app on API 24–36 with Android user 0 active and a verifiable device and build. The API range defines which versions the CLI can accept. Use the [report template](device-report.md) to record results for your exact firmware.
 
 [SDK releases and API levels](https://developer.android.com/tools/releases/platforms) · [Android Wireless debugging](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi) · [Background limits](https://developer.android.com/about/versions/oreo/background) · [App Standby](https://developer.android.com/topic/performance/appstandby) · [Hibernation](https://developer.android.com/topic/performance/app-hibernation) · [Cached apps freezer](https://source.android.com/docs/core/perf/cached-apps-freezer) · [ART Service](https://source.android.com/docs/core/runtime/configure/art-service) · [Android 15 foreground service timeouts](https://developer.android.com/about/versions/15/changes/foreground-service-types) · [Android 17 changes](https://developer.android.com/about/versions/17/release-notes)
+
+## Reuse a device
+
+Choose a task with `--purpose` and optionally identify the device with `--device-type`. Plans combine owner checks with firmware hints. Only work on a head unit while parked.
+
+~~~text
+python batch.py plan --api-level 10 --purpose music --device-type player
+python start.py inspect ID --purpose navigation --device-type head-unit
+python start.py firmware-review ID PACKAGE --library DIRECTORY --keep-function media
+~~~
+
+Choose everyday, music, reading, photo-frame, navigation, dashboard, playback or kiosk. See `inspect --help` for device types. Carry keep_functions into individual trials. No task grants permission to change a device. Use offline planning when ADB is unavailable. Leave missing evidence unchecked. Prefer local content on unpatched systems.
+
+On API 1–23 inventory reports only a package count. Home resolution and app eligibility remain unknown. MemFree and MemAvailable differ. KGSL counters describe one interval. Battery temperature does not establish CPU temperature. Overclocking beyond stock limits, bypassing protections and disabling thermal controls are excluded.
+
+The local library scans up to 256 top-level directory entries. Keep a single [reviewed evidence file](feature-catalogue.md) per exact firmware and app. Conflicting records require review. Matches never permit writes. No validated OEM records ship with the project.
+
+## Legacy emulator experiment
+
+Use a dedicated local androbolic-legacy-* AVD on API 9–23 with an authenticated console and a verifiable boot marker. Select it from the latest discover output. Preview the forced Settings restarts before approval. Each phase has one warm-up and five timed launches. On API 17–23 an explicit window scale above 0.5 confirmed by Settings and WindowManager enables a reversible trial at 0.5. Otherwise the no-animation flag applies to individual launches only.
+
+~~~text
+python start.py avd-plan ID AVD
+python start.py avd-run ID AVD --confirm PLAN_ID
+python start.py avd-status ID AVD
+python start.py avd-rollback ID AVD --confirm RECEIPT
+~~~
+
+After interruption rediscover the same AVD and check avd-status. If the original value has not returned, add --confirm-uncertain only when the owner confirms no independent change. Stop on a boot change or conflict. Retain the local journal. ActivityManager TotalTime measures launch time. Input readiness remains unverified. A separate KVM fixture times a View animation. Emulator results cannot establish a hardware gain.

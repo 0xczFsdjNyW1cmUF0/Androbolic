@@ -232,7 +232,8 @@ def _evidence(shell, api):
         "memory": _memory(cat("/proc/meminfo")),
         "swap": _swap(cat("/proc/swaps")),
         "zram0_disksize_bytes": int(disksize) if re.fullmatch(r"[0-9]{1,20}", disksize) else None,
-        "storage": storage_details(_read(shell, "df", "-k", "/data")),
+        "storage": (storage_details(_read(shell, "df", "-k", "/data"))
+                    or storage_details(_read(shell, "df", "/data"))),
         "thermal_status": _thermal_status(thermal),
     }
 

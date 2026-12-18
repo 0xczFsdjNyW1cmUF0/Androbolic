@@ -33,6 +33,22 @@ class FixtureSocket:
 
 
 class AdbToolsTests(unittest.TestCase):
+    def test_pre_exec_shell_fallback_repins_only_after_service_rejection_for_read(self):
+        prefix = b"OKAY" + struct.pack("<Q", 7)
+        identity = b"OKAY0008selected"
+        for command in (("getprop", "ro.build.version.sdk"), ("settings", "put", "global", "x", "1")):
+            first = FixtureSocket(prefix + b"FAIL")
+            legacy = FixtureSocket(prefix + b"OKAY10\r\n\r\n__androbolic_status__0\r\n")
+            replies = [first, FixtureSocket(identity), legacy, FixtureSocket(identity)]
+            with patch.object(self.adb.socket, "create_connection", side_effect=replies):
+                if command[0] == "settings":
+                    with self.assertRaises(self.adb.CheckupError):
+                        self.adb.pinned_shell("selected", "7", command)
+                    self.assertFalse(legacy.requests)
+                else:
+                    self.assertEqual(self.adb.pinned_shell("selected", "7", command).strip(), "10")
+                    self.assertTrue(legacy.requests[-1].startswith("shell:getprop "))
+
     def setUp(self):
         self.assertIsNotNone(importlib.util.find_spec("androbolic.adb_tools"), "shared ADB tools are missing")
         self.adb = importlib.import_module("androbolic.adb_tools")
