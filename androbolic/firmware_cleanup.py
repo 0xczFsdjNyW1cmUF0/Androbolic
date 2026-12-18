@@ -36,6 +36,8 @@ _GUARDED_FACTORY = cleanup.GUARDED_APP.replace(
     'owners="$(printf "%s\\n" "$entries" | grep -E " uid:${9}$")" || reject\n'
     '[ "$owners" = "package:$5 uid:${9}" ] || reject\n'
     'case "$4:$8" in disable-user:0|disable-user:1|default-state:3|enable:3) ;; *) reject ;; esac\n'
+    'role_hash="${14}"\n'
+) + cleanup.GUARDED_ROLES + (
     'exec pm "$4" --user 0 "$5"'
 )
 
@@ -146,6 +148,7 @@ def change(device, key, expected, target):
         if current != expected:
             raise CheckupError("The factory package or firmware changed.")
         home = _preflight(device, package, details) if requested == 3 else None
+        role_hash = cleanup.role_guard(device, package, requested == 3)
     except (CheckupError, TransportError) as error:
         raise ChangeRejected(str(error)) from error
 
@@ -153,7 +156,7 @@ def change(device, key, expected, target):
     response = device.shell(
         "sh", "-c", _GUARDED_FACTORY, "androbolic-firmware", *device.identity,
         _CHANGE_ACTION[(original, requested)], package, *expected["stamp"], str(original),
-        str(expected["uid"]), identity["manufacturer"], identity["device"], str(identity["sdk"]), identity["kernel"],
+        str(expected["uid"]), identity["manufacturer"], identity["device"], str(identity["sdk"]), identity["kernel"], role_hash,
     )
     if response == "androbolic_precondition_failed":
         raise ChangeRejected("The device or factory package changed before the write.")

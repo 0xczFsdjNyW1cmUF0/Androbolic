@@ -25,6 +25,8 @@ class Android:
         self.port = "wire123"
         self.transport = "7"
         self.version = "11"
+        self.app_uid = "10234"
+        self.updated = "2026-01-01 01:02:03"
         self.boot = "12345678-0000-0000-0000-000000000001"
         self.build = "vendor/model/build:release"
         self.model = "Test TV"
@@ -69,7 +71,8 @@ class Android:
             assert "get-current-user" in script and package == PACKAGE
             if self.replace_at_write:
                 self.version = "12"
-            if "versionCode=" in script and guard != [self.version, "/data/app/org.example.game-1", str(self.state)]:
+            if guard[:-1] != [self.version, "/data/app/org.example.game-1", str(self.state),
+                              self.app_uid, self.updated]:
                 return "androbolic_precondition_failed"
             self.writes.append(action)
             self.state = {"disable-user": 3, "default-state": 0, "enable": 1}[action]
@@ -95,7 +98,8 @@ class Android:
                 f"Packages:\n  Package [{PACKAGE}] (abcd):\n"
                 "    codePath=/data/app/org.example.game-1\n"
                 f"    versionCode={self.version} minSdk=24 targetSdk=32\n"
-                f"    lastUpdateTime=2026-01-01 01:02:03\n"
+                f"    userId={self.app_uid}\n"
+                f"    lastUpdateTime={self.updated}\n"
                 f"    User 0: installed={str(self.installed).lower()} hidden={str(self.hidden).lower()} "
                 f"suspended=false enabled={self.state}\n"
                 + self.extra
@@ -277,6 +281,44 @@ class CleanupTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.call("cleanup-plan", PACKAGE)
         self.assertEqual(self.android.writes, [])
+
+    def test_only_latest_approval_works_once_even_after_rollback(self):
+        first, latest = self.approved(), self.approved()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.call("cleanup", PACKAGE, "--confirm", first)
+        result = self.call("cleanup", PACKAGE, "--confirm", latest)
+        self.call("rollback", result["receipt"])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.call("cleanup", PACKAGE, "--confirm", latest)
+        self.assertEqual(self.android.writes, ["disable-user", "default-state"])
+
+    def test_reinstalled_app_same_path_and_version_needs_new_approval(self):
+        for attr, value in (("app_uid", "10235"), ("updated", "2026-02-01 01:02:03")):
+            with self.subTest(attr=attr):
+                old = self.approved()
+                setattr(self.android, attr, value)
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    self.call("cleanup", PACKAGE, "--confirm", old)
+                self.assertEqual(self.android.writes, [])
+
+    def test_reinstalled_app_is_not_rewritten_during_rollback(self):
+        result = self.call("cleanup", PACKAGE, "--confirm", self.approved())
+        self.android.updated = "2026-02-01 01:02:03"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.call("rollback", result["receipt"])
+        archived = self.call("archive-receipt", result["receipt"], "--confirm-reviewed")
+        self.assertEqual(archived["reason"], "app_changed")
+        self.assertEqual(self.android.writes, ["disable-user"])
+
+    def test_manual_enable_after_cleanup_can_be_archived_without_a_write(self):
+        result = self.call("cleanup", PACKAGE, "--confirm", self.approved())
+        self.android.state = 1
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.call("rollback", result["receipt"])
+        archived = self.call("archive-receipt", result["receipt"], "--confirm-reviewed")
+        self.assertEqual(archived["reason"], "app_enabled_state_changed")
+        self.assertEqual(self.android.writes, ["disable-user"])
+        self.assertTrue(self.approved())
 
     def test_app_change_invalidates_plan(self):
         approval = self.approved()

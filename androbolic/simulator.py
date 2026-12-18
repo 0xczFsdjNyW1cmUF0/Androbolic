@@ -59,6 +59,7 @@ class DemoDevice:
         if cmd == ("dumpsys", "package", self.optional_app):
             return (f"Packages:\n  Package [{self.optional_app}] (abc):\n"
                     "    codePath=/data/app/puzzle\n    versionCode=1\n"
+                    "    userId=10123\n    lastUpdateTime=2026-01-01 01:02:03\n"
                     f"    User 0: installed=true hidden=false suspended=false enabled={self.optional_state}")
         if cmd[:2] == ("sh", "-c") and transport_id == "1":
             # Model the guarded Package Manager change entirely in memory.
@@ -69,7 +70,8 @@ class DemoDevice:
                 self.animation = cmd[9]
                 return ""
             if cmd[4:7] != ("virtual-demo", "1234567890abcdef", "demo/android/release") or cmd[8:] != (
-                self.optional_app, "1", "/data/app/puzzle", str(self.optional_state)
+                self.optional_app, "1", "/data/app/puzzle", str(self.optional_state),
+                "10123", "2026-01-01 01:02:03", "-"
             ):
                 return "androbolic_precondition_failed"
             self.optional_state = {"disable-user": 3, "default-state": 0}[cmd[7]]

@@ -33,6 +33,126 @@ class DeviceBatchTests(unittest.TestCase):
     def apply(self, plan):
         return self.command("group-apply", self.choice, self.manifest, "--confirm", plan["plan_id"])
 
+    def test_update_before_second_write_is_archivable_after_recovering_first(self):
+        plan = self.plan()
+        adb = self.android.adb
+
+        def updating(*args, **kwargs):
+            result = adb(*args, **kwargs)
+            if self.android.scale == "0.5":
+                self.android.version = "12"
+            return result
+
+        self.android.adb = updating
+        result = self.apply(plan)
+        self.assertEqual(result["status"], "pending")
+        self.assertEqual(self.android.writes, ["0.5", "1.0"])
+        self.assertEqual(result["steps"][-1]["status"], "stale")
+        receipt = result["receipt"]
+        self.assertEqual(self.command("group-archive", self.choice, receipt, "--confirm", receipt)["status"],
+                         "archived")
+        self.assertEqual(self.android.state, 0)
+
+    def test_archive_of_newer_group_does_not_restore_an_older_measurement(self):
+        before, first = self.begin_measured_group()
+        self.command("group-rollback", self.choice, first["receipt"])
+        second = self.apply(self.plan())["receipt"]
+        self.android.version = "12"
+        self.command("group-rollback", self.choice, second)
+        self.command("group-archive", self.choice, second, "--confirm", second)
+        self.android.state = 0
+        self.android.version = "11"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.record_group_trial("restored", [920] * 5, "--baseline", before, "--group", first["receipt"])
+
+    def test_reboot_invalidates_kernel_step_but_recovers_animation(self):
+        from test_kernel_resources import Shell
+
+        resource = Shell()
+        resource.identity = (self.android.serial, "0123456789abcdef", self.android.build)
+        adb = self.android.adb
+
+        def combined(*args, **kwargs):
+            if args[3:5] == ("sh", "-c") and args[6].startswith("androbolic-resource-"):
+                return resource.shell(*args[3:])
+            return adb(*args, **kwargs)
+
+        self.android.adb = combined
+        self.manifest.write_text(json.dumps([
+            {"kind": "animation", "action": "window-animation"},
+            {"kind": "kernel_resource", "action": "swappiness", "selector": "vm", "value": "29"},
+        ]), encoding="utf-8")
+        _, group = self.begin_measured_group()
+        self.assertEqual((self.android.scale, resource.memory), ("0.5", "29"))
+        resource.boot = self.android.boot = "b" + resource.boot[1:]
+        resource.memory = "60"
+        result = self.command("group-rollback", self.choice, group["receipt"])
+        self.assertEqual(result["status"], "pending")
+        self.assertEqual(result["steps"][1]["reason"], "boot_changed")
+        self.assertEqual((self.android.scale, resource.memory), ("1.0", "60"))
+        self.assertEqual(sum(cmd[3] == "androbolic-resource-write" for cmd in resource.calls), 1)
+
+    def test_new_role_between_steps_prevents_disable_and_recovers_animation(self):
+        plan = self.plan()
+        adb = self.android.adb
+
+        def changing(*args, **kwargs):
+            result = adb(*args, **kwargs)
+            if self.android.scale == "0.5":
+                self.android.role_holder = True
+            return result
+
+        self.android.adb = changing
+        self.assertEqual(self.apply(plan)["status"], "restored")
+        self.assertEqual(self.android.writes, ["0.5", "1.0"])
+        self.assertEqual(self.android.state, 0)
+
+    def test_stale_app_does_not_strand_earlier_settings_or_fake_a_restore(self):
+        receipt = self.apply(self.plan())["receipt"]
+        self.android.version = "12"
+        result = self.command("group-rollback", self.choice, receipt)
+        self.assertEqual(result["status"], "pending")
+        self.assertEqual(self.android.writes, ["0.5", "disable-user", "1.0"])
+        self.assertEqual(result["steps"][-1]["status"], "stale")
+        self.android.version = "11"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.command("group-archive", self.choice, receipt, "--confirm", receipt)
+        self.android.version = "12"
+        archived = self.command("group-archive", self.choice, receipt, "--confirm", receipt)
+        self.assertEqual(archived["status"], "archived")
+        self.assertFalse(archived["device_writes"])
+        self.assertEqual(self.command("group-status", self.choice)["status"], "idle")
+
+    def test_power_saving_allows_group_restore_only_at_the_recorded_scale(self):
+        receipt = self.apply(self.plan())["receipt"]
+        self.android.animations_disabled = True
+        self.android.scale = "0.75"
+        self.assertEqual(self.command("group-rollback", self.choice, receipt)["status"], "pending")
+        self.assertEqual(self.android.scale, "0.75")
+        self.android.scale = "0.5"
+        self.assertEqual(self.command("group-rollback", self.choice, receipt)["status"], "restored")
+        self.assertEqual(self.android.scale, "1.0")
+
+    def test_group_preserves_previous_single_recovery_evidence_but_blocks_old_sample(self):
+        before = self.record_group_trial("before", [900] * 5, "--scenario", "Start app")
+        plan = self.command("cleanup-plan", self.choice, PACKAGE, "--trial", before)
+        change = self.command("cleanup", self.choice, PACKAGE, "--trial", before, "--confirm", plan["plan_id"])
+        self.command("rollback", self.choice, change["receipt"])
+        group = self.apply(self.plan())
+        self.command("group-rollback", self.choice, group["receipt"])
+        self.assertIn("last_restore", self.command("cleanup-plan", self.choice))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.record_group_trial("restored", [920] * 5, "--baseline", before)
+
+    def test_intervening_single_trial_invalidates_group_restored_measurement(self):
+        before, group = self.begin_measured_group()
+        self.command("group-rollback", self.choice, group["receipt"])
+        plan = self.command("tune-plan", self.choice, "window-animation")
+        single = self.command("tune", self.choice, "window-animation", "--confirm", plan["plan_id"])
+        self.command("rollback", self.choice, single["receipt"])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.record_group_trial("restored", [920] * 5, "--baseline", before, "--group", group["receipt"])
+
     def test_group_reverses_real_cli_adapters_and_consumes_latest_approval(self):
         old = self.plan()
         plan = self.plan()

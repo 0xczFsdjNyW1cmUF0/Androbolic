@@ -200,8 +200,33 @@ class Quarantine:
 
     def active(self):
         with self._journal() as db:
-            row = self._active(db, self._identity().device)
-            return _result(row["receipt"], row["state"]) if row else None
+            identity = self._identity()
+            row = self._active(db, identity.device)
+            if not row:
+                return None
+            result = _result(row["receipt"], row["state"])
+            if row["build"] != identity.build:
+                result["recovery_blocked"] = "build_changed"
+            return result
+
+    def archive(self, receipt, backup):
+        """Keep the original record and helper binding without writing to a new firmware."""
+        identity = self._identity()
+        with self._journal(write=True) as db:
+            row = self._active(db, identity.device)
+            if not row or row["receipt"] != receipt or row["build"] == identity.build:
+                raise CheckupError("Only a receipt for this device on an older firmware can be archived.")
+            if not _backup_matches(Path(backup), Stamp(**json.loads(row["stamp"]))):
+                raise CheckupError("Verify a complete local copy before archiving the quarantine receipt.")
+            self._check_identity(identity)
+            db.execute("CREATE TABLE IF NOT EXISTS archived_quarantine "
+                       "(receipt TEXT PRIMARY KEY, device TEXT NOT NULL, build TEXT NOT NULL, name TEXT NOT NULL, "
+                       "stamp TEXT NOT NULL, backup TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL)")
+            db.execute("INSERT INTO archived_quarantine SELECT *, 'build_changed' FROM quarantine WHERE receipt=?",
+                       (receipt,))
+            db.execute("DELETE FROM quarantine WHERE receipt=?", (receipt,))
+            db.execute("DELETE FROM quarantine_approval WHERE device=?", (identity.device,))
+        return {**_result(receipt, "archived"), "reason": "build_changed", "device_writes": False}
 
     def recovery_helper(self, receipt):
         with self._journal() as db:
@@ -357,11 +382,14 @@ class Quarantine:
                 expected = (self._copy_stamp(db, receipt, "quarantine_stamp") if restoring
                             else Stamp(**json.loads(current["stamp"])))
                 observed = self.backend.stamp(end)
+                inode = self._reservation(db, receipt, restoring)
+                cancel = getattr(self.backend, "cancel_copy", None)
                 if observed is None:
+                    if not restoring and inode and cancel and not self._holds_clear(db, receipt):
+                        cancel(start, end, expected, inode)
                     continue
                 if expected is None or self.backend.stamp(start) != expected:
                     raise CheckupError("The original file of the interrupted copy changed.")
-                inode = self._reservation(db, receipt, restoring)
                 if inode is None:
                     inode = self.backend.probe_reservation(start, end, expected)
                     self._save_reservation(db, receipt, restoring, inode)
@@ -375,6 +403,14 @@ class Quarantine:
                     continue
                 if self._reservation(db, receipt, restoring) != inode:
                     raise CheckupError("The quarantine reservation changed before resuming the copy.")
+                if (not restoring and cancel and observed.size < expected.size
+                        and getattr(self.backend, "supports_cancellation", lambda: True)()):
+                    # No free space is needed for file contents. The native helper
+                    # must confirm both the exact original and the reserved prefix.
+                    cancel(start, end, expected, inode)
+                    if not self._at_location(identity, expected, present=start, empty=end):
+                        raise CheckupError("Could not verify the cancelled copy.")
+                    continue
                 copied = self.backend.fill_copy(start, end, expected, inode)
                 if (copied.inode != inode or not self._same_contents(copied, expected)
                         or self.backend.stamp(end) != copied or self.backend.stamp(start) != expected):
@@ -427,8 +463,8 @@ class Quarantine:
                     return self._record(db, receipt, "uncertain")
                 if self._copy_stamp(db, receipt, column) == copied:
                     self.backend.remove_verified_copy(source, destination, expected, copied)
-                    if (self._at_location(identity, copied, present=destination, empty=source)
-                            and (not restoring or self._holds_clear(db, receipt))):
+                    if ((not restoring or self._holds_clear(db, receipt))
+                            and self._at_location(identity, copied, present=destination, empty=source)):
                         return self._record(db, receipt, finished)
             except (CheckupError, OSError):
                 pass
@@ -467,12 +503,13 @@ class Quarantine:
                         if observed_source is not None and observed_source in (stamp, restored):
                             self.backend.finish_retirement(destination, source, copied, observed_source)
                     if observed_source is not None and observed_source in (stamp, restored):
-                        if observed_destination is None and self._holds_clear(db, receipt_id):
+                        if (observed_destination is None and self._holds_clear(db, receipt_id)
+                                and self._at_location(identity, observed_source, present=source, empty=destination)):
                             return self._record(db, receipt_id, "restored")
                         if copied is not None and observed_destination == copied:
                             self.backend.remove_verified_copy(destination, source, copied, observed_source)
-                            if (self._at_location(identity, observed_source, present=source, empty=destination)
-                                    and self._holds_clear(db, receipt_id)):
+                            if (self._holds_clear(db, receipt_id)
+                                    and self._at_location(identity, observed_source, present=source, empty=destination)):
                                 return self._record(db, receipt_id, "restored")
                     if observed_source is not None or copied is None or observed_destination != copied:
                         return self._record(db, receipt_id, "uncertain")

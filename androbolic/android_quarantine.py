@@ -131,8 +131,14 @@ class AndroidQuarantineBackend:
         return str(stamp.inode), str(seconds), str(nanos), str(stamp.size), stamp.sha256
 
     def supports_recovery(self):
+        return self._supports("recovery-version", "AQ1 RECOVERY")
+
+    def supports_cancellation(self):
+        return self._supports("cancel-version", "AQ1 CANCEL")
+
+    def _supports(self, command, expected):
         try:
-            return self._call("recovery-version") == "AQ1 RECOVERY"
+            return self._call(command) == expected
         except CheckupError as error:
             if str(error) == _ERRORS["AQ1 ERROR UNSAFE"]:
                 return False
@@ -159,6 +165,14 @@ class AndroidQuarantineBackend:
         if before[0] == after[0] or not isinstance(inode, int) or not 0 < inode < 2**64:
             raise CheckupError("Invalid quarantine copy reservation.")
         return self._stamp(self._call("fill-copy", *before, *after, *self._stamp_args(expected), str(inode)))
+
+    def cancel_copy(self, source, destination, expected, inode):
+        before, after = _location(source), _location(destination)
+        if (before[0], after[0]) != ("downloads", "quarantine") or type(inode) is not int or not 0 < inode < 2**64:
+            raise CheckupError("Only a recorded partial quarantine copy may be cancelled.")
+        response = self._call("cancel-copy", *before, *after, *self._stamp_args(expected), str(inode))
+        if response != "AQ1 REMOVED":
+            raise CheckupError("Could not verify cancellation of the partial copy.")
 
     def finish_retirement(self, source, destination, expected, survivor):
         before, after = _location(source), _location(destination)

@@ -44,7 +44,7 @@ class FactoryAndroid(Android):
                 self.version = "12"
             expected = (self.version, self.code_path, str(self.state), "10042",
                         self.manufacturer, IDENTITY["device"], self.api, IDENTITY["kernel"])
-            if tuple(values) != expected:
+            if tuple(values[:-1]) != expected or not values[-1]:
                 return "androbolic_precondition_failed"
             self.writes.append(action)
             self.state = {"disable-user": 3, "default-state": 0, "enable": 1}[action]
@@ -141,6 +141,21 @@ class FirmwareCleanupTests(unittest.TestCase):
         with self.assertRaises(ChangeRejected):
             firmware_cleanup.change(self.device, step["id"], step["before"], step["after"])
         self.assertFalse(self.android.writes)
+
+    def test_factory_role_acquired_after_preflight_stops_dispatch(self):
+        step = self.plan()
+        shell = self.device.shell
+
+        def changing(*args):
+            result = shell(*args)
+            if args == ("dumpsys", "role"):
+                self.android.role_holder = True
+            return result
+
+        self.device.shell = changing
+        with self.assertRaises(ChangeRejected):
+            firmware_cleanup.change(self.device, step["id"], step["before"], step["after"])
+        self.assertEqual(self.android.writes, [])
 
     def test_forward_home_failure_can_be_reversed(self):
         step = self.plan()

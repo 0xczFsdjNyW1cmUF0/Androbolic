@@ -22,11 +22,13 @@ class BackgroundAndroid(Android):
                 return "No operations.\nDefault mode: allow"
             return f"RUN_ANY_IN_BACKGROUND: {self.mode}; time=+2s ago"
         if command[:2] == ("sh", "-c") and command[3] == "androbolic-background":
-            _, _, script, _, serial, _, build, action, package, version, path, enabled, uid, previous, value = command
+            _, _, script, _, serial, _, build, action, package, version, path, enabled, uid, previous, value, *pins = command
             assert (serial, build, action, package, version, enabled, uid) == (
                 self.serial, self.build, "background", PACKAGE, self.version, "0", "10234",
             )
             assert 'RUN_ANY_IN_BACKGROUND' in script and path == "/data/app/org.example.game-1"
+            if pins[:2] != [self.app_uid, self.updated] or len(pins) != 3:
+                return "androbolic_precondition_failed"
             if self.mode != previous:
                 return "androbolic_precondition_failed"
             self.mode = value
@@ -60,6 +62,30 @@ class BackgroundCliTests(unittest.TestCase):
         self.assertEqual(self.android.mode, "allow")
         self.assertEqual(self.android.appops_writes, ["ignore", "allow"])
         self.assertEqual(self.android.writes, [])
+
+    def test_role_acquired_during_final_preflight_stops_each_write(self):
+        for operation in ("cleanup", "background"):
+            with self.subTest(operation=operation):
+                self.android = BackgroundAndroid()
+                plan = self.command(operation + "-plan", self.choice, PACKAGE)
+                adb = self.android.adb
+                role_reads = 0
+
+                def changing(*args, **kwargs):
+                    nonlocal role_reads
+                    reply = adb(*args, **kwargs)
+                    if args[3:] == ("dumpsys", "role"):
+                        role_reads += 1
+                        if role_reads == 2:
+                            self.android.role_holder = True
+                    return reply
+
+                self.android.adb = changing
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    self.command(operation, self.choice, PACKAGE, "--confirm", plan["plan_id"])
+                self.assertTrue(self.android.role_holder)
+                self.assertEqual(self.android.writes + self.android.appops_writes, [])
+                self.assertNotIn("active_receipt", self.command("cleanup-plan", self.choice))
 
     def test_protected_package_does_not_get_background_trial(self):
         self.android.system = True

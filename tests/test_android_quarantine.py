@@ -45,6 +45,16 @@ class AndroidQuarantineTests(unittest.TestCase):
 
         return AndroidQuarantineBackend(read_identity=identity, verified_helper=invoke)
 
+    def test_cancel_capability_is_separate_from_legacy_recovery(self):
+        identity = Identity("synthetic-device", "synthetic-build")
+        for reply, supported in (("AQ1 ERROR UNSAFE", False), ("AQ1 CANCEL", True)):
+            with self.subTest(reply=reply):
+                backend = self.backend(lambda: identity, lambda action: reply if action == "cancel-version" else "")
+                self.assertEqual(backend.supports_cancellation(), supported)
+        backend = self.backend(lambda: identity, lambda action: "AQ1 ERROR CHANGED")
+        with self.assertRaises(CheckupError):
+            backend.supports_cancellation()
+
     def test_adapter_runs_existing_journal_workflow_with_exact_scoped_arguments(self):
         fixture = HelperFixture()
         backend = self.backend(fixture.fs.identity, fixture.invoke)
@@ -203,6 +213,33 @@ class NativeQuarantineFixtureTests(unittest.TestCase):
             reserved = invoke("reserve-copy", *transfer)
             self.assertTrue(reserved.startswith("AQ1 RESERVED "), reserved)
             self.assertEqual(invoke("probe-reservation", *transfer), reserved)
+            inode = reserved.split()[-1]
+            self.assertEqual(invoke("cancel-copy", *transfer, inode), "AQ1 REMOVED")
+            inode = invoke("reserve-copy", *transfer).split()[-1]
+            target.write_bytes(data[:4])
+            cancelled_hold = quarantine / f".retired-{receipt}-1"
+            cancelled_hold.mkdir()
+            self.assertEqual(invoke("cancel-copy", *transfer, inode), "AQ1 REMOVED")
+            self.assertFalse(target.exists())
+            self.assertFalse(cancelled_hold.exists())
+            inode = invoke("reserve-copy", *transfer).split()[-1]
+            target.write_bytes(data[:4])
+            cancelled_hold.mkdir()
+            target.rename(cancelled_hold / "source")
+            self.assertEqual(invoke("cancel-copy", *transfer, inode), "AQ1 REMOVED")
+            self.assertFalse(cancelled_hold.exists())
+            inode = invoke("reserve-copy", *transfer).split()[-1]
+            target.write_bytes(b"wrong prefix")
+            self.assertEqual(invoke("cancel-copy", *transfer, inode), "AQ1 ERROR CHANGED")
+            self.assertEqual(target.read_bytes(), b"wrong prefix")
+            target.write_bytes(data[:4])
+            self.assertEqual(invoke("cancel-copy", *transfer, "0"), "AQ1 ERROR CHANGED")
+            self.assertEqual(target.read_bytes(), data[:4])
+            self.assertEqual(invoke("cancel-copy", *transfer, inode), "AQ1 REMOVED")
+            self.assertFalse(target.exists())
+            self.assertEqual(document.read_bytes(), data)
+            self.assertEqual(invoke("cancel-copy", *transfer, inode), "AQ1 REMOVED")
+            reserved = invoke("reserve-copy", *transfer)
             inode = reserved.split()[-1]
             target.write_bytes(b"wrong prefix")
             self.assertEqual(invoke("fill-copy", *transfer, inode), "AQ1 ERROR CHANGED")

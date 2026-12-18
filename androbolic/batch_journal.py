@@ -50,12 +50,13 @@ def active_on(db, identity):
 class BatchJournal:
     """A backend pins read(id) and change(id, expected, target) to its identity."""
 
-    def __init__(self, path, backend, *, scope=None, exclusive=None):
+    def __init__(self, path, backend, *, scope=None, exclusive=None, on_start=None):
         self.path = path
         self.backend = backend
         self.binding = _encoded(backend.identity)
         self.scope = scope
         self.exclusive = exclusive
+        self.on_start = on_start
 
     @contextmanager
     def _transaction(self):
@@ -93,7 +94,8 @@ class BatchJournal:
     @staticmethod
     def _result(receipt, status, steps, blocked=None):
         result = {"receipt": receipt, "status": status, "steps": [
-            {"id": step["id"], "status": step["status"]} for step in steps
+            {"id": step["id"], "status": step["status"],
+             **({"reason": step["reason"]} if "reason" in step else {})} for step in steps
         ]}
         if blocked is not None:
             result["blocked_step"] = blocked
@@ -117,15 +119,16 @@ class BatchJournal:
             if row is None or row[0] != receipt:
                 raise CheckupError("No matching active batch for this target.")
             steps = json.loads(row[2])
-            if not verify_stale(steps):
-                raise CheckupError("Only a group from a verified older firmware can be archived.")
+            reason = verify_stale(steps)
+            if reason not in ("build_changed", "stale_steps"):
+                raise CheckupError("Finish rollback and verify the stale steps before archiving this group.")
             db.execute("CREATE TABLE IF NOT EXISTS archived_groups (receipt TEXT PRIMARY KEY, target TEXT NOT NULL, "
                        "status TEXT NOT NULL, steps TEXT NOT NULL, reason TEXT NOT NULL)")
-            db.execute("INSERT INTO archived_groups VALUES (?, ?, ?, ?, 'build_changed')",
-                       (receipt, self._target(), row[1], row[2]))
+            db.execute("INSERT INTO archived_groups VALUES (?, ?, ?, ?, ?)",
+                       (receipt, self._target(), row[1], row[2], reason))
             db.execute("DELETE FROM group_measurements WHERE receipt=?", (receipt,))
             db.execute("DELETE FROM runs WHERE receipt=?", (receipt,))
-        return {**self._result(receipt, "archived", steps), "reason": "build_changed"}
+        return {**self._result(receipt, "archived", steps), "reason": reason, "device_writes": False}
 
     def _plan(self, steps):
         if not isinstance(steps, list) or not 1 <= len(steps) <= 16:
@@ -196,6 +199,8 @@ class BatchJournal:
             saved = [{**step, "status": "ready"} for step in steps]
             db.execute("INSERT INTO runs VALUES (?, ?, 'applying', ?, ?)",
                        (receipt, self._target(), owner, _encoded(saved)))
+            if self.on_start:
+                self.on_start(db, self.backend.identity, receipt)
             if measurement is not None:
                 baseline, checks = measurement
                 db.execute("INSERT INTO group_measurements (receipt, baseline, checks) VALUES (?, ?, ?)",
@@ -257,7 +262,7 @@ class BatchJournal:
             if self.exclusive:
                 self.exclusive(db)
             steps, checks = json.loads(raw_steps), json.loads(raw_checks)
-            prepare(steps, checks)
+            prepare(db, steps, checks)
             if self._first_drift(steps, None, "after" if phase == "after" else "before"):
                 raise CheckupError("The build or device state no longer matches the group receipt.")
         return receipt, checks["functions"]
@@ -297,13 +302,30 @@ class BatchJournal:
             with self._transaction() as db:
                 steps = self._owned(db, receipt, owner)
                 step = steps[index]
-                previous_status = step["status"]
-                if previous_status in ("ready", "skipped", "restored"):
+                previous_status = step.get("prior_status", step["status"])
+                unwritten = previous_status in ("ready", "skipped", "restored")
+                if unwritten and not hasattr(self.backend, "stale_reason"):
                     continue
                 try:
-                    current = self.backend.read(step["id"])
+                    reader = getattr(self.backend, "read_for_recovery", self.backend.read)
+                    current = reader(step["id"])
+                    if current is None and hasattr(self.backend, "stale_reason"):
+                        reason = self.backend.stale_reason(step)
+                        if reason:
+                            step.update(status="stale", reason=reason, prior_status=previous_status)
+                            self._save(db, receipt, "pending", steps)
+                            continue
                 except (CheckupError, OSError, KeyboardInterrupt):
                     return self._result(receipt, "pending", steps, step["id"])
+                step.pop("prior_status", None)
+                step.pop("reason", None)
+                if unwritten:
+                    # Never write an untouched step. The final pass still checks
+                    # its original state and leaves unexplained drift pending.
+                    if step["status"] == "stale":
+                        step["status"] = previous_status
+                        self._save(db, receipt, "pending", steps)
+                    continue
                 if _equal(current, step["before"]):
                     step["status"] = "restored"
                     self._save(db, receipt, "pending", steps)
@@ -328,7 +350,9 @@ class BatchJournal:
                 self._save(db, receipt, "pending", steps)
         with self._transaction() as db:
             steps = self._owned(db, receipt, owner)
-            blocked = self._first_drift(steps, None, "before")
+            blocked = next((step for step in steps if step["status"] == "stale"), None)
+            if not blocked:
+                blocked = self._first_drift(steps, None, "before")
             if blocked:
                 if blocked["status"] == "restored":
                     blocked["status"] = "reverting"

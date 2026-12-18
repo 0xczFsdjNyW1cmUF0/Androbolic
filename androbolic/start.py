@@ -406,7 +406,8 @@ def main():
     file_apply = commands.add_parser("quarantine", help="move one approved Downloads file without overwriting")
     file_rollback = commands.add_parser("quarantine-rollback", help="restore one quarantined file without overwriting")
     file_status = commands.add_parser("quarantine-status", help="find an active quarantine receipt")
-    for action in (file_plan, file_apply, file_rollback, file_status):
+    file_archive = commands.add_parser("quarantine-archive", help="archive a stale OTA receipt with a verified copy")
+    for action in (file_plan, file_apply, file_rollback, file_status, file_archive):
         action.add_argument("choice", help="the ID returned by discover")
     for action in (file_plan, file_apply, file_rollback):
         action.add_argument("--helper-sha256", help="use a manually installed helper instead of automatic setup")
@@ -417,6 +418,9 @@ def main():
         action.add_argument("--backup", required=True, type=Path, help="the verified local copy")
     file_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
     file_rollback.add_argument("receipt")
+    file_archive.add_argument("receipt")
+    file_archive.add_argument("--backup", required=True, type=Path)
+    file_archive.add_argument("--confirm", required=True, metavar="RECEIPT")
     group_plan = commands.add_parser("group-plan", help="plan a reversible group of Android changes")
     group_apply = commands.add_parser("group-apply", help="apply the latest approved group")
     group_status = commands.add_parser("group-status", help="find an active group receipt")
@@ -581,11 +585,13 @@ def main():
             target = connect_choice(adb, choice, ready_only=True)
             device = cleanup.Device(adb, target, receipt_lookup=args.command in ("group-status", "group-archive"))
             result = device_batch.run(device, directory, args)
-        elif args.command in ("quarantine-plan", "quarantine", "quarantine-rollback", "quarantine-status"):
+        elif args.command in ("quarantine-plan", "quarantine", "quarantine-rollback", "quarantine-status", "quarantine-archive"):
             from . import quarantine_cli
 
             target = connect_choice(adb, choice, ready_only=True)
-            device = cleanup.Device(adb, target, receipt_lookup=args.command == "quarantine-status")
+            device = cleanup.Device(adb, target, receipt_lookup=args.command in (
+                "quarantine-status", "quarantine-archive",
+            ))
             result = quarantine_cli.run(device, directory, args)
         elif args.command in ("performance", "kernel-profile", "runtime-profile",
                               "storage-scan", "storage-backup", "firmware-review"):

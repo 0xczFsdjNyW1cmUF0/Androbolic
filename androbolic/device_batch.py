@@ -58,7 +58,7 @@ class DeviceBatch:
         with cleanup.journal(directory):
             pass
         self.journal = BatchJournal(directory / "cleanup.sqlite3", self, scope=[choice, device.transport],
-                                    exclusive=self._no_single_change)
+                                    exclusive=self._no_single_change, on_start=cleanup.record_change)
 
     def _no_single_change(self, db):
         if cleanup.active(db, self.device):
@@ -116,8 +116,37 @@ class DeviceBatch:
         current = self.device.shell("getprop", "ro.build.fingerprint")
         return len(originals) == 1 and current == self.device.build and current not in originals
 
+    def stale_reason(self, step):
+        # Only positive evidence can release independent, earlier actions.
+        # Ordinary drift, transport loss and an unreadable package remain blocking.
+        plan = step["before"].get("plan")
+        if not plan or self.device.build != plan["build"]:
+            return None
+        if plan.get("kind") in ("kernel_resource", "governor") or "package" in plan:
+            reason = cleanup.stale_reason(self.device, plan)
+            if reason in ("app_removed", "app_changed", "app_enabled_state_changed", "app_uid_changed",
+                          "boot_changed", "boot_unbound", "kernel_changed", "resource_changed"):
+                return reason
+        return None
+
+    def archive_reason(self, steps):
+        if self.firmware_changed(steps):
+            return "build_changed"
+        self.bind(steps)
+        stale = False
+        for step in steps:
+            if step["status"] == "stale":
+                if self.stale_reason(step) != step["reason"]:
+                    return None
+                stale = True
+            elif (step["status"] not in ("restored", "ready", "skipped")
+                  or self.read(step["id"]) != step["before"]):
+                return None
+        return "stale_steps" if stale else None
+
     def measurement_checkpoint(self, receipt, phase, baseline):
-        def prepare(steps, checks):
+        def prepare(db, steps, checks):
+            cleanup.require_latest_change(db, self.identity, receipt)
             self.bind(steps)
             self.kept = set(checks["packages"])
             self._check_kept()
@@ -128,7 +157,15 @@ class DeviceBatch:
         if self.kept and self.kept - cleanup.inventory(self.device, "-e"):
             raise ChangeRejected("At least one required package could not be verified as enabled.")
 
-    def read(self, key):
+    def read_for_recovery(self, key):
+        try:
+            return self.read(key, recovering=True)
+        except CheckupError:
+            if key.startswith(("package:", "background:")) and self.stale_reason(self.steps[key]):
+                return None
+            raise
+
+    def read(self, key, *, recovering=False):
         if key.startswith("firmware:"):
             from . import firmware_cleanup
             return firmware_cleanup.read(self.device, key)
@@ -137,7 +174,7 @@ class DeviceBatch:
         if self.device.build != plan["build"]:
             raise CheckupError("Android build changed since the group was planned.")
         for applied in (False, True):
-            if cleanup.change_matches(self.device, plan, applied):
+            if cleanup.change_matches(self.device, plan, applied, recovering=recovering):
                 if key.startswith("package:"):
                     enabled = plan["package"] in cleanup.inventory(self.device, "-e")
                     if enabled == applied:
@@ -157,7 +194,7 @@ class DeviceBatch:
             return
         device = self.device
         plan, forward = target["plan"], target["applied"]
-        if self.read(key) != expected:
+        if self.read(key, recovering=not forward) != expected:
             raise ChangeRejected("The group action changed before the write.")
         adapter = cleanup.SETTING_BACKENDS.get(plan.get("kind"))
         try:
@@ -165,6 +202,15 @@ class DeviceBatch:
                 cleanup.restore_change(device, plan)
                 return
             self._check_kept()
+            if "package" in plan:
+                prepare = cleanup.prepare_background if plan.get("kind") == "background" else cleanup.prepare
+                try:
+                    refreshed = prepare(device, plan["package"], plan.get("keep_packages", ()),
+                                        plan.get("keep_functions", ()), plan.get("trial_id"))
+                except CheckupError as error:
+                    raise ChangeRejected(str(error)) from error
+                if refreshed != plan:
+                    raise ChangeRejected("The application no longer matches the approved action.")
             if debloat.launcher(device.shell) != plan["home"]:
                 raise ChangeRejected("Home resolution changed before the write.")
             if adapter:
@@ -175,7 +221,8 @@ class DeviceBatch:
             elif "setting" in plan:
                 cleanup.change_animation(device, plan["setting"], plan["previous"], plan["value"])
             else:
-                device.change("disable-user", plan["package"], plan["version"], plan["previous"])
+                device.change("disable-user", plan["package"], plan["version"], plan["previous"],
+                              plan["installation"])
         except (cleanup.WriteRejected, cleanup.background_trial.PreconditionChanged) as error:
             raise ChangeRejected(str(error)) from error
         except CheckupError as error:
@@ -200,8 +247,8 @@ def run(device, directory, args):
         return journal.active() or {"status": "idle"}
     if args.command == "group-archive":
         if args.confirm != args.receipt:
-            raise CheckupError("Confirm the exact group receipt to archive after a firmware change.")
-        return journal.archive(args.receipt, group.firmware_changed)
+            raise CheckupError("Confirm the exact group receipt to archive a stale group.")
+        return journal.archive(args.receipt, group.archive_reason)
     if args.command == "group-rollback":
         group.bind(journal.recovery_steps(args.receipt))
         return journal.rollback(args.receipt, confirm_uncertain=args.confirm_uncertain)

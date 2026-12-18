@@ -21,6 +21,12 @@ def run(device, directory, args):
     )
     workflow = Quarantine(backend, directory / "quarantine.sqlite3")
     active = workflow.active()
+    if args.command == "quarantine-archive":
+        if args.confirm != args.receipt:
+            raise CheckupError("Confirm the exact quarantine receipt to archive after a firmware change.")
+        if device.shell("getprop", "ro.build.fingerprint") != device.build:
+            raise CheckupError("Could not verify the current firmware.")
+        return workflow.archive(args.receipt, args.backup)
     if args.command == "quarantine-status":
         return active or {"status": "idle"}
     if active and args.command == "quarantine-plan":

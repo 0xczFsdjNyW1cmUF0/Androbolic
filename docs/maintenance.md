@@ -18,6 +18,8 @@ python3 start.py cleanup ID PACKAGE --confirm PLAN_ID
 
 Replace the uppercase placeholders with values from the local output. Use `py -3` or `python` on Windows. The eligible set is limited to enabled third-party apps with a launcher entry, for Android API 24–36 and the foreground Android user 0. Cleanup rejects system packages, Home providers and recognised protected components. Manufacturer packages found during diagnostics remain under review for their exact firmware.
 
+Use the latest single-operation plan once. After a rollback, an installation change or a new plan, review the new preview and obtain fresh approval. A changed role, UID or update time can stop a write. If you enabled an app yourself and rollback refuses to overwrite your choice, verify it and use the reviewed archive procedure below. A CPUFreq receipt is bound to the original boot. After a reboot, verify the live policy before archiving a stale receipt.
+
 ## Choose what to check
 
 Pick functions you actually use. Check them before and after the change, then again after rollback if needed.
@@ -149,6 +151,10 @@ Use the helper on a trusted device where another process cannot modify its conte
 
 Where Android storage rejects an atomic no-replace rename, quarantine creates the other file exclusively, checks its contents and modification time, and records the new file identity before removing the confirmed duplicate. If a reply is lost after the copy was reserved, rollback can resume the same file and clear the verified temporary retirement directory. A missing reservation or a replaced file requires manual review; the tool preserves unverified files. Use the existing receipt and keep the verified backup until recovery is complete.
 
+When the disk fills during a move, keep the original and the verified backup. The beta.4 helper can cancel its own incomplete forward copy after verifying the original, reserved inode and copied prefix. A mismatched file, insufficient space for directory metadata or an older helper can still require manual review. If the result is `uncertain`, keep the receipt, free space outside quarantine and retry recovery with the original helper.
+
+If `quarantine-status` reports `build_changed`, locate and check the local backup and review the files on the updated device. Use `quarantine-archive ID RECEIPT --backup LOCAL_COPY --confirm RECEIPT` only after that review. The command checks the saved size and SHA-256, preserves the old record locally and releases the active slot. It leaves files on Android untouched. Archiving does not restore the file to Downloads.
+
 ## Apply and restore a group
 
 Put one to sixteen actions in a local JSON file in the order you want them applied. This example combines one factory package review with an animation adjustment. Replace the placeholder package and evidence filename with your own reviewed values.
@@ -172,6 +178,8 @@ Use `preinstalled` for another optional factory package. Both require a local pr
 Other action kinds are `package` and `background` with a `package` field, `private_dns` with `hostname`, `freezer` with `value`, `governor` with `policy` and `value`, and `kernel_resource` with `action`, `selector` and `value` as strings. Supply the same `--keep-package`, `--keep-function` and, for kernel actions, `--trial` baseline on both commands. Use the same baseline on both commands to measure a group.
 
 After loss of connection, select the same device again and use `group-status` to pick up the receipt. Undo confirmed writes in reverse order. Add `--confirm-uncertain` only after confirming nobody changed the affected settings independently. If a firmware update permanently blocks recovery, check the device and archive with `group-archive ID RECEIPT --confirm RECEIPT`. This preserves the record and performs no Android write.
+
+After an app update or a kernel reboot, run `group-rollback` first. It skips proven stale targets and restores independent steps. A group with a `stale` step stays `pending`. Review the affected functions and use the same archive command only after resolving the other steps. A failed read or unexplained change still blocks closure. Record the restored timing before starting another operation, even if you intend to undo that operation.
 
 ### Measure a group before and after rollback
 

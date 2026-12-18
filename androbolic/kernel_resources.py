@@ -2,7 +2,7 @@
 
 import re
 
-from .adb_tools import CheckupError
+from .adb_tools import CheckupError, service_payload, shell_service
 
 
 SCHEDULERS = ("none", "mq-deadline", "bfq")
@@ -22,7 +22,7 @@ class PreconditionChanged(CheckupError):
     """The write was rejected before opening the kernel attribute."""
 
 
-_FUNCTIONS = r"""
+_MOUNTS = r"""
 LC_ALL=C
 export LC_ALL
 
@@ -39,7 +39,8 @@ flat_mount() {
       END { exit !(roots == 1 && !bad) }
     ' /proc/self/mountinfo
 }
-
+"""
+_BLOCKS = r"""
 unused_block() {
     [ ! -L "$1/dev" ] && [ -d "$1/holders" ] && [ ! -L "$1/holders" ] || return 1
     for holder in "$1/holders/"*; do
@@ -64,22 +65,25 @@ unused_block() {
         done
     fi
 }
-
+"""
+_RESOURCE = r"""
 read_resource() {
     release="$(uname -r)" || return 1
     [ ! -L /proc/sys/kernel/random/boot_id ] &&
         [ "$(stat -f -c %t /proc/sys/kernel/random/boot_id)" = 9fa0 ] || return 1
     boot="$(cat /proc/sys/kernel/random/boot_id)" || return 1
     number=
-    case "$1" in
-      swappiness)
+"""
+_VM = r"""
+        [ "$1" = swappiness ] || return 1
         [ "$2" = vm ] && cd -P /proc/sys/vm && [ "$(pwd -P)" = /proc/sys/vm ] || return 1
         resource=/proc/sys/vm/swappiness
         attr=swappiness
         magic=9fa0
         flat_mount /proc proc "$resource" "" || return 1
-        ;;
-      io-scheduler)
+"""
+_QUEUE = r"""
+        [ "$1" = io-scheduler ] || return 1
         case "$2" in ''|*[!a-z0-9]*) return 1;; esac
         entry="/sys/block/$2"
         cd -P "$entry" || return 1
@@ -102,9 +106,8 @@ read_resource() {
         [ ! -L queue ] && cd -P queue && [ "$(pwd -P)" = "$resource/queue" ] || return 1
         attr=scheduler
         magic=62656572
-        ;;
-      *) return 1;;
-    esac
+"""
+_VALUE = r"""
     [ -f "$attr" ] && [ ! -L "$attr" ] && [ "$(stat -f -c %t "$attr")" = "$magic" ] || return 1
     if [ "$3" = writable ]; then
         [ -w "$attr" ] || return 1
@@ -119,11 +122,11 @@ read_resource() {
     return 0
 }
 """
-_READ = _FUNCTIONS + r"""
+_READ = r"""
 read_resource "$1" "$2" "$3" || exit 1
 printf '%s\000' "$release" "$boot" "$resource" "$number" "$value"
 """
-_WRITE = _FUNCTIONS + rf"""
+_WRITE = rf"""
 reject() {{ printf '%s' '{_REJECTED}'; exit 0; }}
 [ "$(getprop ro.serialno)" = "$1" ] &&
 [ "$(settings --user 0 get secure android_id)" = "$2" ] &&
@@ -137,6 +140,16 @@ printf '%s' '{_COMPLETED}'
 """
 
 
+def _script(action, command):
+    # The exec: service has a 4096-byte budget including quoting and device data.
+    # Compose only the selected guard. Keep newlines in the shell and awk programs.
+    queue = action == "io-scheduler"
+    script = (_MOUNTS + (_BLOCKS if queue else "") + _RESOURCE
+              + (_QUEUE if queue else _VM) + _VALUE + command)
+    return "\n".join(line.strip() for line in script.splitlines()
+                     if line.strip() and not line.lstrip().startswith("#"))
+
+
 def _validate_target(action, selector, target):
     if action == "swappiness" and selector == "vm" and type(target) is int and 0 <= target <= 100:
         return
@@ -147,7 +160,7 @@ def _validate_target(action, selector, target):
 
 
 def _read(device, action, selector, *, writable=False):
-    raw = device.shell("sh", "-c", _READ, "androbolic-resource-read", action, selector,
+    raw = device.shell("sh", "-c", _script(action, _READ), "androbolic-resource-read", action, selector,
                        "writable" if writable else "read-only")
     fields = raw.split("\0") if isinstance(raw, str) and len(raw) <= 8192 else []
     if len(fields) != 6 or fields[-1]:
@@ -177,13 +190,24 @@ def _read(device, action, selector, *, writable=False):
     return dict(zip(_PINNED, (release, boot, resource, number, available))), current, value
 
 
+def _write_args(device, action, selector, pinned, raw, target):
+    return ("sh", "-c", _script(action, _WRITE), "androbolic-resource-write", *device.identity,
+            action, selector, pinned["kernel_release"], pinned["boot_id"], pinned["resource"],
+            pinned["device_number"], raw, str(target))
+
+
 def prepare(device, action, selector, target):
     """Snapshot one supported writable kernel attribute."""
     _validate_target(action, selector, target)
     device.require_supported()
-    pinned, previous, _ = _read(device, action, selector, writable=True)
+    pinned, previous, raw = _read(device, action, selector, writable=True)
     if target == previous or (action == "io-scheduler" and target not in pinned["available"]):
         raise CheckupError("That kernel value is already active or unavailable.")
+    # Reordering scheduler tokens does not affect their escaped byte count.
+    after = str(target) if action == "swappiness" else " ".join(
+        f"[{name}]" if name == target else name for name in pinned["available"])
+    for current, desired in ((raw, target), (after, previous)):
+        service_payload(shell_service(_write_args(device, action, selector, pinned, current, desired)))
     return {"action": action, "selector": selector, "previous": previous, "value": target,
             "build": device.build, **pinned}
 
@@ -239,11 +263,7 @@ def write(device, plan, *, restore=False):
             _validate_target(action, selector, previous)
     except CheckupError as error:
         raise PreconditionChanged("The kernel resource no longer matches the plan.") from error
-    result = device.shell(
-        "sh", "-c", _WRITE, "androbolic-resource-write", *device.identity, action, selector,
-        pinned["kernel_release"], pinned["boot_id"], pinned["resource"], pinned["device_number"],
-        raw, str(previous if restore else target),
-    )
+    result = device.shell(*_write_args(device, action, selector, pinned, raw, previous if restore else target))
     if result == _REJECTED:
         raise PreconditionChanged("The kernel resource changed or is no longer writable.")
     if result != _COMPLETED or not matches(device, plan, applied=not restore):

@@ -49,6 +49,20 @@ class BackupTests(unittest.TestCase):
     def copy(self, name="Résumé 1.bin"):
         return backup(self.fixture.shell, name, self.output)
 
+    def test_staging_change_during_final_android_check_is_not_published(self):
+        shell = self.fixture.shell
+
+        def concurrent(*args):
+            if args[3] == "androbolic-storage-stamp" and self.fixture.reads:
+                staging = next(self.directory.glob(".androbolic-*/data"))
+                staging.write_bytes(b"x" * len(CONTENTS))
+            return shell(*args)
+
+        self.fixture.shell = concurrent
+        with self.assertRaises(CheckupError):
+            self.copy()
+        self.assertFalse(self.output.exists())
+
     def test_exact_verified_copy_with_spaces_and_unicode(self):
         result = self.copy()
         self.assertEqual(self.output.read_bytes(), CONTENTS)
