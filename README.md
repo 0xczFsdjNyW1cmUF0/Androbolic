@@ -6,7 +6,7 @@
 
 Androbolic helps you clean up and tune an older Android phone, tablet, TV, streaming box or aftermarket head unit from your computer. Disable an app you no longer use, deal with crowded Downloads, or try a targeted system adjustment. Measure the same everyday task before and after, then keep the change or restore the original state.
 
-**Beta [0.1.0-beta.4](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.4)** adds one-use approvals, checks for package changes and recovery of independent group steps. See the [release notes](CHANGELOG.md) and [recovery guide](docs/maintenance.md). Compatibility and repeatable speed gains on physical hardware still need verification. Check your local version with `python3 start.py --version` or `py -3 start.py --version` on Windows.
+**0.1.0-beta.5** adds explicit foreground profile selection for app cleanup and improves recovery after updates, restarts and interrupted transfers. [Published builds](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases). See the [release notes](CHANGELOG.md) and [recovery guide](docs/maintenance.md). Compatibility and repeatable speed gains on physical hardware still need verification. Check your local version with `python3 start.py --version` or `py -3 start.py --version` on Windows.
 
 **First run.** Send the launch link to an AI assistant that can open the repository and run commands on your computer. It prepares the tools and shows a numbered list of devices.
 

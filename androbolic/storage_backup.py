@@ -27,11 +27,15 @@ OPEN_FILE = (
     '[ -f /proc/self/fd/3 ] && [ "$file" -ef /proc/self/fd/3 ] && [ ! -L "$file" ] || exit 1\n'
 )
 FILE_STAMP = OPEN_FILE + (
-    'stamp="$(stat -Lc "%i %Y %s" /proc/self/fd/0 <&3)" || exit 1\n'
+    # Older stat implementations cannot dereference /proc/self/fd.
+    # Retain the shell's same-inode and no-symlink checks on both sides.
+    'metadata() { stat -Lc "%i %Y %s" /proc/self/fd/0 <&3 2>/dev/null || '
+    'stat -c "%i %Y %s" "$file"; }\n'
+    'stamp="$(metadata)" || exit 1\n'
     'set -- "$@" $stamp\n'
     '[ "$#" = 4 ] && [ "$4" -le 268435456 ] || exit 1\n'
     'if command -v sha256sum >/dev/null; then digest="$(sha256sum <&3)" || exit 1; else digest=local; fi\n'
-    '[ "$(stat -Lc "%i %Y %s" /proc/self/fd/0 <&3)" = "$stamp" ] && '
+    '[ "$(metadata)" = "$stamp" ] && '
     '[ "$(stat -c "%i %Y %s" "$file")" = "$stamp" ] && '
     '[ "$file" -ef /proc/self/fd/3 ] && [ ! -L "$file" ] || exit 1\n'
     'printf "%s %s\\n" "$stamp" "${digest%% *}"'

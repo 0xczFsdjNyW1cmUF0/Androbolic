@@ -60,6 +60,15 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(t.command("group-rollback", t.choice, receipt)["status"], "restored")
         self.assertEqual(t.android.scale, "1")
 
+    def test_reformatted_trial_scale_requires_review_before_group_archive(self):
+        t = self.fixture(batches.DeviceBatchTests)
+        receipt = t.apply(t.plan())["receipt"]
+        t.android.scale = "0.50"
+        status = t.command("group-rollback", t.choice, receipt)
+        self.assertEqual(status["status"], "pending")
+        self.assertEqual(t.android.scale, "0.50")
+        self.assertEqual(t.command("group-archive", t.choice, receipt, "--confirm", receipt)["status"], "archived")
+
     def test_external_change_does_not_restore_write_permission(self):
         t = self.fixture(batches.DeviceBatchTests)
         receipt = t.apply(t.plan())["receipt"]

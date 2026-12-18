@@ -49,6 +49,18 @@ class AndroidDescriptorTests(unittest.TestCase):
         self.assertEqual(block.returncode, 0, block.stderr)
         self.assertEqual(base64.b64decode(block.stdout), self.payload)
 
+    def test_backup_metadata_without_stat_dereference_keeps_descriptor_check(self):
+        stubs = ('am() { echo 0; }\n'
+                 'stat() { [ "$1" != -Lc ] || return 1; command stat "$@" 3<&-; }\n')
+        source = f"{self.remote}/{self.fixture.name}"
+        result = self.run_shell(stubs + FILE_STAMP.replace(DOWNLOADS, self.remote), source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.strip().endswith(hashlib.sha256(self.payload).hexdigest()))
+        swapped = ('stat() { [ "$1" != -Lc ] || return 1; '
+                   'mv "$3" "$3.moved" && cp "$3.moved" "$3"; command stat "$@"; }\n')
+        result = self.run_shell(stubs + swapped + FILE_STAMP.replace(DOWNLOADS, self.remote), source)
+        self.assertNotEqual(result.returncode, 0)
+
     @unittest.skipUnless(sys.platform == "linux", "executing a descriptor path requires Linux /proc")
     def test_helper_executes_the_verified_descriptor_and_rejects_changed_bytes(self):
         self.fixture.write_text("#!/bin/sh\nprintf 'AQ1 READY'\n", encoding="utf-8")

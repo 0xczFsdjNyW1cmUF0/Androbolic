@@ -703,6 +703,8 @@ def main():
                                        group_receipt=args.group)
             else:
                 result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)
+            if device.user != "0":
+                result["user"] = device.user
         else:
             notes = set()
 

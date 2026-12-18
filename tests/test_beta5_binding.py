@@ -54,6 +54,7 @@ class BindingTests(unittest.TestCase):
             t.approved()
         self.assertIn(PACKAGE, t.call("cleanup-plan", *args)["apps_to_review"])
         plan = t.call("cleanup-plan", PACKAGE, *args)
+        self.assertEqual(plan["user"], "10")
         r = t.call("cleanup", PACKAGE, "--confirm", plan["plan_id"], *args)
         self.assertEqual(t.android.state, 3)
         self.assertEqual(set(t.android.requested), {"10"})
@@ -107,6 +108,22 @@ class BindingTests(unittest.TestCase):
         plan = cleanup.prepare(device, PACKAGE)
         update += 1
         self.assertFalse(cleanup.same_installation(device, plan, cleanup.package_details(device, PACKAGE)))
+
+    def test_missing_leading_zero_in_android_id_does_not_confuse_profiles(self):
+        a = self.t.android
+        original = a.adb
+        value = "123456789abcdef"
+
+        def android(*args, **kwargs):
+            if args[3:] == cleanup.ANDROID_ID:
+                return value
+            return original(*args, **kwargs)
+
+        device = cleanup.Device(android, (a.port, a.transport))
+        self.assertEqual(device.identity[1], value)
+        for value in ("0" * 16, "unknown", "abcde"):
+            with self.assertRaises(cleanup.CheckupError):
+                cleanup.Device(android, (a.port, a.transport))
 
     def test_ignore_only_volatile_role_metadata(self):
         a = self.t.android

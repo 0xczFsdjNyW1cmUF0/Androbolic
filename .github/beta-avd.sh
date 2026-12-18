@@ -33,6 +33,18 @@ image="system-images;android-$ANDROID_API;google_apis;$abi"
 packages=( 'emulator' "$image" 'platforms;android-34' 'build-tools;34.0.0' )
 if [[ "$ACCEPTANCE_MODE" == maintenance ]]; then packages+=( 'ndk;27.3.13750724' ); fi
 sdkmanager --install "${packages[@]}"
+if [[ "$ANDROID_API" == 34 && "$ACCEPTANCE_MODE" == maintenance ]]; then
+  python3 -B - <<'PY'
+from pathlib import Path
+import os
+from androbolic import quarantine_provision as q
+compiler = q._compiler(Path(os.environ["ANDROID_HOME"]) / "ndk/27.3.13750724")
+for name, abi in q._ABIS.items():
+    first = q._build(compiler, abi)
+    assert first == q._build(compiler, abi), name
+    print(f"PASS reproducible helper build for {name}.")
+PY
+fi
 emulator -accel-check
 adb version
 avd="androbolic-${ACCEPTANCE_MODE}-ci"

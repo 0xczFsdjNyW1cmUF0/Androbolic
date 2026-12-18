@@ -217,7 +217,22 @@ def quarantine(choice, lab):
     assert digest(source) == expected
     helper_pattern = "find /data/local/tmp -maxdepth 1 -type f -name 'androbolic-quarantine-*'"
     assert not shell(helper_pattern).stdout.strip(), "fixture must start without a quarantine helper"
-    copied = cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
+    try:
+        copied = cli("storage-backup", choice, "--output", str(backup), "--", FILENAME)
+    except RuntimeError:
+        # Restrict failure diagnostics to stage numbers and known tool names.
+        sys.path.insert(0, str(Path.cwd()))
+        from androbolic.storage_backup import FILE_STAMP, READ_BLOCK
+        import shlex
+        for label, script in (("stamp", FILE_STAMP), ("read", READ_BLOCK)):
+            numbered = script.split("exit 1")
+            traced = "".join(part + f"exit {n}" for n, part in enumerate(numbered[:-1], 21)) + numbered[-1]
+            probe = shell(shlex.join(["sh", "-c", traced, "probe", source, "0"] if label == "read"
+                                     else ["sh", "-c", traced, "probe", source]), check=False)
+            print(f"Storage {label} probe exit {probe.returncode}.")
+        for tool in ("stat", "sha256sum", "base64", "od"):
+            print(f"Storage tool {tool} available: {shell('command -v ' + tool, check=False).returncode == 0}")
+        raise
     assert copied["status"] == "verified_copy" and copied["sha256"] == expected
     assert hashlib.sha256(backup.read_bytes()).hexdigest() == expected
     if int(os.environ["ANDROID_API"]) < 26:

@@ -126,6 +126,11 @@ class DeviceBatch:
         plan = step["before"].get("plan")
         if not plan or self.device.build != plan["build"]:
             return None
+        if step["id"].startswith("animation:"):
+            current = debloat.animation_value(self.device.shell, plan["setting"])
+            if (current is not None and current != plan["value"] and float(current) == float(plan["value"])
+                    and cleanup.window_scale_matches(self.device, plan["setting"], current, require_enabled=False)):
+                return "setting_reformatted"
         if plan.get("kind") in ("kernel_resource", "governor") or "package" in plan:
             reason = cleanup.stale_reason(self.device, plan)
             if reason in ("app_removed", "app_changed", "app_enabled_state_changed", "app_uid_changed",
