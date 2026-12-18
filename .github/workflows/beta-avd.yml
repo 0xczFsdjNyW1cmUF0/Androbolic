@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb]
+        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb, open-adb-linux]
 
 permissions:
   contents: read
@@ -54,7 +54,7 @@ jobs:
   generations:
     # Opt in once for a compatibility sweep. Ordinary pushes keep the compact matrix.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && inputs.target != 'open-adb-linux') ||
       (github.event_name == 'push' && (contains(github.event.head_commit.message, '[generations]') ||
       contains(github.event.head_commit.message, '[app-trials]') ||
       contains(github.event.head_commit.message, '[compatibility-only]')))
@@ -102,13 +102,13 @@ jobs:
           sudo apt-get -qq install --no-install-recommends -y qemu-user
           python3 -B - < .github/open-adb-arch.py
 
-  open-mac:
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'open-adb'
+  open-host:
+    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'open-adb' || inputs.target == 'open-adb-linux')
     name: Open ADB / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: ${{ fromJSON(inputs.target == 'open-adb-linux' && '["ubuntu-24.04"]' || '["macos-15","macos-15-intel"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
@@ -123,7 +123,11 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: bash .github/open-adb.sh
       - name: Offline installer and launcher tests
+        if: runner.os == 'macOS'
         run: |
           for suite in open_adb adb_tools start; do
             python3 -B -m unittest discover -s tests -p "test_${suite}.py"
           done
+      - name: Linux host regression suite with populated cache
+        if: runner.os == 'Linux'
+        run: python3 -B -m unittest discover -s tests
