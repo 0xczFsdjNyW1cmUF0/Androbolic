@@ -527,6 +527,8 @@ def main():
     record.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
                         help="report works, fails or unchecked; repeat for each function")
     record.add_argument("--ad-events", type=int, help="ad events the owner observed during the same task")
+    record.add_argument("--resources", action="store_true",
+                        help="include RAM and recent CPU/memory pressure at recording time in all phases")
     report = commands.add_parser("trial-report", help="compare saved measurements without a connected device")
     report.add_argument("before", type=Path)
     report.add_argument("after", type=Path)
@@ -723,7 +725,7 @@ def main():
                 result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,
                                        mode=args.mode, checks=args.check_function, ad_events=args.ad_events,
                                        baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot,
-                                       group_receipt=args.group)
+                                       group_receipt=args.group, resources=args.resources)
             else:
                 result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)
             if device.user != "0":

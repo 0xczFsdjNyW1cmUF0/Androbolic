@@ -225,6 +225,60 @@ class TrialTests(unittest.TestCase):
         after = self.record("after", [1, 2, 3, 4, 5], baseline=before)
         self.assertEqual(json.loads(after.read_text())["checks"]["bluetooth-audio"], "unchecked")
 
+    def test_resource_snapshot_inherited_across_cleanup_and_rollback(self):
+        real = self.device.adb
+        def read(*args, **kwargs):
+            if args[-2:] == ("cat", "/proc/meminfo"):
+                return "MemTotal: 1048576 kB\nMemAvailable: %d kB" % (500000 if self.device.state == 3 else 90000)
+            if args[-2:] == ("cat", "/proc/pressure/cpu"):
+                return "some avg10=15.12 avg60=4.00 avg300=0.00 total=500"
+            if args[-2:] == ("cat", "/proc/pressure/memory"):
+                raise start.CheckupError("not supported")
+            return real(*args, **kwargs)
+        with patch.object(self.device, "adb", read):
+            before = self.record("before", [200] * 5, "--resources")
+            receipt = self.apply(before)
+            after = self.record("after", [200] * 5, baseline=before)
+            self.run_cli("rollback", receipt)
+            restored = self.record("restored", [200] * 5, baseline=before)
+        report = self.run_cli("trial-report", before, after, "--restored", restored, offline=True)
+        snapshots = report["resource_snapshots"]
+        self.assertEqual(snapshots["before"], snapshots["restored"])
+        self.assertEqual(snapshots["before"]["available_kib"], 90000)
+        self.assertEqual(snapshots["after"]["available_kib"], 500000)
+        self.assertEqual(snapshots["after"]["cpu_some_avg10_percent"], 15.12)
+        self.assertIsNone(snapshots["after"]["memory_some_avg10_percent"])
+        self.assertEqual(report["timing"]["result"], "unclear")
+        self.assertNotIn(receipt, json.dumps(report))
+        saved = json.loads(after.read_text())
+        for field, value in [("available_kib", 1048577), ("total_kib", True), ("cpu_some_avg10_percent", -1),
+                             ("memory_some_avg10_percent", float("nan")), ("extra", "secret")]:
+            modified = {**saved, "resource_snapshot": {**saved["resource_snapshot"], field: value}}
+            after.write_text(json.dumps(modified))
+            with self.assertRaises(SystemExit):
+                self.run_cli("trial-report", before, after, offline=True)
+        del saved["resource_snapshot"]
+        after.write_text(json.dumps(saved))
+        with self.assertRaises(SystemExit):
+            self.run_cli("trial-report", before, after, offline=True)
+
+    def test_resource_collection_cannot_start_after_the_baseline(self):
+        before = self.record("before", [200] * 5)
+        self.assertNotIn("resource_snapshot", json.loads(before.read_text()))
+        self.apply(before)
+        with self.assertRaises(SystemExit):
+            self.record("after", [201] * 5, "--resources", baseline=before)
+
+    def test_duplicate_memory_fields_cannot_produce_a_snapshot_value(self):
+        from androbolic import performance
+        def shell(*args):
+            if args[-1] == "/proc/meminfo":
+                return "MemTotal: 64000 kB\nMemAvailable: 60000 kB\nMemAvailable: 600 kB"
+            return "some avg10=0.10\nsome avg10=90.20"
+        values = performance.resource_snapshot(shell)
+        self.assertIsNone(values["available_kib"])
+        self.assertIsNone(values["cpu_some_avg10_percent"])
+
     def test_demo_runs_without_adb_and_labels_results(self):
         with patch.object(start.cleanup, "rollback", wraps=start.cleanup.rollback) as rollback:
             result = self.run_cli("demo", offline=True)

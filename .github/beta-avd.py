@@ -601,7 +601,7 @@ def pressure(choice, avd, api, lab):
         invoke("adb", "-s", SERIAL, "uninstall", PACKAGE)
 
     with catalog_trial.fixture(trial.guard, installed, install, remove):
-        trial.run(choice)
+        trial.run(choice, lab)
     print("PASS load package removed, Home and package rollback verified.")
 
 

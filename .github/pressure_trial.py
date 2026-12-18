@@ -266,8 +266,17 @@ class Trial:
 
     def sample(self, task):
         package, initial, action = self.tasks[task]
-        self.read("am", "force-stop", "--user", "0", package)
-        self.await_exit(package)
+        if self.api == 25:
+            # Nougat can already have a process again by the first pidof after
+            # force-stop. Ask ActivityManager to stop and launch together.
+            if task == "settings":
+                initial = ("-n", "com.android.settings/.Settings")
+            initial = ("-S", *initial)
+            previous = self.pid(package)
+        else:
+            self.read("am", "force-stop", "--user", "0", package)
+            self.await_exit(package)
+            previous = None
         times, screens, ids = [], [], []
         for inside, args in enumerate((initial, action)):
             output = self.read("am", "start", "-W", "--user", "0", *args)
@@ -281,6 +290,8 @@ class Trial:
             times.append(duration)
             screens.append(canonical(package, component))
             ids.append(self.pid(package))
+            if not inside and (not ids[0] or ids[0] == previous):
+                raise ValueError("old process retained or cold start not verified")
             time.sleep(.45)
             for attempt in range(5):
                 try:
@@ -350,15 +361,13 @@ class Trial:
             self.check_state(False)
             self.await_exit(PACKAGE)
 
-    def run(self, choice):
-        self.original = self.host.package_state()
-        if self.original not in (0, 1):
-            raise ValueError("invalid initial package state")
-        self.check_state(False)
+    def preflight(self):
         tasks = []
         for task in self.tasks:
+            self.guard()
             try:
-                self.guard()
+                # The first start on a fresh guest alone cannot test a cold relaunch.
+                self.sample(task)
                 self.sample(task)
             except (ValueError, RuntimeError) as error:
                 print("Unavailable task:", task, str(error))
@@ -367,7 +376,17 @@ class Trial:
                 print("PASS ordinary app cold start and next screen:", task)
         if not tasks:
             raise ValueError("no verified ordinary application")
+        return tasks
+
+    def run(self, choice, lab):
+        self.original = self.host.package_state()
+        if self.original not in (0, 1):
+            raise ValueError("invalid initial package state")
+        self.check_state(False)
+        tasks = self.preflight()
         idle = self.phase(tasks, "idle", False)
+        self.guard()
+        self.check_resources(choice, lab, idle)
         self.mb = min(768, self.total // 2, self.available() - self.total * 17 // 100)
         if self.mb < 64:
             raise ValueError("insufficient headroom for controlled load")
@@ -387,3 +406,19 @@ class Trial:
                   all(m["repeatable"] for m in metrics.values()))))
         if len(tasks) != 2:
             raise ValueError("ordinary app coverage incomplete")
+
+    def check_resources(self, choice, lab, idle):
+        baseline = lab / "idle.trial.json"
+        task = next(iter(idle))
+        values = idle[task]["cold_ms"]
+        self.host.cli("trial-record", choice, "before", "app-start", str(baseline),
+                      "--scenario", "Cold start of " + task + " on an idle emulator",
+                      "--mode", "cold", "--resources", "--samples-ms", *map(str, values))
+        saved = json.loads(baseline.read_text(encoding="utf-8"))
+        snapshot = saved["resource_snapshot"]
+        if (saved["samples_ms"] != values or snapshot["total_kib"] // 1024 != self.total
+                or set(snapshot) != {"total_kib", "available_kib", "cpu_some_avg10_percent",
+                                     "memory_some_avg10_percent"}):
+            raise ValueError("resource snapshot not verified")
+        print("PASS trial-record resource snapshot. Observed fields:",
+              sorted(k for k, v in snapshot.items() if v is not None))

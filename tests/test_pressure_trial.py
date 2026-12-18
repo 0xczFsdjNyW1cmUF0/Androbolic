@@ -216,3 +216,45 @@ class PressureTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "still running"):
                 trial.await_exit("com.android.settings")
             self.assertGreater(trial.pid.call_count, 1)
+
+    def test_nougat_requires_forced_start_and_a_new_process(self):
+        def read(*args):
+            if args[:2] == ("am", "start"):
+                launches.append(args)
+                return ("Status: ok\nActivity: com.android.settings/" +
+                        (".Settings" if len(launches) == 1 else ".Display") + "\nTotalTime: 250")
+            if args[:2] == ("dumpsys", "window"):
+                return "mCurrentFocus=Window{f01 u0 com.android.settings/" + (
+                    ".Settings}" if len(launches) == 1 else ".Display}")
+            self.fail("unexpected call")
+        probe = object.__new__(lab.Trial)
+        probe.api, probe.screens = 25, {}
+        probe.tasks = lab.tasks_for("package:com.android.settings", 25)
+        probe.read = read
+        with patch.object(lab.time, "sleep"):
+            for pid in ("42", "43"):
+                launches = []
+                values = iter(("42", pid, pid))
+                probe.pid = lambda pkg: next(values)
+                if pid == "42":
+                    with self.assertRaisesRegex(ValueError, "old process"):
+                        probe.sample("settings")
+                else:
+                    self.assertEqual(probe.sample("settings"), [250, 250])
+                    self.assertIn("-S", launches[0])
+                    self.assertIn("com.android.settings/.Settings", launches[0])
+                    self.assertNotIn("-S", launches[1])
+
+    def test_preflight_excludes_a_task_that_fails_on_consecutive_launch(self):
+        probe = object.__new__(lab.Trial)
+        probe.guard = lambda: None
+        probe.tasks = dict.fromkeys(["settings", "files"])
+        events = []
+        def sample(task):
+            if task == "settings" and task in events:
+                raise ValueError("old process")
+            events.append(task)
+        probe.sample = sample
+        with patch("builtins.print"):
+            self.assertEqual(probe.preflight(), ["files"])
+        self.assertEqual(events, ["settings", "files", "files"])
