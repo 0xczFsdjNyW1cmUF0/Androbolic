@@ -131,3 +131,32 @@ class PressureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "load not ready"):
             trial.cycle("choice", [])
         self.assertIn(("am", "force-stop", "--user", "0", lab.PACKAGE), events)
+
+    def test_old_kernel_file_page_estimate_is_explicit_and_never_switches(self):
+        text = ("MemTotal: 1024000 kB\nMemFree: 102400 kB\nActive(file): 61440 kB\n"
+                "Inactive(file): 40960 kB\nCached: 409600 kB\nShmem: 307200 kB")
+        self.assertEqual(lab.memory_source(text, 25), "free_plus_file_pages")
+        self.assertEqual(lab.memory(text, "free_plus_file_pages"), (1000, 200))
+        with self.assertRaises(ValueError):
+            lab.memory(text)
+        for t in (text + "\nMemAvailable: bad", text + "\nMemAvailable: 10000 kB",
+                  text.replace("Active(file)", "Active"), text + "\nMemFree: 2 kB"):
+            with self.assertRaises(ValueError):
+                lab.memory(t, "free_plus_file_pages")
+        with self.assertRaises(ValueError):
+            lab.memory_source(text, 34)
+
+    def test_resumed_screen_must_match_component_user_and_package(self):
+        record = "topResumedActivity=ActivityRecord{abc u0 com.android.settings/.Settings t9}"
+        lab.resumed(record, "com.android.settings", ".Settings")
+        lab.resumed(record.replace("topResumedActivity=", "mResumedActivity: "), "com.android.settings", ".Settings")
+        for text in (record + "\n" + record, record.replace("u0", "u1"), record.replace(".Settings ", ".Other ")):
+            with self.assertRaises(ValueError):
+                lab.resumed(text, "com.android.settings", ".Settings")
+
+    def test_file_task_chooses_only_a_known_installed_handler(self):
+        for pkg in ("com.google.android.documentsui", "com.android.documentsui"):
+            tasks = lab.tasks_for("package:com.android.settings\npackage:" + pkg, 34)
+            self.assertEqual(tasks["files"][0], pkg)
+            self.assertIn(pkg + "/com.android.documentsui.files.FilesActivity", tasks["files"][1])
+        self.assertNotIn("files", lab.tasks_for("package:com.android.documentsui.fake", 25))

@@ -46,16 +46,32 @@ def measurement(output, package, inside=False):
     return int(value), activity[1]
 
 
-def memory(text):
+def memory_source(text, api):
+    source = "mem_available"
+    if api == 25 and not re.search(r"^MemAvailable:", text, re.M):
+        source = "free_plus_file_pages"
+    memory(text, source)
+    return source
+
+
+def memory(text, source="mem_available"):
     def read(field):
-        matches = re.findall(r"^" + field + r":[ \t]+([1-9]\d{0,9}) kB$", text.replace("\r", ""), re.M)
-        if len(matches) != 1:
+        rows = [s for s in text.splitlines() if s.startswith(field + ":")]
+        match = re.fullmatch(re.escape(field) + r":[ \t]+(\d{1,10}) kB", rows[0]) if len(rows) == 1 else None
+        if not match:
             raise ValueError("invalid " + field)
-        return int(matches[0]) // 1024
-    total, available = read("MemTotal"), read("MemAvailable")
+        return int(match[1])
+    total = read("MemTotal")
+    if source == "free_plus_file_pages" and not re.search(r"^MemAvailable:", text, re.M):
+        # A separate proxy for old kernels. Cached includes the worker's shared pages.
+        available = read("MemFree") + read("Active(file)") + read("Inactive(file)")
+    elif source == "mem_available":
+        available = read("MemAvailable")
+    else:
+        raise ValueError("memory source changed")
     if not 0 < available <= total:
         raise ValueError("invalid available memory")
-    return total, available
+    return total // 1024, available // 1024
 
 
 @contextmanager
@@ -117,13 +133,29 @@ def pressure_verified(cycles, total):
     return True
 
 
+def canonical(package, name):
+    name = package + name if name.startswith(".") else name
+    if package == "com.android.settings" and name == "com.android.settings.homepage.SettingsHomepageActivity":
+        return "com.android.settings.Settings"
+    return name
+
+
+def resumed(text, package, component):
+    for label in (r"topResumedActivity=", r"mResumedActivity[:=] *", r"mFocusedActivity[:=] *"):
+        rows = re.findall(r"^\s*" + label + r"([^\r\n]+)", text, re.M)
+        if rows:
+            break
+    record = re.match(r"ActivityRecord\{[0-9a-f]+ u0 " + re.escape(package) + r"/([\w.$]+) ",
+                      rows[0]) if len(rows) == 1 else None
+    if not record or canonical(package, record[1]) != canonical(package, component):
+        raise ValueError("resumed activity differs from launch")
+
+
 def focus(text, package, component):
     rows = re.findall(r"^\s*mCurrentFocus=([^\r\n]+)", text, re.M)
     window = re.fullmatch(r"Window\{[0-9a-f]+ u0 " + re.escape(package) + r"/([a-zA-Z0-9_.$]+)\}",
                           rows[0]) if len(rows) == 1 else None
-    def full(name):
-        return package + name if name.startswith(".") else name
-    if not window or full(window[1]) != full(component):
+    if not window or canonical(package, window[1]) != canonical(package, component):
         raise ValueError("target screen not in foreground")
 
 
@@ -132,11 +164,19 @@ def verify_screens(ids, activities, expected):
         raise ValueError("app restarted or screen pair changed")
 
 
-TASKS = {
-    "settings": ("com.android.settings", ("-a", "android.settings.DISPLAY_SETTINGS")),
-    "contacts": ("com.android.contacts", ("-a", "android.intent.action.INSERT", "-t",
-                                         "vnd.android.cursor.dir/contact")),
-}
+def tasks_for(inventory, api):
+    packages = set(inventory.splitlines())
+    settings = "com.android.settings"
+    tasks = {"settings": (settings, ("-a", "android.settings.SETTINGS", "-p", settings),
+                          ("-a", "android.settings.DISPLAY_SETTINGS", "-p", settings))}
+    for files in ("com.android.documentsui", "com.google.android.documentsui"):
+        if "package:" + files in packages:
+            activity = "com.android.documentsui." + ("files." if api >= 26 else "") + "FilesActivity"
+            tasks["files"] = (files, ("-a", "android.intent.action.MAIN", "-n", files + "/" + activity),
+                              ("-a", "android.intent.action.OPEN_DOCUMENT", "-t", "text/plain", "-c",
+                               "android.intent.category.OPENABLE", "-p", files))
+            break
+    return tasks
 
 
 class Trial:
@@ -150,7 +190,11 @@ class Trial:
             raise ValueError("missing boot identity")
         self.guard()
         self.home = host.home_component()
-        self.total, _ = memory(self.read("cat", "/proc/meminfo"))
+        raw = self.read("cat", "/proc/meminfo")
+        self.source = memory_source(raw, api)
+        self.total, _ = memory(raw, self.source)
+        self.tasks = tasks_for(self.read("pm", "list", "packages"), api)
+        print("Memory source:", self.source, "tasks:", list(self.tasks))
         self.screens = {}
         self.token = self.worker = None
 
@@ -166,7 +210,7 @@ class Trial:
             raise ValueError("guest changed")
 
     def available(self):
-        total, available = memory(self.read("cat", "/proc/meminfo"))
+        total, available = memory(self.read("cat", "/proc/meminfo"), self.source)
         if self.total != total:
             raise ValueError("guest memory changed")
         return available
@@ -212,14 +256,13 @@ class Trial:
             raise ValueError("load still running after cleanup")
 
     def sample(self, task):
-        package, action = TASKS[task]
+        package, initial, action = self.tasks[task]
         self.read("am", "force-stop", "--user", "0", package)
         if self.pid(package):
             raise ValueError("target still running")
         times, screens, ids = [], [], []
-        for inside, args in enumerate((("-a", "android.intent.action.MAIN", "-c",
-                                        "android.intent.category.LAUNCHER"), action)):
-            output = self.read("am", "start", "-W", "--user", "0", *args, "-p", package)
+        for inside, args in enumerate((initial, action)):
+            output = self.read("am", "start", "-W", "--user", "0", *args)
             try:
                 duration, component = measurement(output, package, inside)
             except ValueError:
@@ -228,15 +271,27 @@ class Trial:
                 print("Unconfirmed launch:", task, "internal" if inside else "cold", flags)
                 raise
             times.append(duration)
-            screens.append(component)
+            screens.append(canonical(package, component))
             ids.append(self.pid(package))
             time.sleep(.45)
             for attempt in range(5):
                 try:
-                    focus(self.read("dumpsys", "window"), package, component)
+                    windows = self.read("dumpsys", "window")
+                    try:
+                        focus(windows, package, component)
+                    except ValueError:
+                        # Some window dumps omit current focus. Verify the resumed activity
+                        # independently. Never accept a conflicting foreground window.
+                        if re.search(r"^\s*mCurrentFocus=", windows, re.M):
+                            raise
+                        resumed(self.read("dumpsys", "activity", "activities"), package, component)
                     break
                 except ValueError:
                     if attempt == 4:
+                        print("Screen verification failed:", task, "internal" if inside else "cold",
+                              "focus entries:", windows.count("mCurrentFocus="),
+                              "matching package:", bool(re.search(r"mCurrentFocus=.*? u0 " +
+                                                                  re.escape(package) + "/", windows)))
                         raise
                     time.sleep(.3)
         pair = tuple(screens)
@@ -294,7 +349,7 @@ class Trial:
             raise ValueError("invalid initial package state")
         self.check_state(False)
         tasks = []
-        for task in TASKS:
+        for task in self.tasks:
             try:
                 self.guard()
                 self.sample(task)
@@ -319,8 +374,9 @@ class Trial:
             metrics = {key: evaluate([[row[key] for row in cycle] for cycle in rows])
                        for key in ("cold_ms", "screen_ms")}
             print("PRESSURE_RESULT", json.dumps(dict(api=self.api, task=task, total_mib=self.total,
-                  allocated_mib=self.mb, idle=idle[task], cycles=rows, pressure_verified=pressure,
+                  allocated_mib=self.mb, memory_source=self.source, idle=idle[task], cycles=rows,
+                  pressure_verified=pressure,
                   metrics=metrics, rollback=True, stable_under_pressure=pressure and
                   all(m["repeatable"] for m in metrics.values()))))
-        if len(tasks) != len(TASKS):
+        if len(tasks) != 2:
             raise ValueError("ordinary app coverage incomplete")
