@@ -61,9 +61,15 @@ def role_holders(output, user_id="0"):
         raise CheckupError(error)
     holders = set()
     for role in roles:
-        if (not isinstance(role, dict) or set(role) - {"name", "holders", "fallback_enabled"}
+        if (not isinstance(role, dict) or set(role) - {"name", "holders", "fallback_enabled", "active_user_id"}
                 or not isinstance(role.get("name"), str) or not role["name"]):
             raise CheckupError(error)
+        # Android 16 can name the active profile for a cross-profile role.
+        # A different active user must never exempt a local holder from protection.
+        if "active_user_id" in role:
+            active = role["active_user_id"]
+            if not isinstance(active, str) or not re.fullmatch(r"0|[1-9][0-9]{0,4}", active) or int(active) > 21473:
+                raise CheckupError(error)
         for package in _repeated(role, "holders"):
             if not isinstance(package, str) or not INVENTORY_LINE.fullmatch(f"package:{package}"):
                 raise CheckupError(error)

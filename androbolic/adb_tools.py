@@ -184,10 +184,13 @@ def _pinned_request(serial, transport_id, args, deadline, *, legacy=False):
                     raise TransportError("The selected ADB device is unavailable or ambiguous.")
             check_serial(endpoint, transport_id, serial, deadline)
 
-            service = shell_service(args)
-            if legacy:
-                # Old toolbox may lack printf. echo and the exit code are shell builtins.
-                service = f"shell:{shlex.join(args)} 2>/dev/null; rc=$?; echo; echo {EXIT_MARKER}$rc"
+            if legacy or _legacy_read(args):
+                # Lollipop can accept exec: while lacking printf. Emit a complete
+                # marker in the first request, without replaying partial reads.
+                protocol = "shell" if legacy else "exec"
+                service = f"{protocol}:{shlex.join(args)} 2>/dev/null; rc=$?; echo; echo {EXIT_MARKER}$rc"
+            else:
+                service = shell_service(args)
             if not request(sock, service, deadline):
                 if not legacy and _legacy_read(args):
                     return _pinned_request(serial, transport_id, args, deadline, legacy=True)
@@ -213,12 +216,14 @@ def _pinned_request(serial, transport_id, args, deadline, *, legacy=False):
     return data[:marker.start()].decode("utf-8", errors="replace")
 
 
-def run_adb(*args, executable=None, input_text=None, transport_id=None, legacy_pty=False):
+def run_adb(*args, executable=None, input_text=None, transport_id=None, legacy_pty=False,
+            transport_timeout=ADB_TIMEOUT):
     if transport_id is not None:
         if len(args) < 4 or args[0] != "-s" or args[2] != "shell" or input_text is not None:
             raise CheckupError("ADB transport binding requires a serial-scoped shell command.")
-        if legacy_pty:
-            return _pinned_request(args[1], transport_id, args[3:], time.monotonic() + ADB_TIMEOUT, legacy=True)
+        if legacy_pty or transport_timeout != ADB_TIMEOUT:
+            return _pinned_request(args[1], transport_id, args[3:], time.monotonic() + transport_timeout,
+                                   legacy=legacy_pty)
         return pinned_shell(args[1], transport_id, args[3:])
 
     if executable is None:

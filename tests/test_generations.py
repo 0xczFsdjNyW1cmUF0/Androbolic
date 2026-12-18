@@ -34,6 +34,14 @@ class OldAndroid:
 
 
 class GenerationsTests(unittest.TestCase):
+    def test_reject_legacy_cleanup_before_querying_modern_user_or_app_commands(self):
+        from androbolic.cleanup import Device
+        for api in ("1", "10", "15", "21", "23"):
+            source = OldAndroid(api)
+            with self.assertRaisesRegex(CheckupError, "Cleanup requires supported Android"):
+                Device(source, ("fixture", "5"))
+            self.assertEqual(source.calls, ["getprop ro.build.version.sdk"])
+
     def test_emulator_series_requires_two_separated_ranges_and_restored_control(self):
         from androbolic import trial
         series = {"before": [100, 103, 106, 109, 112], "after": [60, 55, 60, 65, 60],
@@ -44,6 +52,7 @@ class GenerationsTests(unittest.TestCase):
         self.assertEqual(trial.emulator_series([series, series])["result"], "unclear")
         for bad in (dict(series, after=[99, 100, 99, 99, 99]), dict(series, restored=[60] * 5)):
             self.assertEqual(trial.emulator_series([series, bad])["result"], "unclear")
+
     def test_missing_sdk_only_uses_an_unambiguous_early_release_for_read_only(self):
         source = OldAndroid("")
         source.responses["getprop ro.build.version.release"] = "1.1"

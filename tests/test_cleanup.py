@@ -358,6 +358,17 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(self.call("cleanup-plan")["apps_to_review"], [PACKAGE])
         self.assertEqual(self.call("cleanup-plan", PACKAGE)["action"], "disable-user")
 
+    def test_android_16_cross_profile_role_protects_holders_even_when_another_user_is_active(self):
+        from androbolic.android_roles import role_holders
+        from androbolic.adb_tools import CheckupError
+        dump = ("ROLE MANAGER STATE (dumpsys role):\n{\nuser_states={\n"
+                "user_id=0\nroles={\nname=android.app.role.BROWSER\nactive_user_id=10\n"
+                "fallback_enabled=true\nholders=" + PACKAGE + "\n}\n}\n}")
+        self.assertEqual(role_holders(dump), {PACKAGE})
+        for value in ("unknown", "10\nactive_user_id=0", "0\nunknown_field=1", "-2", "99999999999"):
+            with self.subTest(value=value), self.assertRaises(CheckupError):
+                role_holders(dump.replace("active_user_id=10", "active_user_id=" + value))
+
     def test_camera_handler_is_excluded_and_change_rechecked(self):
         self.android.extra = ('requested permissions:\n  android.permission.CAMERA\n'
                               'queriesIntents=[Intent { act=android.media.action.IMAGE_CAPTURE }]')

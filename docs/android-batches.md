@@ -34,7 +34,7 @@ On Windows, use `py -3` or `python`. Start with [guided discovery](setup.md#term
 
 Test fixtures deliberately use an absent animation setting on older profiles and an explicit value on newer ones to cover two rollback representations. These fixtures do not assert defaults for production firmware. Tests run successful and failed recovery on each synthetic API 24–36 and verify that API 37 and unknown versions remain read-only.
 
-[Live cleanup](maintenance.md) is available for one eligible third-party app on API 24–36 with Android user 0 active and a verifiable device and build. The API range defines which versions the CLI can accept. Use the [report template](device-report.md) to record results for your exact firmware.
+[Live cleanup](maintenance.md) is available for one eligible third-party app on API 24–36 with a verifiable device, foreground user and build. User 0 is the default. For another active profile, keep the same `--user N` through rollback and omit timing. The API range defines which versions the CLI can accept. Use the [report template](device-report.md) to record results for your exact firmware.
 
 [SDK releases and API levels](https://developer.android.com/tools/releases/platforms) · [Android Wireless debugging](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi) · [Background limits](https://developer.android.com/about/versions/oreo/background) · [App Standby](https://developer.android.com/topic/performance/appstandby) · [Hibernation](https://developer.android.com/topic/performance/app-hibernation) · [Cached apps freezer](https://source.android.com/docs/core/perf/cached-apps-freezer) · [ART Service](https://source.android.com/docs/core/runtime/configure/art-service) · [Android 15 foreground service timeouts](https://developer.android.com/about/versions/15/changes/foreground-service-types) · [Android 17 changes](https://developer.android.com/about/versions/17/release-notes)
 
@@ -65,6 +65,6 @@ python start.py avd-status ID AVD
 python start.py avd-rollback ID AVD --confirm RECEIPT
 ~~~
 
-When Settings accepts a scale but WindowManager does not confirm it, the experiment restores and verifies the original setting before testing the launch flag. The report marks this as `inactive_restored`. Guests before API 15 use Back and reopen. Later guests force-stop Settings before launching. Only compare timings within one mode.
+When Settings accepts a scale but WindowManager does not confirm it, the experiment restores and verifies the original setting before testing the launch flag. The report marks this as `inactive_restored`. Guests through API 15 use Back and reopen. Later guests force-stop Settings before launching. Only compare timings within one mode.
 
 After interruption rediscover the same AVD and check avd-status. If the original value has not returned, add --confirm-uncertain only when the owner confirms no independent change. Stop on a boot change or conflict. Retain the local journal. ActivityManager TotalTime measures launch time. Input readiness remains unverified. A separate KVM fixture times a View animation. Emulator results cannot establish a hardware gain.

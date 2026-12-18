@@ -1,6 +1,8 @@
 import contextlib
 import json
+import shutil
 import sqlite3
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -77,6 +79,68 @@ class AvdTests(unittest.TestCase):
         return self.module.run(self.guest.adb, (self.guest.serial, "5"), avd, self.dir, action, confirm,
                                confirm_uncertain=uncertain, console=lambda port, name: contextlib.nullcontext())
 
+    def test_api15_toolbox_has_no_test_or_bracket_command(self):
+        for script in (self.module.REOPEN, self.module.LAUNCH, self.module.CHANGE):
+            self.assertNotRegex(script, r"(?:^|\s)(?:\[|test)\s")
+
+    def test_slow_avd_launch_budget_does_not_extend_identity_or_write_deadlines(self):
+        from androbolic import adb_tools
+        base = self.guest.adb
+        launches = []
+
+        def verify(*args, **opts):
+            timeout = opts.get("transport_timeout", adb_tools.ADB_TIMEOUT)
+            if "androbolic-launch" in args:
+                launches.append(timeout)
+            else:
+                self.assertEqual(timeout, adb_tools.ADB_TIMEOUT)
+            return base(*args, **opts)
+
+        self.guest.adb = verify
+        for self.guest.sdk in (10, 21, 23):
+            self.run_lab("run", self.run_lab("plan")["plan_id"])
+        self.assertEqual(launches, [60] * 54)
+
+    @unittest.skipUnless(shutil.which("sh"), "Requires POSIX shell")
+    def test_guard_rejects_each_mismatch_including_shell_patterns(self):
+        setup = """
+fail=$7
+getprop() {
+    case "$1" in
+        ro.kernel.qemu) echo 1 ;;
+        ro.build.version.sdk) echo 15 ;;
+        ro.build.fingerprint) echo test/build ;;
+        ro.boot.qemu.avd_name) echo "" ;;
+        ro.kernel.qemu.avd_name) echo legacy ;;
+        *) exit 1 ;;
+    esac
+    case "$fail" in "$1") return 1 ;; esac
+}
+cat() { echo boot; case "$fail" in boot) return 1 ;; esac; }
+settings() {
+    case "$1" in
+        get) echo 1.0; case "$fail" in scale) return 1 ;; esac ;;
+        put) echo wrote ;;
+    esac
+}
+"""
+        script = setup + self.module.GUARD + "\necho matched"
+        identity = ["15", "test/build", "boot", "legacy"]
+        for index in (None, 0, 1, 2, 3):
+            args = identity.copy()
+            if index is not None:
+                args[index] = "*"
+            proof = subprocess.run(["sh", "-c", script, "guest", *args], capture_output=True, text=True)
+            self.assertEqual(proof.returncode, 0 if index is None else 1)
+            self.assertEqual(proof.stdout.strip(), "matched" if index is None else "")
+
+        # A partial read can look complete while the command reports an error.
+        for field in ("ro.kernel.qemu", "ro.build.version.sdk", "ro.build.fingerprint", "boot", "scale"):
+            proof = subprocess.run(["sh", "-c", setup + self.module.CHANGE, "guest", *identity, "1.0", "0.5", field],
+                                   capture_output=True, text=True)
+            self.assertEqual(proof.returncode, 1, field)
+            self.assertEqual(proof.stdout, "", field)
+
     def test_old_and_new_scale_formats_round_trip_and_bind_one_approval(self):
         for self.guest.sdk in (17, 19, 21, 22, 23):
             with self.subTest(api=self.guest.sdk):
@@ -121,6 +185,9 @@ class AvdTests(unittest.TestCase):
                         or "androbolic-launch" in cmd]
             # One warm-up followed by five measurements in each phase.
             self.assertEqual(len(launches), 18)
+            mode = "reopen" if self.guest.sdk <= 15 else "force_stop"
+            self.assertEqual(result["launch_mode"], mode)
+            self.assertTrue(all(("input keyevent 4" in cmd[2]) == (mode == "reopen") for cmd in launches))
             self.assertEqual([i for i, cmd in enumerate(launches) if "--activity-no-animation" in cmd],
                              list(range(6, 12)))
             self.assertEqual(result["timing"]["after"]["sample_count"], 5)
@@ -162,6 +229,16 @@ class AvdTests(unittest.TestCase):
         with self.assertRaises(CheckupError):
             self.run_lab("run", plan["plan_id"])
         self.assertFalse(self.guest.changes)
+
+    def test_preview_must_cover_the_actual_launch_mode(self):
+        from unittest.mock import patch
+        self.guest.sdk = 15
+        preview = self.run_lab("plan")
+        self.assertEqual(preview["launch_mode"], "reopen")
+        with patch.object(self.module, "_launch_mode", return_value="force_stop"):
+            with self.assertRaisesRegex(CheckupError, "Confirm the latest"):
+                self.run_lab("run", preview["plan_id"])
+        self.assertFalse(any("androbolic-launch" in cmd for cmd in self.guest.events))
 
     def test_guest_name_must_not_contradict_console(self):
         self.guest.avd = "personal"

@@ -14,17 +14,24 @@ from .art_trial import emulator_console
 SCALE = "window_animation_scale"
 TARGET = "0.5"
 COMPONENT = "com.android.settings/.Settings"
+# Early toolbox shells may lack both test and [. Quote the case patterns so
+# identity fields are compared literally even if a guest supplies wildcards.
 GUARD = """
-name=$(getprop ro.boot.qemu.avd_name)
-[ -n "$name" ] || name=$(getprop ro.kernel.qemu.avd_name)
-[ "$name" = "$4" ] &&
-[ "$(getprop ro.kernel.qemu)" = 1 ] &&
-[ "$(getprop ro.build.version.sdk)" = "$1" ] &&
-[ "$(getprop ro.build.fingerprint)" = "$2" ] &&
-[ "$(cat /proc/sys/kernel/random/boot_id)" = "$3" ] || exit 1
+name=$(getprop ro.boot.qemu.avd_name) || exit 1
+case "$name" in "") name=$(getprop ro.kernel.qemu.avd_name) || exit 1 ;; esac
+case "$name" in "$4") ;; *) exit 1 ;; esac
+value=$(getprop ro.kernel.qemu) || exit 1
+case "$value" in 1) ;; *) exit 1 ;; esac
+value=$(getprop ro.build.version.sdk) || exit 1
+case "$value" in "$1") ;; *) exit 1 ;; esac
+value=$(getprop ro.build.fingerprint) || exit 1
+case "$value" in "$2") ;; *) exit 1 ;; esac
+value=$(cat /proc/sys/kernel/random/boot_id) || exit 1
+case "$value" in "$3") ;; *) exit 1 ;; esac
 """
 CHANGE = GUARD + """
-[ "$(settings get global window_animation_scale)" = "$5" ] || exit 1
+value=$(settings get global window_animation_scale) || exit 1
+case "$value" in "$5") ;; *) exit 1 ;; esac
 settings put global window_animation_scale "$6" && echo applied
 """
 LAUNCH = GUARD + """
@@ -91,9 +98,14 @@ def _change(shell, identity, expected, target):
     raise CheckupError("Settings and WindowManager did not verify the scale. Check avd-status.")
 
 
+def _launch_mode(identity):
+    # On ICS a timed force-stop can return the launcher instead of Settings.
+    return "force_stop" if int(identity[0]) >= 16 else "reopen"
+
+
 def _launch(shell, identity, skip_animation=False):
     flags = ("--activity-no-animation",) if skip_animation else ()
-    script = LAUNCH if int(identity[0]) >= 15 else REOPEN
+    script = LAUNCH if _launch_mode(identity) == "force_stop" else REOPEN
     text = shell("sh", "-c", script, "androbolic-launch", *identity, *flags)
     times = re.findall(r"^TotalTime: ([0-9]{1,6})$", text, re.M)
     if (len(times) != 1 or not 0 < int(times[0]) <= 600000
@@ -171,7 +183,7 @@ def _experiment(db, avd, shell, plan):
     return {"api_level": int(plan["identity"][0]), "emulator_only": True, "action": plan["action"],
             "metric": "settings_activity_total_time_ms", "functions": "unchecked",
             "scale_trial": scale_trial,
-            "launch_mode": "force_stop" if int(plan["identity"][0]) >= 15 else "reopen",
+            "launch_mode": _launch_mode(plan["identity"]),
             "rollback": "restored" if scale_trial != "not_attempted" else "no_persistent_change",
             "timing": {"before": before, "after": after, "restored": restored, "result": result,
                        "change_ms": after["median_ms"] - before["median_ms"],
@@ -188,7 +200,10 @@ def run(adb, target, avd, directory, action, confirm=None, *, confirm_uncertain=
     old_pty = False
 
     def shell(*args):
-        return adb("-s", serial, "shell", *args, transport_id=transport, legacy_pty=old_pty).strip()
+        # A single am start -W can take longer than the ordinary ADB deadline.
+        # Never retry a launch or extend the timeout for a settings write.
+        options = {"transport_timeout": 60} if len(args) > 2 and args[2] in (LAUNCH, REOPEN) else {}
+        return adb("-s", serial, "shell", *args, transport_id=transport, legacy_pty=old_pty, **options).strip()
 
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with console(int(match[1]), avd), closing(sqlite3.connect(directory / "legacy-avd.sqlite3")) as db:
@@ -222,7 +237,7 @@ def run(adb, target, avd, directory, action, confirm=None, *, confirm_uncertain=
         if action == "status":
             return {"status": "idle"}
         plan = _plan(shell, identity)
-        binding = cleanup.digest(serial, transport, avd, plan)
+        binding = cleanup.digest(serial, transport, avd, _launch_mode(identity), plan)
         if action == "plan":
             token = uuid4().hex
             db.execute("REPLACE INTO experiments VALUES (?, 'preview', ?, ?, ?)",
@@ -231,7 +246,8 @@ def run(adb, target, avd, directory, action, confirm=None, *, confirm_uncertain=
             return {"plan_id": token, "api_level": int(identity[0]), "action": plan["action"],
                     "previous": plan["previous"], "target": TARGET if plan["previous"] else None,
                     "fallback": "single_launch_no_animation" if plan["previous"] else None,
-                    "effect": "Open Settings 18 times on this disposable AVD. Stop it first on API 15+, use Back on older guests."}
+                    "launch_mode": _launch_mode(identity),
+                    "effect": "Open Settings 18 times on this disposable AVD. Stop it first on API 16+, use Back on older guests."}
         if action != "run" or not row or row[:3] != ("preview", confirm, binding):
             raise CheckupError("Confirm the latest avd-plan on the same connection.")
         db.execute("UPDATE experiments SET stage='consumed' WHERE avd=?", (avd,))

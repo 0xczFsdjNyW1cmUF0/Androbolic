@@ -36,7 +36,9 @@ def shell(*args, check=True):
 
 
 def cli(*args):
-    result = invoke(sys.executable, "-B", "start.py", *args, check=False)
+    # Keep all 18 launches and recovery within one invocation on slow legacy images.
+    result = invoke(sys.executable, "-B", "start.py", *args, check=False,
+                    timeout=600 if args[0] == "avd-run" else 100)
     if result.returncode:
         # CLI's own error text is useful, but do not expose device/selection/receipt IDs.
         message = re.sub(r"emulator-\d+|\b[0-9a-f]{24,64}\b", "[redacted]", result.stderr.strip())
@@ -577,9 +579,7 @@ def main():
         if api == 37:
             assert "Live cleanup supports Android API 24" in blocked.stderr
         else:
-            assert any(reason in blocked.stderr for reason in (
-                "Cleanup requires supported Android", "Select the current foreground Android user",
-                "ADB could not run the diagnostic read"))
+            assert "Cleanup requires supported Android" in blocked.stderr
         print("PASS package planning blocked by version or missing legacy prerequisites.")
         if mode == "legacy":
             legacy_benchmark(choice, avd, api)
