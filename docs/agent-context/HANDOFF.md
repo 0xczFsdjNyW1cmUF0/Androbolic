@@ -33,6 +33,16 @@ The `[app-trials]` branch push selects API 10, 21 and 36 only. Each guest runs t
 - Across all three APIs the catalog index reduced the median for launch, first draw and queries in both cycles. No metric passed both separation and timing recovery in both cycles. Settings timing ranges overlapped. Keep these observations specific to the workload. No generic app modification was introduced.
 - The [host run](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50318840549) at `709d0c0` passed on Ubuntu and Windows. GitHub cancelled the queued macOS job due to runner capacity. On `df9b8bc` the local Windows suite with Git sh available (`python -B -m unittest discover -s tests`) completed 370 tests with 3 platform skips.
 
+## Ordinary app performance under load
+
+[Protocol and limits](../pressure-trial.ru.md). Select the dedicated `pressure-25` or `pressure-34` dispatch instead of a generation sweep. The temporary service competes for CPU and holds memory. Settings and DocumentsUI are the timing targets. The public cleanup and rollback path operates only on the service package. Each cycle replays the original load after restoring the package. Low available memory, application latency and exact rollback are separate outcomes.
+
+The [API 34 job](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50376055327/job/155415183946) on `d2918f1` completed an idle series and two full cycles per app. Home and the package state were restored and the load fixture was removed. Median MemAvailable increased by 612–677 MiB on disabling it. Two loaded phase medians exceeded the predeclared 25% threshold. All timing ranges overlapped. There is no confirmed speedup on this image.
+
+The [API 25 job](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50380022319/job/155429864484) on `6ed503d` passed both cycles and recovery. Use `am start -S -W` on Nougat and verify a new PID. The fixture activity finishes without drawing, so wait for its service heartbeat only. The kernel exposed MemTotal but no MemAvailable. Only the lab uses free plus active and inactive file pages as a separate proxy. All 10 disabled-load Files launches were faster than the 20 loaded controls. The first restored median fell outside the baseline range and one loaded memory median exceeded the threshold. Neither app met all repeatability gates. No physical-device conclusion. The API 34 run predates the new start checks, chunked allocation and resource option.
+
+On `6ed503d` the local Windows suite with Git sh (`python -B -m unittest discover -s tests`) finished 393 tests with 3 platform skips. The optional `trial-record --resources` baseline captures measurement-time RAM and CPU/memory PSI observations for all phases. The offline report validates snapshots independently from the timing verdict.
+
 ## Physical acceptance
 
 Follow the [physical-device protocol](../hardware-acceptance.md) on an older device before a stable release. Verify foreground profile selection, protected functions, same-device timings and rollback after reconnect and power cycling. No physical speed improvement or OEM profile has been validated for this candidate.

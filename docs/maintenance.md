@@ -76,6 +76,8 @@ python3 start.py trial-record ID after app-start after.trial.json --baseline bef
 python3 start.py trial-report before.trial.json after.trial.json
 ```
 
+To compare resource conditions across phases, add `--resources` to the `before` invocation of `trial-record`. Later records inherit that choice. The report's `resource_snapshots` contains total and available RAM in KiB and recent CPU and memory pressure (PSI `some avg10`, percent). Unavailable fields stay `null`. Readings describe the time of recording, even when you supply earlier timings with `--samples-ms`. More available memory alone does not establish a speed improvement. [Emulator workload and recovery tests (Russian)](pressure-trial.ru.md).
+
 Replace `media=works` with the actual result. Use `media=fails` if playback stopped working and `media=unchecked` until someone tests it. Stop and review recovery if an essential function fails. If the owner asks for rollback, run `start.py rollback ID RECEIPT`, then record with `restored` in place of `after` and add `--restored restored.trial.json` to the report command.
 
 For a reboot-only control, restart before applying cleanup, rediscover the device and record the `control` phase with `--baseline before.trial.json`. Add `--control control.trial.json` to the report. If the firmware withholds a boot marker, use `--confirm-reboot` after verifying the restart yourself. The report indicates how the restart was checked.
