@@ -86,11 +86,13 @@ def backup(shell, name, output):
             raise CheckupError("The Android file changed during backup.")
         digest = hashlib.sha256()
         with staging.open("r+b") as copied:
+            initial = os.fstat(copied.fileno())
             for block in iter(lambda: copied.read(MIB), b""):
                 digest.update(block)
             os.fsync(copied.fileno())
             verified = os.fstat(copied.fileno())
-        if (verified.st_size != size or digest.hexdigest() != expected_hash
+        if (initial.st_mtime_ns != verified.st_mtime_ns or initial.st_size != verified.st_size
+                or verified.st_size != size or digest.hexdigest() != expected_hash
                 or not os.path.samestat(verified, staging.lstat())):
             raise CheckupError("The Android file changed or the local copy did not match.")
         if os.name == "nt":
@@ -98,8 +100,15 @@ def backup(shell, name, output):
             staging.rename(output)
         else:
             os.link(staging, output)
+        with output.open("rb") as final:
+            if not os.path.samestat(verified, os.fstat(final.fileno())):
+                raise CheckupError("The published backup was replaced.")
+            final_digest = hashlib.sha256()
+            for block in iter(lambda: final.read(MIB), b""):
+                final_digest.update(block)
         published = output.lstat()
-        if (not os.path.samestat(verified, published) or published.st_size != size
+        if (final_digest.hexdigest() != expected_hash or not os.path.samestat(verified, published)
+                or published.st_size != size
                 or published.st_mtime_ns != verified.st_mtime_ns):
             raise CheckupError("The published file changed. Verify the destination before using it.")
     return {"status": "verified_copy", "bytes": size, "sha256": expected_hash,

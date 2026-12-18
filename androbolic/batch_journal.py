@@ -304,7 +304,9 @@ class BatchJournal:
                 step = steps[index]
                 previous_status = step.get("prior_status", step["status"])
                 unwritten = previous_status in ("ready", "skipped", "restored")
-                if unwritten and not hasattr(self.backend, "stale_reason"):
+                if unwritten:
+                    # An untouched target may be offline. Check it after reversing
+                    # the steps we actually wrote, never as a prerequisite to undo.
                     continue
                 try:
                     reader = getattr(self.backend, "read_for_recovery", self.backend.read)
@@ -317,15 +319,12 @@ class BatchJournal:
                             continue
                 except (CheckupError, OSError, KeyboardInterrupt):
                     return self._result(receipt, "pending", steps, step["id"])
+                plan = step["before"].get("plan", {}) if isinstance(step["before"], dict) else {}
+                legacy = "package" in plan and "installation" not in plan
+                if (step["status"] == "stale" or legacy) and not confirm_uncertain and not _equal(current, step["before"]):
+                    return self._result(receipt, "pending", steps, step["id"])
                 step.pop("prior_status", None)
                 step.pop("reason", None)
-                if unwritten:
-                    # Never write an untouched step. The final pass still checks
-                    # its original state and leaves unexplained drift pending.
-                    if step["status"] == "stale":
-                        step["status"] = previous_status
-                        self._save(db, receipt, "pending", steps)
-                    continue
                 if _equal(current, step["before"]):
                     step["status"] = "restored"
                     self._save(db, receipt, "pending", steps)
@@ -350,6 +349,24 @@ class BatchJournal:
                 self._save(db, receipt, "pending", steps)
         with self._transaction() as db:
             steps = self._owned(db, receipt, owner)
+            if hasattr(self.backend, "stale_reason"):
+                for step in steps:
+                    prior = step.get("prior_status", step["status"])
+                    if prior not in ("ready", "skipped", "restored"):
+                        continue
+                    try:
+                        current = self.backend.read_for_recovery(step["id"])
+                        if _equal(current, step["before"]):
+                            step.update(status=prior)
+                            step.pop("prior_status", None)
+                            step.pop("reason", None)
+                        elif current is None:
+                            reason = self.backend.stale_reason(step)
+                            if reason:
+                                step.update(status="stale", reason=reason, prior_status=prior)
+                    except (CheckupError, OSError, KeyboardInterrupt):
+                        self._save(db, receipt, "pending", steps)
+                        return self._result(receipt, "pending", steps, step["id"])
             blocked = next((step for step in steps if step["status"] == "stale"), None)
             if not blocked:
                 blocked = self._first_drift(steps, None, "before")

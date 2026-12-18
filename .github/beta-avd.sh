@@ -23,14 +23,20 @@ with open('/dev/kvm','r+b',buffering=0) as kvm:
 PY
 
 case "$ANDROID_API" in 25|28|30|34) ;; *) exit 2 ;; esac
-image="system-images;android-$ANDROID_API;google_apis;x86_64"
+abi=x86_64
+profile=pixel_6
+if [[ "$ANDROID_API" == 25 ]]; then
+  abi=x86
+  profile=Nexus\ 5
+fi
+image="system-images;android-$ANDROID_API;google_apis;$abi"
 packages=( 'emulator' "$image" 'platforms;android-34' 'build-tools;34.0.0' )
 if [[ "$ACCEPTANCE_MODE" == maintenance ]]; then packages+=( 'ndk;27.3.13750724' ); fi
 sdkmanager --install "${packages[@]}"
 emulator -accel-check
 adb version
 avd="androbolic-${ACCEPTANCE_MODE}-ci"
-printf 'no\n' | avdmanager create avd --name "$avd" --package "$image" --device pixel_6
+printf 'no\n' | avdmanager create avd --name "$avd" --package "$image" --device "$profile"
 sed -i -E '/^hw\.(cpu\.ncore|ramSize)=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
 printf '\nhw.cpu.ncore=2\nhw.ramSize=3072\n' >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
 
@@ -38,6 +44,11 @@ finish() {
   local status=$?
   if ((status != 0)); then
     echo 'Emulator setup or acceptance failed.'
+    if [[ -f "$lab/emulator.log" ]]; then
+      for token in 'Kernel panic' 'Fatal signal' 'init: starting service' 'Failed to load' 'KVM internal error'; do
+        if grep -Fq "$token" "$lab/emulator.log"; then echo "Boot log contains $token"; fi
+      done
+    fi
   fi
   if [[ -n "${emulator_pid:-}" ]]; then kill "$emulator_pid" 2>/dev/null || true; fi
 }
@@ -50,7 +61,12 @@ ready=no
 for ((i=0;i<100;i++)); do
   kill -0 "$emulator_pid"
   boot=$(timeout 8 adb -s "$serial" shell -n getprop sys.boot_completed </dev/null 2>/dev/null | tr -d '\r' || true)
-  if [[ "$boot" == 1 ]] && timeout 12 adb -s "$serial" shell -n cmd package path com.android.shell | grep -q '^package:'; then
+  if ((i % 12 == 0)); then
+    if [[ "$boot" == 1 ]]; then echo "Waiting for PackageManager."
+    elif [[ "$(adb -s "$serial" get-state 2>/dev/null || true)" == device ]]; then echo "ADB online, awaiting boot."
+    else echo "Waiting for ADB."; fi
+  fi
+  if [[ "$boot" == 1 ]] && timeout 12 adb -s "$serial" shell -n pm path com.android.shell | grep -q '^package:'; then
     ready=yes
     break
   fi

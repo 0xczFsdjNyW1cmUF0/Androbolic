@@ -56,6 +56,8 @@ class DemoDevice:
             return "No activities found"
         if cmd[:3] == ("cmd", "package", "query-receivers"):
             return "No receivers found"
+        if cmd == ("dumpsys", "package", "--checkin", self.optional_app):
+            return ""
         if cmd == ("dumpsys", "package", self.optional_app):
             return (f"Packages:\n  Package [{self.optional_app}] (abc):\n"
                     "    codePath=/data/app/puzzle\n    versionCode=1\n"

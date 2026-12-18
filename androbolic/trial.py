@@ -65,11 +65,21 @@ def describe_device(device):
     return profile
 
 
-def baseline_for(device, path):
+def change_marker(device, directory):
+    with cleanup.journal(directory) as database:
+        return cleanup.change_marker(database, device.key)
+
+
+def baseline_for(device, path, *, starting_in=None):
     baseline = load_record(path)
     validate(baseline, "before")
     if baseline["synthetic"] or baseline["device_build"] != device_build(device):
         raise CheckupError("The baseline belongs to a different physical device or Android build.")
+    if starting_in is not None:
+        marker = change_marker(device, starting_in)
+        if marker != baseline.get("change_marker"):
+            raise CheckupError("An operation intervened. Record a fresh baseline.")
+        device.baseline_marker = marker
     return baseline
 
 
@@ -131,6 +141,9 @@ def capture(device, directory, phase, task, output, timings=None, *,
 
         return DeviceBatch(current, directory, None).measurement_checkpoint(group_receipt, phase, trial_id)
 
+    initial_change = change_marker(device, directory) if phase in ("before", "control") else None
+    if phase == "control" and initial_change != baseline.get("change_marker"):
+        raise CheckupError("Record a fresh baseline before measuring a control.")
     receipt, required = checkpoint(device)
     if output.exists():
         raise CheckupError("Choose a new file for the measurement record.")
@@ -142,7 +155,8 @@ def capture(device, directory, phase, task, output, timings=None, *,
     except CheckupError:
         storage = None
     same = cleanup.Device(device.adb, (device.serial, device.transport))
-    if (same.identity != device.identity or marker != boot_marker(same)
+    if ((phase in ("before", "control") and initial_change != change_marker(same, directory))
+            or same.identity != device.identity or marker != boot_marker(same)
             or checkpoint(same) != (receipt, required)):
         raise CheckupError("The Android device or cleanup state changed during recording.")
     record = {
@@ -158,6 +172,7 @@ def capture(device, directory, phase, task, output, timings=None, *,
         record["operation"] = "group"
     if phase == "before":
         record["device_profile"] = describe_device(same)
+        record["change_marker"] = initial_change
     with open(output, "x", encoding="utf-8", opener=_private_file) as file:
         json.dump(record, file, indent=2)
         file.write("\n")

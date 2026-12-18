@@ -53,7 +53,9 @@ static int open_storage(void) {
     return open(AQ_TEST_ROOT, DIR_FLAGS);
 #else
     const char *parts[] = {"storage", "emulated", "0"};
-    return open_fixed_root(parts, sizeof(parts) / sizeof(parts[0]), DIR_FLAGS);
+    /* Some Android mounts grant search but not listing on the ancestors.
+     * Keep each component pinned and reject links, including the final one. */
+    return open_fixed_root(parts, sizeof(parts) / sizeof(parts[0]), DIR_FLAGS | O_PATH);
 #endif
 }
 

@@ -505,6 +505,8 @@ def main():
     archive.add_argument("receipt", help="the active cleanup receipt")
     archive.add_argument("--confirm-reviewed", action="store_true", required=True,
                          help="confirm the owner checked the current app state and accepts closing this recovery record")
+    for action in (plan, clean, rollback, archive):
+        action.add_argument("--user", default="0", help="explicit foreground Android user for app cleanup")
     record = commands.add_parser("trial-record", help="save timings for one task on the selected Android")
     record.add_argument("choice", help="the ID returned by discover")
     record.add_argument("phase", choices=trial.PHASES)
@@ -647,9 +649,11 @@ def main():
                 "freezer-plan", "freezer",
             ))
             receipt_lookup = args.command == "archive-receipt" or (args.command == "cleanup-plan" and args.package is None)
-            device = cleanup.Device(adb, target, receipt_lookup=receipt_lookup)
+            device = cleanup.Device(adb, target, receipt_lookup=receipt_lookup, user=getattr(args, "user", "0"))
             trial_path = getattr(args, "trial", None)
-            trial_id = cleanup.digest(trial.baseline_for(device, trial_path)) if trial_path else None
+            if device.user != "0" and trial_path:
+                raise CheckupError("Measurement trials require foreground user 0.")
+            trial_id = cleanup.digest(trial.baseline_for(device, trial_path, starting_in=directory)) if trial_path else None
             if args.command == "cleanup-plan":
                 result = cleanup.cleanup_plan(device, directory, args.package, args.keep_package, args.keep_function,
                                               trial_id)

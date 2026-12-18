@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import time
+from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
 
@@ -154,13 +155,18 @@ def pinned_shell(serial, transport_id, args):
     deadline = time.monotonic() + ADB_TIMEOUT
     try:
         sock, endpoint = connect_local(deadline)
-        with sock:
-            # ADB selects the serial and returns its transport ID on this same socket.
-            if not request(sock, f"host:tport:serial:{serial}", deadline):
-                raise TransportError("The selected ADB device is unavailable or ambiguous.")
-            actual_id = int.from_bytes(receive_exact(sock, 8, deadline), "little")
-            if actual_id != int(transport_id):
-                raise TransportError("The selected ADB transport changed during inspection.")
+        with ExitStack() as stack:
+            stack.enter_context(sock)
+            if request(sock, f"host:tport:serial:{serial}", deadline):
+                actual_id = int.from_bytes(receive_exact(sock, 8, deadline), "little")
+                if actual_id != int(transport_id):
+                    raise TransportError("The selected ADB transport changed during inspection.")
+            else:
+                # Duplicate USB serials cannot be addressed by name. Pin a fresh
+                # socket by transport ID and require the same reverse check.
+                sock = stack.enter_context(socket.create_connection(endpoint, time_left(deadline)))
+                if not request(sock, f"host:transport-id:{transport_id}", deadline):
+                    raise TransportError("The selected ADB device is unavailable or ambiguous.")
             check_serial(endpoint, transport_id, serial, deadline)
 
             if not request(sock, shell_service(args), deadline):

@@ -109,7 +109,7 @@ def _preflight(device, package, details):
     return home
 
 
-def plan(device, package, profile, *, kind="preinstalled", keep_packages=(), keep_functions=()):
+def plan(device, package, profile, *, kind="preinstalled", keep_packages=(), keep_functions=(), approval_scope=None):
     if not isinstance(package, str):
         raise CheckupError("Choose one exact firmware package name.")
     key = _KEY_PREFIX + package
@@ -121,7 +121,7 @@ def plan(device, package, profile, *, kind="preinstalled", keep_packages=(), kee
     if set(keep_functions) - set(cleanup.OWNER_FUNCTIONS):
         raise CheckupError("Unknown required function.")
     before, details = _snapshot(device, package)
-    evidence = evaluate_profile(profile, before["firmware"], package, keep_functions)
+    evidence = evaluate_profile(profile, before["firmware"], package, keep_functions, bind_review=True)
     if evidence["status"] != "evidence_matched":
         raise CheckupError("The local firmware evidence does not match the device, package and required functions.")
     if kind == "ads" and evidence["benefit"]["kind"] != "ads":
@@ -129,7 +129,24 @@ def plan(device, package, profile, *, kind="preinstalled", keep_packages=(), kee
     _preflight(device, package, details)
     if before["enabled"] not in (0, 1):
         raise CheckupError("This factory package must be enabled before planning cleanup.")
+    if approval_scope is not None:
+        approval_scope.append([key, evidence["review_digest"]])
     return {"id": key, "before": before, "after": {**before, "enabled": 3}}
+
+
+def stale_reason(device, step):
+    before = step["before"]
+    if _firmware(device) != before["firmware"]:
+        return None
+    package = _package(step["id"])
+    stamp, state, _ = cleanup.app_state(device, package)
+    if stamp != before["stamp"]:
+        return "app_changed"
+    if _dedicated_uid(device.shell, package) != before["uid"]:
+        return "app_uid_changed"
+    if state not in (before["enabled"], step["after"]["enabled"]):
+        return "app_enabled_state_changed"
+    return None
 
 
 def read(device, key):

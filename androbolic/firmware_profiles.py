@@ -1,5 +1,6 @@
 """Validate an explicitly selected local firmware evidence record without accessing ADB."""
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -114,7 +115,7 @@ def _measured_benefit(benefit):
             "recovered": recovered_median}
 
 
-def evaluate_profile(path, identity, package, required_functions=()):
+def evaluate_profile(path, identity, package, required_functions=(), *, bind_review=False):
     """Report matching evidence from one owner-reviewed file. Identity values come from the inspected device.
 
     The manual review covers the underlying purpose, dependency inspection, physical trial and repeatable
@@ -156,4 +157,8 @@ def evaluate_profile(path, identity, package, required_functions=()):
     benefit = _measured_benefit(profile["benefit"])
     if benefit is None:
         return _report("benefit_unverified")
-    return _report("reviewed_physical_evidence_matches", benefit)
+    result = _report("reviewed_physical_evidence_matches", benefit)
+    if bind_review:
+        # Bind the same decoded evidence that passed validation, without reopening the path.
+        result["review_digest"] = hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
+    return result

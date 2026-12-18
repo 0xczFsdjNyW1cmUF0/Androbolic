@@ -391,7 +391,10 @@ class Quarantine:
                 if expected is None or self.backend.stamp(start) != expected:
                     raise CheckupError("The original file of the interrupted copy changed.")
                 if inode is None:
-                    inode = self.backend.probe_reservation(start, end, expected)
+                    try:
+                        inode = self.backend.probe_reservation(start, end, expected)
+                    except CheckupError as exc:
+                        raise ReservationUnverified("Cannot identify the interrupted reservation.") from exc
                     self._save_reservation(db, receipt, restoring, inode)
                 if observed.inode != inode:
                     raise CheckupError("The receiving file of the interrupted copy changed.")
@@ -478,8 +481,14 @@ class Quarantine:
 
     def rollback(self, receipt_id):
         identity = self._identity()
+        # Commit intent before Android can move or retire a file, even on a retry.
+        with self._journal(write=True) as db:
+            self._require_active(db, identity, receipt_id)
+            self._record(db, receipt_id, "uncertain")
         try:
             self._recover_copy_stamps(receipt_id, identity)
+        except ReservationUnverified:
+            return {**_result(receipt_id, "uncertain"), "recovery_blocked": "reservation_unverified"}
         except (CheckupError, OSError):
             with self._journal(write=True) as db:
                 self._require_active(db, identity, receipt_id)
@@ -528,6 +537,10 @@ class Quarantine:
                     pass
                 return self._record(db, receipt_id, state)
         return self._copy_move(receipt_id, identity, destination, source, copied, restoring=True)
+
+
+class ReservationUnverified(CheckupError):
+    """The device has a destination but cannot prove who reserved it."""
 
 
 class SyntheticBackend:
