@@ -313,6 +313,25 @@ def emulator_series(series):
     return {"rounds": rounds, "result": "repeatable_in_emulator" if repeatable else "unclear"}
 
 
+def optimization_review(timing, checks):
+    """Interpret one resource trial. Recovering a setting alone is not timing evidence."""
+    if any("fails" in row.values() for row in checks.values()):
+        return "investigate_failed_functions"
+    if timing["result"] == "slower":
+        return "avoid_regression"
+    if timing["result"] != "faster":
+        return "benefit_not_established"
+    if "restored" not in timing:
+        return "measure_after_rollback"
+    if (timing["rollback_comparison"]["result"] != "median_in_reference_range"
+            or timing["after"]["max_ms"] >= timing["restored"]["min_ms"]):
+        return "benefit_not_established"
+    phases = {"before", "after", "restored"} | ({"control"} if "control" in timing else set())
+    if not checks or any(row.get(phase) != "works" for row in checks.values() for phase in phases):
+        return "verify_required_functions"
+    return "benefit_observed_in_one_trial"
+
+
 def report(before, after, *, control=None, restored=None, include_device_profile=False):
     records = {"before": before, "after": after}
     if control is not None:
@@ -375,6 +394,7 @@ def report(before, after, *, control=None, restored=None, include_device_profile
                "effects": effects, "recommendation": recommendation}
     if "resource_snapshot" in before:
         summary["resource_snapshots"] = {key: record["resource_snapshot"] for key, record in records.items()}
+        summary["optimization_review"] = optimization_review(timing, checks)
     if after.get("operation") == "group":
         summary["operation"] = "group"
     if include_device_profile:

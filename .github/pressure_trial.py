@@ -1,6 +1,7 @@
 """System cleanup under reproducible load. Disposable, explicitly named AVDs only."""
 from contextlib import contextmanager
 import json
+import math
 import re
 from statistics import median
 import time
@@ -74,10 +75,32 @@ def memory(text, source="mem_available"):
     return total // 1024, available // 1024
 
 
+def verify_snapshots(readings, total, source):
+    if set(readings) != {"before", "after", "restored"}:
+        raise ValueError("missing trial phase")
+    for snapshot in readings.values():
+        if ((snapshot["total_kib"] or 0) // 1024 != total
+                or source == "mem_available" and snapshot["available_kib"] is None):
+            raise ValueError("resource snapshot does not match guest capabilities")
+
+
+def verify_suggestion(result, *, unused=True):
+    rows = [r for r in result["findings"] if r["package"] == PACKAGE]
+    if result.get("live_writes") is not False or len(rows) != 1:
+        raise ValueError("fixture not uniquely identified by a read-only scan")
+    row = rows[0]
+    expected = ("cleanup-plan",) if unused else (None, "background-plan")
+    cpu = row.get("cpu_percent", [])
+    if (row.get("next_plan") not in expected or "sustained_cpu" not in row.get("reasons", [])
+            or len(cpu) != 3 or not all(type(v) in (float, int) and math.isfinite(v) and v >= 10 for v in cpu)):
+        raise ValueError("no verified sustained CPU evidence or unexpected action")
+    return row
+
+
 @contextmanager
-def disabled(cli, choice, guard):
+def disabled(cli, choice, guard, options=()):
     guard()
-    plan = cli("cleanup-plan", choice, PACKAGE)
+    plan = cli("cleanup-plan", choice, PACKAGE, *options)
     if plan["action"] != "disable-user" or plan["previous_state"] not in ("enabled", "default"):
         raise ValueError("unexpected cleanup action")
     guard()
@@ -88,7 +111,7 @@ def disabled(cli, choice, guard):
             raise ValueError("wrong restored package state")
 
     try:
-        receipt = cli("cleanup", choice, PACKAGE, "--confirm", plan["plan_id"])
+        receipt = cli("cleanup", choice, PACKAGE, *options, "--confirm", plan["plan_id"])
     except (RuntimeError, ValueError, KeyboardInterrupt):
         guard()
         active = cli("cleanup-plan", choice)
@@ -408,6 +431,71 @@ class Trial:
                   all(m["repeatable"] for m in metrics.values()))))
         if len(tasks) != 2:
             raise ValueError("ordinary app coverage incomplete")
+
+    def scan(self, choice, label, *flags):
+        self.guard()
+        result = self.host.cli("resource-scan", choice, *flags)
+        rows = [r for r in result["findings"] if r["package"] == PACKAGE]
+        print("RESOURCE_SCAN", label, json.dumps(dict(
+            status=result["status"], stable=result["stable_background_apps"], excluded=result["excluded_findings"],
+            elapsed=result["elapsed_seconds"], fixture=rows, snapshots=result["resource_snapshots"])))
+        self.check_state(False)
+        if result["live_writes"] is not False or result["speedup_measured"] is not False:
+            raise ValueError("unexpected claim from resource scan")
+        if label in ("idle", "required"):
+            if rows:
+                raise ValueError("idle or required fixture was suggested")
+            return
+        self.heartbeat()
+        return verify_suggestion(result, unused=label == "unused")
+
+    def run_resources(self, choice, lab):
+        self.original = self.host.package_state()
+        if self.original not in (0, 1) or self.pid(PACKAGE):
+            raise ValueError("invalid initial package state")
+        self.check_state(False)
+        tasks = self.preflight()
+        task = "files" if "files" in tasks else tasks[0]
+        self.scan(choice, "idle")
+        self.mb = min(768, self.total // 2, self.available() - self.total * 17 // 100)
+        if self.mb < 64:
+            raise ValueError("insufficient headroom for controlled load")
+        print("RESOURCE_LAB", self.api, self.total, self.mb, task)
+        before, after, restored = (str(lab / (name + ".json")) for name in ("before", "after", "restored"))
+
+        def record(phase, path, *flags):
+            row = self.phase([task], "disabled" if phase == "after" else phase, phase != "after")[task]
+            self.host.cli("trial-record", choice, phase, "app-start", path, "--check-function", "home=unchecked",
+                          *flags, "--samples-ms", *map(str, row["cold_ms"]))
+            return row
+
+        try:
+            self.start_worker()
+            detected = self.scan(choice, "detected")
+            self.scan(choice, "required", "--keep-package", PACKAGE)
+            self.scan(choice, "unused", "--unused-package", PACKAGE, "--keep-function", "home")
+            first = record("before", before, "--scenario", "Cold start of " + task + " on a disposable emulator",
+                           "--mode", "cold", "--resources")
+            with disabled(self.host.cli, choice, self.guard, ("--trial", before, "--keep-function", "home")):
+                changed = record("after", after, "--baseline", before)
+            self.check_state(False)
+            self.start_worker()  # Rollback re-enables the package. Replay its actual workload separately.
+            self.scan(choice, "replayed")
+            last = record("restored", restored, "--baseline", before)
+            report = self.host.cli("trial-report", before, after, "--restored", restored)
+            verify_snapshots(report["resource_snapshots"], self.total, self.source)
+            if ("active_receipt" in self.host.cli("cleanup-plan", choice)
+                    or report["optimization_review"] == "benefit_observed_in_one_trial"):
+                raise ValueError("incomplete recovery or unverified functional checks treated as passed")
+            pressure = pressure_verified([(first, changed, last)], self.total)
+            print("RESOURCE_RESULT", json.dumps(dict(api=self.api, task=task, rollback=True,
+                  default_plan=detected["next_plan"], pressure_verified=pressure, memory_source=self.source,
+                  snapshots=report["resource_snapshots"], timing=report["timing"], review=report["optimization_review"])))
+        finally:
+            self.guard()
+            self.read("am", "force-stop", "--user", "0", PACKAGE)
+            self.await_exit(PACKAGE)
+            self.check_state(False)
 
     def check_resources(self, choice, lab, idle):
         baseline = lab / "idle.trial.json"

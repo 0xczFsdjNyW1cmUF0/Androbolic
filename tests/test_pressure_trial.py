@@ -245,6 +245,31 @@ class PressureTests(unittest.TestCase):
                     self.assertIn("com.android.settings/.Settings", launches[0])
                     self.assertNotIn("-S", launches[1])
 
+    def test_accepted_trial_has_actual_resource_snapshots_for_every_phase(self):
+        readings = {phase: dict(total_kib=1024000, available_kib=301234)
+                    for phase in ("before", "after", "restored")}
+        lab.verify_snapshots(readings, 1000, "mem_available")
+        readings["restored"]["available_kib"] = None
+        with self.assertRaises(ValueError):
+            lab.verify_snapshots(readings, 1000, "mem_available")
+        lab.verify_snapshots(readings, 1000, "free_plus_file_pages")
+        readings["restored"]["total_kib"] = None
+        with self.assertRaises(ValueError):
+            lab.verify_snapshots(readings, 1000, "free_plus_file_pages")
+
+    def test_suggestion_cannot_authorize_changes_outside_the_fixture(self):
+        for result in ({"findings": []}, {"live_writes": True, "findings": []},
+                       {"live_writes": False, "findings": [{"package": "other", "next_plan": "cleanup-plan"}]},
+                       {"live_writes": False, "findings": [{"package": lab.PACKAGE, "next_plan": None}]}):
+            with self.assertRaises(ValueError):
+                lab.verify_suggestion(result)
+        row = dict(package=lab.PACKAGE, next_plan="cleanup-plan", reasons=["sustained_cpu"],
+                   cpu_percent=[35, 40, 43])
+        self.assertEqual(lab.verify_suggestion({"live_writes": False, "findings": [row]}), row)
+        row["cpu_percent"][1] = 2
+        with self.assertRaises(ValueError):
+            lab.verify_suggestion({"live_writes": False, "findings": [row]})
+
     def test_preflight_excludes_a_task_that_fails_on_consecutive_launch(self):
         probe = object.__new__(lab.Trial)
         probe.guard = lambda: None

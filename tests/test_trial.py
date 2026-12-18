@@ -243,6 +243,7 @@ class TrialTests(unittest.TestCase):
             restored = self.record("restored", [200] * 5, baseline=before)
         report = self.run_cli("trial-report", before, after, "--restored", restored, offline=True)
         snapshots = report["resource_snapshots"]
+        self.assertEqual(report["optimization_review"], "benefit_not_established")
         self.assertEqual(snapshots["before"], snapshots["restored"])
         self.assertEqual(snapshots["before"]["available_kib"], 90000)
         self.assertEqual(snapshots["after"]["available_kib"], 500000)
@@ -278,6 +279,24 @@ class TrialTests(unittest.TestCase):
         values = performance.resource_snapshot(shell)
         self.assertIsNone(values["available_kib"])
         self.assertIsNone(values["cpu_some_avg10_percent"])
+
+    def test_trial_interpretation_separates_recovery_and_latency(self):
+        slow = {"min_ms": 900, "median_ms": 1000, "max_ms": 1300}
+        fast = {"min_ms": 400, "median_ms": 480, "max_ms": 510}
+        timing = {"before": slow, "after": fast, "restored": slow, "result": "faster",
+                  "rollback_comparison": {"result": "median_in_reference_range"}}
+        checks = {"media": {"before": "works", "after": "works", "restored": "works"}}
+        review = start.trial.optimization_review
+        self.assertEqual(review(timing, checks), "benefit_observed_in_one_trial")
+        self.assertEqual(review(dict(timing, result="unclear"), checks), "benefit_not_established")
+        self.assertEqual(review(dict(timing, restored=dict(slow, min_ms=400)), checks),
+                         "benefit_not_established")
+        self.assertEqual(review(dict(timing, result="slower"), checks), "avoid_regression")
+        self.assertEqual(review(dict(timing, rollback_comparison={"result": "unclear"}), checks),
+                         "benefit_not_established")
+        self.assertEqual(review(timing, {}), "verify_required_functions")
+        self.assertEqual(review(timing, {"media": {"after": "fails"}}), "investigate_failed_functions")
+        self.assertEqual(review({"result": "faster"}, checks), "measure_after_rollback")
 
     def test_demo_runs_without_adb_and_labels_results(self):
         with patch.object(start.cleanup, "rollback", wraps=start.cleanup.rollback) as rollback:

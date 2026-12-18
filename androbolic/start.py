@@ -494,8 +494,13 @@ def main():
         action.add_argument("choice", help="the ID returned by discover")
         action.add_argument("package", help="the exact app reviewed by the owner")
     bg_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    scan = commands.add_parser("resource-scan", help="measure background CPU and memory and suggest a reversible trial")
+    scan.add_argument("choice", help="the ID returned by discover")
+    scan.add_argument("--unused-package", action="append", default=[], metavar="PACKAGE",
+                      help="consider disabling only an app you have confirmed is unnecessary")
     for action in (plan, clean, bg_plan, bg_apply):
         action.add_argument("--trial", type=Path, help="bind this cleanup to a saved baseline measurement")
+    for action in (plan, clean, bg_plan, bg_apply, scan):
         action.add_argument("--keep-package", action="append", default=[], metavar="PACKAGE",
                             help="keep a required app enabled; repeat for each app")
         action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS,
@@ -665,11 +670,11 @@ def main():
                         result = evaluate_library(args.library, identity, args.package, args.keep_function)
                     else:
                         result = evaluate_profile(args.profile, identity, args.package, args.keep_function)
-        elif args.command in ("cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt",
+        elif args.command in ("resource-scan", "cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt",
                               "tune-plan", "tune", "background-plan", "background", "governor-plan", "governor",
                               "dns-plan", "dns", "resource-plan", "resource", "freezer-plan", "freezer"):
             target = connect_choice(adb, choice, ready_only=args.command in (
-                "trial-record", "archive-receipt", "tune-plan", "tune", "background-plan", "background",
+                "resource-scan", "trial-record", "archive-receipt", "tune-plan", "tune", "background-plan", "background",
                 "governor-plan", "governor", "dns-plan", "dns", "resource-plan", "resource",
                 "freezer-plan", "freezer",
             ))
@@ -679,7 +684,10 @@ def main():
             if device.user != "0" and trial_path:
                 raise CheckupError("Measurement trials require foreground user 0.")
             trial_id = cleanup.digest(trial.baseline_for(device, trial_path, starting_in=directory)) if trial_path else None
-            if args.command == "cleanup-plan":
+            if args.command == "resource-scan":
+                from . import resource_scan
+                result = resource_scan.scan(device, directory, args.keep_package, args.keep_function, args.unused_package)
+            elif args.command == "cleanup-plan":
                 result = cleanup.cleanup_plan(device, directory, args.package, args.keep_package, args.keep_function,
                                               trial_id)
             elif args.command == "cleanup":

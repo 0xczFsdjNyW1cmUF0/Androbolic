@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34]
+        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34]
 
 permissions:
   contents: read
@@ -66,9 +66,9 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(
-          inputs.target == 'pressure' && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
-          inputs.target == 'pressure-25' && '[{"api":25,"mode":"pressure"}]' ||
-          inputs.target == 'pressure-34' && '[{"api":34,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure' || inputs.target == 'resources') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure-25' || inputs.target == 'resources-25') && '[{"api":25,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure-34' || inputs.target == 'resources-34') && '[{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'api-10' || inputs.target == 'settings-10') && '[{"api":10,"mode":"legacy"}]' ||
           inputs.target == 'api-21' && '[{"api":21,"mode":"legacy"}]' ||
           inputs.target == 'api-36' && '[{"api":36,"mode":"group"}]' ||
@@ -85,6 +85,7 @@ jobs:
       - name: Check legacy and boundary images
         shell: bash
         env:
+          RESOURCE_TRIAL: ${{ startsWith(inputs.target, 'resources') && 'yes' || 'no' }}
           CATALOG_TRIAL: ${{ inputs.target != 'settings-10' && contains(fromJSON('[10,21,36]'), matrix.api) && 'yes' || 'no' }}
           ANDROID_API: ${{ matrix.api }}
           ACCEPTANCE_MODE: ${{ matrix.mode }}
