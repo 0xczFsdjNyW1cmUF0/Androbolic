@@ -12,7 +12,6 @@ import sqlite3
 import sys
 import tempfile
 import time
-import urllib.request
 import warnings
 import zipfile
 from collections import Counter
@@ -23,10 +22,12 @@ from uuid import uuid4
 
 from . import batch
 from . import cleanup
+from . import reuse
 from .features import SYMPTOMS
 from .kernel_trial import GOVERNORS
 from .storage_inventory import MAX_LIMIT, MAX_MINIMUM_MIB
 from . import trial
+from .adb_download import download_https
 from .adb_tools import ADB_SERIAL, TRANSPORT_ID, CheckupError, TransportError, adb_supported, cache_dir, find_adb, run_adb
 from .cleanup import state_dir as cleanup_state_dir
 
@@ -35,29 +36,80 @@ PAIR = "_adb-tls-pairing._tcp"
 TLS = "_adb-tls-connect._tcp"
 LEGACY = "_adb._tcp"
 INSTANCE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,253}"
+SDK_TERMS = "https://developer.android.com/studio/terms"
+PLATFORM_TOOLS = "https://developer.android.com/tools/releases/platform-tools"
 
 
 def download_archive(url, destination):
-    with urllib.request.urlopen(url, timeout=30) as response, destination.open("wb") as file:
-        shutil.copyfileobj(response, file)
+    download_https(url, destination, limit=64 * 1024 * 1024, timeout=30)
 
 
-def ensure_adb(cache, system=None, download=download_archive):
+def confirm_platform_tools(message, phrase):
+    """Keep the owner's two decisions on the terminal, separate from JSON and device approvals."""
+    if not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stderr)):
+        raise CheckupError(
+            "Google ADB setup needs an interactive terminal. Run start.py setup-adb --source google locally or install a "
+            f"compatible ADB on PATH. Android SDK terms: {SDK_TERMS}"
+        )
+    print(f"{message}\nType {phrase} to continue or press Enter to cancel: ", end="", file=sys.stderr, flush=True)
+    if sys.stdin.readline() != phrase + "\n":
+        raise CheckupError("ADB setup cancelled. You can install a compatible ADB on PATH.")
+
+
+def unpack_adb(archive, unpacked, files):
+    """Keep the original notices alongside the selected files in the local cache."""
+    try:
+        with zipfile.ZipFile(archive) as package:
+            names = package.namelist()
+            if names.count("platform-tools/NOTICE.txt") != 1:
+                raise CheckupError("Expected one Platform-Tools NOTICE.txt. Install ADB separately.")
+            for name in files:
+                member = f"platform-tools/{name}"
+                if names.count(member) > 1:
+                    raise CheckupError("Duplicate Platform-Tools file. Install ADB separately.")
+                if member not in names or not package.getinfo(member).file_size:
+                    raise CheckupError(f"Missing or empty Platform-Tools file: {name}.")
+                with package.open(member) as source, (unpacked / name).open("wb") as destination:
+                    shutil.copyfileobj(source, destination)
+    except (RuntimeError, zipfile.BadZipFile) as error:
+        raise CheckupError("Cannot read the Platform-Tools archive. Install ADB separately.") from error
+    notice = unpacked / "NOTICE.txt"
+    with notice.open("rb") as stream:
+        if not any(line.strip() for line in stream):
+            raise CheckupError("Empty Platform-Tools NOTICE.txt. Install ADB separately.")
+    return notice
+
+
+def ensure_adb(cache, system=None, download=download_archive, *, source="auto"):
+    from . import open_adb
+
     system = system or platform.system()
-    executable = "adb.exe" if system == "Windows" else "adb"
-    installed = cache / "platform-tools" / executable
+    if source == "open":
+        return open_adb.install(cache, system)
     candidate = find_adb(cache, system, supported_only=True)
     if candidate is not None:
         return candidate
+    if source != "google":
+        return open_adb.install(cache, system)
 
+    executable = "adb.exe" if system == "Windows" else "adb"
+    installed = cache / "platform-tools" / executable
     platform_suffix = {"Windows": "windows", "Darwin": "darwin", "Linux": "linux"}.get(system)
     if platform_suffix is None:
         raise CheckupError("Install Android Platform-Tools for this operating system.")
     if system == "Linux" and platform.machine().lower() not in ("x86_64", "amd64"):
         raise CheckupError("Install adb for this Linux architecture with the system package manager.")
 
-    print("Downloading Android Platform-Tools from Google…", file=sys.stderr, flush=True)
     url = f"https://dl.google.com/android/repository/platform-tools-latest-{platform_suffix}.zip"
+    confirm_platform_tools(
+        f"Android SDK Platform-Tools from Google: {PLATFORM_TOOLS}\n"
+        f"Download: {url}\nRead the Android SDK License Agreement: {SDK_TERMS}\n"
+        "The SDK grant is limited to developing apps for compatible Android implementations.\n"
+        "Open-source components have their own licenses (section 3.5).\n"
+        "Continue only if eligible and authorized to accept the agreement for this download.",
+        "I ACCEPT",
+    )
+    print("Downloading Android Platform-Tools from Google...", file=sys.stderr, flush=True)
     files = {executable, "NOTICE.txt"}
     if system == "Windows":
         files.update(("AdbWinApi.dll", "AdbWinUsbApi.dll"))
@@ -69,13 +121,14 @@ def ensure_adb(cache, system=None, download=download_archive):
             download(url, archive)
             unpacked = staging / "platform-tools"
             unpacked.mkdir()
-            with zipfile.ZipFile(archive) as package:
-                for name in files:
-                    member = f"platform-tools/{name}"
-                    if member in package.namelist():
-                        with package.open(member) as source, (unpacked / name).open("wb") as destination:
-                            shutil.copyfileobj(source, destination)
+            notice = unpack_adb(archive, unpacked, files)
             binary = unpacked / executable
+            confirm_platform_tools(
+                f"Review the component licenses before running ADB. Open this file now:\n{notice}\n"
+                "Continue only if the licenses permit your intended use of ADB and its libraries.\n"
+                "Androbolic will run adb version and cache the files locally for future commands.",
+                "USE ADB",
+            )
             binary.chmod(0o755)
             if not adb_supported(binary):
                 raise CheckupError("The downloaded ADB could not run on this laptop.")
@@ -89,7 +142,7 @@ def ensure_adb(cache, system=None, download=download_archive):
                 # Keep the existing directory intact and publish the verified replacement separately.
                 installed = cache / f"platform-tools-{uuid4().hex}" / executable
                 unpacked.rename(installed.parent)
-    except (OSError, ValueError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError) as error:
         raise CheckupError("Could not prepare Android Platform-Tools. Check internet access and the local cache.") from error
     return installed
 
@@ -356,8 +409,9 @@ def connect_choice(adb, choice, request_code=read_pairing_code, wait=25, *, read
     return connect(adb, selected, request_code, wait)
 
 
-def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25):
-    return batch.inspect(adb, connect_choice(adb, choice, request_code, wait))
+def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25, *, purpose=None, device_type=None):
+    return batch.inspect(adb, connect_choice(adb, choice, request_code, wait),
+                         purpose=purpose, device_type=device_type)
 
 
 def main():
@@ -365,11 +419,16 @@ def main():
     version = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="ascii").strip()
     parser.add_argument("--version", action="version", version=f"Androbolic {version}")
     commands = parser.add_subparsers(dest="command")
+    setup = commands.add_parser("setup-adb", help="prepare ADB without scanning devices")
+    setup.add_argument("--source", choices=("auto", "open", "google"), default="auto",
+                       help="auto reuses local ADB or installs the open build, open always selects the open build, "
+                            "google offers the SDK download interactively only when ADB is missing")
     scan = commands.add_parser("discover", help="find USB and Wi-Fi devices")
     scan.add_argument("--wait", type=int, default=8, metavar="SECONDS",
                       help="time to keep scanning for USB and Wi-Fi devices (default: 8)")
     inspect = commands.add_parser("inspect", help="connect to the chosen device and run read-only diagnostics")
     inspect.add_argument("choice", help="the ID returned by discover")
+    reuse.arguments(inspect)
     diagnosis = commands.add_parser("performance", help="read performance signals on the selected Android")
     diagnosis.add_argument("choice", help="the ID returned by discover")
     diagnosis.add_argument("--symptom", choices=SYMPTOMS)
@@ -441,7 +500,9 @@ def main():
     firmware_review = commands.add_parser("firmware-review", help="match reviewed package evidence to this firmware")
     firmware_review.add_argument("choice", help="the ID returned by discover")
     firmware_review.add_argument("package")
-    firmware_review.add_argument("--profile", type=Path, help="a local evidence record")
+    evidence = firmware_review.add_mutually_exclusive_group()
+    evidence.add_argument("--profile", type=Path, help="a local evidence record")
+    evidence.add_argument("--library", type=Path, help="a local directory of reviewed firmware records")
     firmware_review.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
     tune_plan = commands.add_parser("tune-plan", help="plan a reversible system setting trial")
     tune = commands.add_parser("tune", help="apply an owner-approved system setting trial")
@@ -489,8 +550,13 @@ def main():
         action.add_argument("choice", help="the ID returned by discover")
         action.add_argument("package", help="the exact app reviewed by the owner")
     bg_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
+    scan = commands.add_parser("resource-scan", help="measure background CPU and memory and suggest a reversible trial")
+    scan.add_argument("choice", help="the ID returned by discover")
+    scan.add_argument("--unused-package", action="append", default=[], metavar="PACKAGE",
+                      help="consider disabling only an app you have confirmed is unnecessary")
     for action in (plan, clean, bg_plan, bg_apply):
         action.add_argument("--trial", type=Path, help="bind this cleanup to a saved baseline measurement")
+    for action in (plan, clean, bg_plan, bg_apply, scan):
         action.add_argument("--keep-package", action="append", default=[], metavar="PACKAGE",
                             help="keep a required app enabled; repeat for each app")
         action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS,
@@ -522,6 +588,8 @@ def main():
     record.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
                         help="report works, fails or unchecked; repeat for each function")
     record.add_argument("--ad-events", type=int, help="ad events the owner observed during the same task")
+    record.add_argument("--resources", action="store_true",
+                        help="include RAM and recent CPU/memory pressure at recording time in all phases")
     report = commands.add_parser("trial-report", help="compare saved measurements without a connected device")
     report.add_argument("before", type=Path)
     report.add_argument("after", type=Path)
@@ -530,6 +598,15 @@ def main():
     report.add_argument("--include-device-profile", action="store_true",
                         help="include the recorded model, Android API and build in the report")
     commands.add_parser("demo", help="show a synthetic cleanup, functional failure and rollback without ADB")
+    for action in ("plan", "run", "status", "rollback"):
+        avd = commands.add_parser("avd-" + action, help="legacy launch experiment on a disposable emulator")
+        avd.add_argument("choice", help="the ID returned by discover")
+        avd.add_argument("avd", help="dedicated local androbolic-legacy-* emulator")
+        if action in ("run", "rollback"):
+            avd.add_argument("--confirm", required=True, help="fresh plan ID or active rollback receipt")
+        if action == "rollback":
+            avd.add_argument("--confirm-uncertain", action="store_true",
+                             help="confirm no independent change followed the lost response")
     from .lab import SCENARIOS
 
     lab = commands.add_parser("lab", help="rehearse a complete synthetic maintenance batch and rollback")
@@ -556,11 +633,21 @@ def main():
                 include_device_profile=args.include_device_profile,
             ), indent=2))
             return
+        if args.command == "setup-adb":
+            ensure_adb(cache_dir(), source=args.source)
+            print(json.dumps({"adb": "ready"}))
+            return
         directory = cleanup_state_dir()
         choice = latest_choice(directory, args.choice) if hasattr(args, "choice") else None
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
         if args.command == "inspect":
-            result = inspect_choice(adb, choice)
+            result = inspect_choice(adb, choice, purpose=args.purpose, device_type=args.device_type)
+        elif args.command.startswith("avd-"):
+            from .avd_benchmark import run as benchmark
+
+            target = connect_choice(adb, choice, ready_only=True)
+            result = benchmark(adb, target, args.avd, directory, args.command[4:], getattr(args, "confirm", None),
+                               confirm_uncertain=getattr(args, "confirm_uncertain", False))
         elif args.command in ("art-assess", "art-plan", "art-apply", "art-status", "art-rollback"):
             from . import art_trial
 
@@ -630,7 +717,7 @@ def main():
 
                     result = profile(shell, int(api), args.package)
                 else:
-                    from .firmware_profiles import evaluate_profile
+                    from .firmware_profiles import evaluate_library, evaluate_profile
 
                     identity = {
                         "manufacturer": shell("getprop", "ro.product.manufacturer"),
@@ -639,12 +726,15 @@ def main():
                         "sdk": int(api),
                         "kernel": shell("uname", "-r"),
                     }
-                    result = evaluate_profile(args.profile, identity, args.package, args.keep_function)
-        elif args.command in ("cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt",
+                    if args.library:
+                        result = evaluate_library(args.library, identity, args.package, args.keep_function)
+                    else:
+                        result = evaluate_profile(args.profile, identity, args.package, args.keep_function)
+        elif args.command in ("resource-scan", "cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt",
                               "tune-plan", "tune", "background-plan", "background", "governor-plan", "governor",
                               "dns-plan", "dns", "resource-plan", "resource", "freezer-plan", "freezer"):
             target = connect_choice(adb, choice, ready_only=args.command in (
-                "trial-record", "archive-receipt", "tune-plan", "tune", "background-plan", "background",
+                "resource-scan", "trial-record", "archive-receipt", "tune-plan", "tune", "background-plan", "background",
                 "governor-plan", "governor", "dns-plan", "dns", "resource-plan", "resource",
                 "freezer-plan", "freezer",
             ))
@@ -654,7 +744,10 @@ def main():
             if device.user != "0" and trial_path:
                 raise CheckupError("Measurement trials require foreground user 0.")
             trial_id = cleanup.digest(trial.baseline_for(device, trial_path, starting_in=directory)) if trial_path else None
-            if args.command == "cleanup-plan":
+            if args.command == "resource-scan":
+                from . import resource_scan
+                result = resource_scan.scan(device, directory, args.keep_package, args.keep_function, args.unused_package)
+            elif args.command == "cleanup-plan":
                 result = cleanup.cleanup_plan(device, directory, args.package, args.keep_package, args.keep_function,
                                               trial_id)
             elif args.command == "cleanup":
@@ -700,7 +793,7 @@ def main():
                 result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,
                                        mode=args.mode, checks=args.check_function, ad_events=args.ad_events,
                                        baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot,
-                                       group_receipt=args.group)
+                                       group_receipt=args.group, resources=args.resources)
             else:
                 result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)
             if device.user != "0":

@@ -185,6 +185,25 @@ def _memory(output):
     return {"total_kib": total, "available_kib": available}
 
 
+def resource_snapshot(shell):
+    """Optional end-of-record observations, separate from the task timer."""
+    text = _read(shell, "cat", "/proc/meminfo")
+    values = {}
+    for field in ("MemTotal", "MemAvailable"):
+        rows = [s for s in text.splitlines() if s.startswith(field + ":")]
+        match = re.fullmatch(field + r":[ \t]+([0-9]{1,20})[ \t]+kB", rows[0]) if len(rows) == 1 else None
+        values[field] = int(match[1]) if match else None
+    total = values["MemTotal"] or None
+    available = values["MemAvailable"]
+    if not total or (available is not None and available > total):
+        available = None
+    result = {"total_kib": total, "available_kib": available}
+    for name in ("cpu", "memory"):
+        psi = _psi(_read(shell, "cat", "/proc/pressure/" + name), name)
+        result[name + "_some_avg10_percent"] = psi["some_avg10_percent"]
+    return result
+
+
 def _swap(output):
     lines = output.splitlines()
     if not lines or lines[0].split() != ["Filename", "Type", "Size", "Used", "Priority"]:
@@ -232,7 +251,8 @@ def _evidence(shell, api):
         "memory": _memory(cat("/proc/meminfo")),
         "swap": _swap(cat("/proc/swaps")),
         "zram0_disksize_bytes": int(disksize) if re.fullmatch(r"[0-9]{1,20}", disksize) else None,
-        "storage": storage_details(_read(shell, "df", "-k", "/data")),
+        "storage": (storage_details(_read(shell, "df", "-k", "/data"))
+                    or storage_details(_read(shell, "df", "/data"))),
         "thermal_status": _thermal_status(thermal),
     }
 

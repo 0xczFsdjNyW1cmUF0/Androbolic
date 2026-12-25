@@ -148,6 +148,11 @@ class Device:
     def __init__(self, adb, target, *, receipt_lookup=False, allow_disposable_art=False, user="0"):
         serial, transport, _ = batch.listed_target(adb, target)
         self.adb, self.serial, self.transport = adb, serial, transport
+        # Reject legacy guests before asking for a modern foreground user or
+        # reading persistent device identifiers. These commands can be absent.
+        api = self.shell("getprop", "ro.build.version.sdk")
+        if not re.fullmatch(r"[1-9][0-9]{1,2}", api) or int(api) < 24:
+            raise CheckupError("Cleanup requires supported Android and a verifiable physical device.")
         if (not re.fullmatch(r"0|[1-9][0-9]{0,4}", user) or int(user) > 21473
                 or self.shell("am", "get-current-user") != user):
             raise CheckupError("Select the current foreground Android user explicitly for app cleanup.")
@@ -155,10 +160,8 @@ class Device:
         hardware = self.shell("getprop", "ro.serialno")
         android_id = self.shell(*ANDROID_ID)
         self.build = self.shell("getprop", "ro.build.fingerprint")
-        api = self.shell("getprop", "ro.build.version.sdk")
         if (
-            not re.fullmatch(r"[1-9][0-9]{1,2}", api) or int(api) < 24
-            or not re.fullmatch(r"[a-zA-Z0-9._-]{4,128}", hardware)
+            not re.fullmatch(r"[a-zA-Z0-9._-]{4,128}", hardware)
             or hardware.lower() == "unknown"
             or not self.build or not self.build.isascii() or not self.build.isprintable()
         ):

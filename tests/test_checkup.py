@@ -1,6 +1,9 @@
 import importlib
 import importlib.util
 import os
+from pathlib import Path
+from subprocess import CompletedProcess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -66,14 +69,19 @@ class CheckupTests(unittest.TestCase):
             "ANDROID_ADB_SERVER_ADDRESS": "example.invalid",
             "ANDROID_ADB_SERVER_PORT": "5037",
         }
-        with patch.dict(os.environ, remote_overrides), \
-             patch("shutil.which", return_value="adb"), \
-             patch("subprocess.run") as process:
-            process.return_value.stdout = "empty"
+        with TemporaryDirectory() as folder, patch.dict(os.environ, remote_overrides), \
+             patch("androbolic.adb_tools.cache_dir", return_value=Path(folder)), \
+             patch("shutil.which", return_value=str(Path(folder) / "adb")), \
+             patch("androbolic.adb_tools.subprocess") as commands:
+            process = commands.run
+            process.side_effect = [
+                CompletedProcess([], 0, stdout="Version 36.0.1-android-tools-static\n"),
+                CompletedProcess([], 0, stdout="List of devices attached\n"),
+            ]
             checkup.run_adb("devices")
-            actual_env = process.call_args.kwargs.get("env")
-        self.assertIsNotNone(actual_env)
-        self.assertTrue(remote_overrides.keys().isdisjoint(actual_env))
+        self.assertEqual([call.args[0][1:] for call in process.call_args_list], [["version"], ["devices"]])
+        for call in process.call_args_list:
+            self.assertTrue(remote_overrides.keys().isdisjoint(call.kwargs["env"]))
 
     def test_missing_memory_reading_is_unknown(self):
         checkup = self.module()

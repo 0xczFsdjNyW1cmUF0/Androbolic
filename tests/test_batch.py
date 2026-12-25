@@ -10,11 +10,11 @@ class AndroidBatchTests(unittest.TestCase):
         self.assertIsNotNone(importlib.util.find_spec("androbolic.batch"), "version batch CLI is missing")
         return importlib.import_module("androbolic.batch")
 
-    def test_explicit_matrix_covers_android_7_through_17(self):
+    def test_explicit_matrix_covers_android_1_through_17(self):
         tool = self.module()
         matrix = tool.load_matrix()
-        self.assertEqual(set(matrix), set(range(24, 38)))
-        for api in range(24, 38):
+        self.assertEqual(set(matrix), set(range(1, 38)))
+        for api in range(1, 38):
             with self.subTest(api=api):
                 plan = tool.build_batch({"api_level": api, "capabilities": {}}, matrix)
                 self.assertEqual(plan["api_level"], api)

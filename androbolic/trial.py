@@ -106,7 +106,7 @@ def verify_control(baseline, marker, confirmed):
 
 def capture(device, directory, phase, task, output, timings=None, *,
             mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False,
-            group_receipt=None):
+            group_receipt=None, resources=False):
     if group_receipt is not None and (phase not in ("after", "restored")
                                       or not re.fullmatch(r"[a-f0-9]{32}", group_receipt)):
         raise CheckupError("Use a valid --group receipt only for the after or restored measurement.")
@@ -124,6 +124,9 @@ def capture(device, directory, phase, task, output, timings=None, *,
             raise CheckupError("Use the baseline task, timing mode and measurement method.")
         scenario = baseline["scenario"]
         trial_id = cleanup.digest(baseline)
+        if resources and "resource_snapshot" not in baseline:
+            raise CheckupError("Enable --resources when recording the baseline.")
+        resources = "resource_snapshot" in baseline
     answers = {}
     for item in checks:
         name, _, result = item.partition("=")
@@ -150,6 +153,9 @@ def capture(device, directory, phase, task, output, timings=None, *,
     marker = boot_marker(device)
     control_verification = verify_control(baseline, marker, confirm_reboot) if phase == "control" else None
     values = samples(time_task() if timings is None else timings)
+    if resources:
+        from .performance import resource_snapshot
+        snapshot = resource_snapshot(device.shell)
     try:
         storage = checkup.storage_available(device.shell("df", "-k", "/data"))
     except CheckupError:
@@ -168,6 +174,8 @@ def capture(device, directory, phase, task, output, timings=None, *,
         "checks": {**dict.fromkeys(required, "unchecked"), **answers},
         "storage_available_kib": storage, "ad_events": ad_events,
     }
+    if resources:
+        record["resource_snapshot"] = snapshot
     if group_receipt is not None:
         record["operation"] = "group"
     if phase == "before":
@@ -199,6 +207,20 @@ def valid_scenario(value):
     return isinstance(value, str) and 1 <= len(value) <= 160 and bool(value.strip()) and value.isprintable()
 
 
+def validate_resources(snapshot):
+    pressure = ("cpu_some_avg10_percent", "memory_some_avg10_percent")
+    if not isinstance(snapshot, dict) or set(snapshot) != {"total_kib", "available_kib", *pressure}:
+        raise CheckupError("Invalid resource snapshot fields.")
+    total, available = snapshot["total_kib"], snapshot["available_kib"]
+    if (total is not None and (type(total) is not int or not 0 < total < 10**20)
+            or available is not None and (type(available) is not int or not total or not 0 <= available <= total)):
+        raise CheckupError("Invalid memory snapshot.")
+    for key in pressure:
+        value = snapshot[key]
+        if value is not None and (type(value) not in (int, float) or not 0 <= value <= 100):
+            raise CheckupError("Invalid pressure snapshot.")
+
+
 def validate(record, phase):
     valid = (
         isinstance(record, dict) and type(record.get("schema_version")) is int
@@ -214,6 +236,8 @@ def validate(record, phase):
     )
     if not valid:
         raise CheckupError(f"Invalid {phase} measurement record.")
+    if "resource_snapshot" in record:
+        validate_resources(record["resource_snapshot"])
     for field in ("ad_events", "storage_available_kib"):
         value = record.get(field)
         if value is not None and (type(value) is not int or value < 0):
@@ -272,6 +296,42 @@ def compare_restored_timing(reference, restored, boot_comparability):
             "result": result}
 
 
+def emulator_series(series):
+    """Summarise repeated A/B/A observations from one isolated, same-boot harness."""
+    rounds = []
+    seen = set()
+    for row in series:
+        if set(row) != {"before", "after", "restored"}:
+            raise CheckupError("An emulator round requires all three phases.")
+        values = {key: stats({"samples_ms": samples(times)}) for key, times in row.items()}
+        seen.add(tuple(tuple(row[phase]) for phase in ("before", "after", "restored")))
+        baseline = values["before"]
+        values["separated"] = values["after"]["max_ms"] < baseline["min_ms"]
+        values["returned"] = baseline["min_ms"] <= values["restored"]["median_ms"] <= baseline["max_ms"]
+        rounds.append(values)
+    repeatable = len(seen) >= 2 and all(r["separated"] and r["returned"] for r in rounds)
+    return {"rounds": rounds, "result": "repeatable_in_emulator" if repeatable else "unclear"}
+
+
+def optimization_review(timing, checks):
+    """Interpret one resource trial. Recovering a setting alone is not timing evidence."""
+    if any("fails" in row.values() for row in checks.values()):
+        return "investigate_failed_functions"
+    if timing["result"] == "slower":
+        return "avoid_regression"
+    if timing["result"] != "faster":
+        return "benefit_not_established"
+    if "restored" not in timing:
+        return "measure_after_rollback"
+    if (timing["rollback_comparison"]["result"] != "median_in_reference_range"
+            or timing["after"]["max_ms"] >= timing["restored"]["min_ms"]):
+        return "benefit_not_established"
+    phases = {"before", "after", "restored"} | ({"control"} if "control" in timing else set())
+    if not checks or any(row.get(phase) != "works" for row in checks.values() for phase in phases):
+        return "verify_required_functions"
+    return "benefit_observed_in_one_trial"
+
+
 def report(before, after, *, control=None, restored=None, include_device_profile=False):
     records = {"before": before, "after": after}
     if control is not None:
@@ -280,6 +340,8 @@ def report(before, after, *, control=None, restored=None, include_device_profile
         records["restored"] = restored
     for phase, record in records.items():
         validate(record, phase)
+        if ("resource_snapshot" in before) != ("resource_snapshot" in record):
+            raise CheckupError("Resource snapshots must follow the baseline for all phases.")
         if any(record[key] != before[key] for key in
                ("synthetic", "device_build", "task", "mode", "scenario", "collection")):
             raise CheckupError("Measurements must use the same device, build, scenario and timing method.")
@@ -330,6 +392,9 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     summary = {"synthetic": before["synthetic"], "task": before["task"], "mode": before["mode"],
                "collection": before["collection"], "timing": timing, "functional_checks": checks,
                "effects": effects, "recommendation": recommendation}
+    if "resource_snapshot" in before:
+        summary["resource_snapshots"] = {key: record["resource_snapshot"] for key, record in records.items()}
+        summary["optimization_review"] = optimization_review(timing, checks)
     if after.get("operation") == "group":
         summary["operation"] = "group"
     if include_device_profile:

@@ -83,6 +83,16 @@ def build_plan(rules, profile, symptom=None):
 
 
 def storage_details(output):
+    def summary(total, available):
+        if total > 0 and 0 <= available <= total:
+            return {"total_kib": total, "available_kib": available,
+                    "free_percent": round(100 * available / total, 1),
+                    "below_phone_guidance_percent": 10 * available < total}
+
+    size = r"([0-9]{1,12}(?:\.[0-9]{1,3})?[KMGT])"
+    def kib(value):
+        return int(float(value[:-1]) * 1024 ** "KMGT".index(value[-1]))
+
     for line in output.splitlines():
         fields = line.split()
         if (
@@ -91,13 +101,11 @@ def storage_details(output):
             and re.fullmatch(r"[0-9]{1,20}", fields[-3])
         ):
             total, available = int(fields[-5]), int(fields[-3])
-            if 0 < total and 0 <= available <= total:
-                return {
-                    "total_kib": total,
-                    "available_kib": available,
-                    "free_percent": round(100 * available / total, 1),
-                    "below_phone_guidance_percent": 10 * available < total,
-                }
+            return summary(total, available)
+        old = re.fullmatch(rf"/data:\s+{size} total, {size} used, {size} available(?: \(block size \d+\))?",
+                           line.strip()) or re.fullmatch(rf"/data\s+{size}\s+{size}\s+{size}\s+\d+", line.strip())
+        if old and kib(old[2]) <= kib(old[1]):
+            return summary(kib(old[1]), kib(old[3]))
     return None
 
 
@@ -118,16 +126,21 @@ def probe(adb):
             return ""
 
     api = read("getprop", "ro.build.version.sdk")
+    release_hint = None
+    if not api:
+        release_hint = {"1.0": 1, "1.1": 2, "1.5": 3, "1.6": 4}.get(read("getprop", "ro.build.version.release"))
     fingerprint = read("getprop", "ro.build.fingerprint")
     kernel = read("uname", "-r")
     pressure = read("cat", "/proc/pressure/memory")
     zram = read("cat", "/sys/block/zram0/disksize")
     governors = read("cat", "/sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors")
+    if not governors:
+        governors = read("cat", "/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors")
     mounts = read("cat", "/proc/mounts")
     swaps = read("cat", "/proc/swaps")
-    storage = storage_details(read("df", "-k", "/data"))
+    storage = storage_details(read("df", "-k", "/data")) or storage_details(read("df", "/data"))
     identity = {
-        "api_level": int(api) if re.fullmatch(r"[1-9][0-9]{0,2}", api) else None,
+        "api_level": int(api) if re.fullmatch(r"[1-9][0-9]{0,2}", api) else release_hint,
         "firmware_build": fingerprint if re.fullmatch(r"[a-zA-Z0-9_./:+-]{1,200}", fingerprint) else None,
         "kernel_release": kernel if re.fullmatch(r"[a-zA-Z0-9_.+-]{1,100}", kernel) else None,
     }
@@ -139,6 +152,7 @@ def probe(adb):
         "schema_version": 1,
         "kind": "android_checkup_capabilities",
         **identity,
+        **({"api_source": "release_hint"} if release_hint else {}),
         "storage": storage,
         "capabilities": {
             "psi_visible": True if re.search(r"^some avg10=", pressure, re.M) else None,

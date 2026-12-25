@@ -77,6 +77,11 @@ def adb_supported(executable):
 
 
 def find_adb(cache, system, *, supported_only=False):
+    from .open_adb import cached
+
+    managed = cached(cache, system)
+    if managed is not None:
+        return managed
     first = None
     for candidate in adb_candidates(cache, system, native_only=supported_only):
         if first is None:
@@ -149,10 +154,25 @@ def check_serial(endpoint, transport_id, expected, deadline):
             raise TransportError("The selected ADB transport changed during inspection.")
 
 
+def _legacy_read(args):
+    # No PTY retries for mutations, scripts, arbitrary paths or binary streams.
+    return (args in (("uname", "-r"), ("df", "-k", "/data"), ("df", "/data"),
+                     ("pm", "list", "packages"), ("ps",), ("dumpsys", "battery"),
+                     ("dumpsys", "window", "-a", "windows"))
+            or len(args) == 2 and (
+                args[0] == "getprop" and re.fullmatch(r"[a-z0-9._-]+", args[1])
+                or args[0] == "cat" and re.fullmatch(r"/(?:proc|sys)/[a-zA-Z0-9_/-]+", args[1]))
+            or args[:3] == ("settings", "get", "global") and len(args) == 4
+            and args[3] in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"))
+
+
 def pinned_shell(serial, transport_id, args):
+    return _pinned_request(serial, transport_id, args, time.monotonic() + ADB_TIMEOUT)
+
+
+def _pinned_request(serial, transport_id, args, deadline, *, legacy=False):
     if not re.fullmatch(ADB_SERIAL, serial) or not re.fullmatch(TRANSPORT_ID, transport_id):
         raise CheckupError("Invalid ADB transport selection.")
-    deadline = time.monotonic() + ADB_TIMEOUT
     try:
         sock, endpoint = connect_local(deadline)
         with ExitStack() as stack:
@@ -169,7 +189,16 @@ def pinned_shell(serial, transport_id, args):
                     raise TransportError("The selected ADB device is unavailable or ambiguous.")
             check_serial(endpoint, transport_id, serial, deadline)
 
-            if not request(sock, shell_service(args), deadline):
+            if legacy or _legacy_read(args):
+                # Lollipop can accept exec: while lacking printf. Emit a complete
+                # marker in the first request, without replaying partial reads.
+                protocol = "shell" if legacy else "exec"
+                service = f"{protocol}:{shlex.join(args)} 2>/dev/null; rc=$?; echo; echo {EXIT_MARKER}$rc"
+            else:
+                service = shell_service(args)
+            if not request(sock, service, deadline):
+                if not legacy and _legacy_read(args):
+                    return _pinned_request(serial, transport_id, args, deadline, legacy=True)
                 raise CheckupError("ADB could not run the diagnostic read.")
             data = bytearray()
             while chunk := receive(sock, 65536, deadline):
@@ -180,6 +209,10 @@ def pinned_shell(serial, transport_id, args):
         raise
     except OSError as error:
         raise TransportError("Lost the selected ADB connection during inspection.") from error
+    if legacy:
+        data = re.sub(rb"\r+\n", b"\n", data)
+    elif not data and _legacy_read(args):
+        return _pinned_request(serial, transport_id, args, deadline, legacy=True)
     marker = re.search(rb"\n" + EXIT_MARKER.encode() + rb"([0-9]{1,3})\n\Z", data)
     if marker is None:
         raise TransportError("The selected ADB connection closed before the diagnostic read finished.")
@@ -188,10 +221,14 @@ def pinned_shell(serial, transport_id, args):
     return data[:marker.start()].decode("utf-8", errors="replace")
 
 
-def run_adb(*args, executable=None, input_text=None, transport_id=None):
+def run_adb(*args, executable=None, input_text=None, transport_id=None, legacy_pty=False,
+            transport_timeout=ADB_TIMEOUT):
     if transport_id is not None:
         if len(args) < 4 or args[0] != "-s" or args[2] != "shell" or input_text is not None:
             raise CheckupError("ADB transport binding requires a serial-scoped shell command.")
+        if legacy_pty or transport_timeout != ADB_TIMEOUT:
+            return _pinned_request(args[1], transport_id, args[3:], time.monotonic() + transport_timeout,
+                                   legacy=legacy_pty)
         return pinned_shell(args[1], transport_id, args[3:])
 
     if executable is None:

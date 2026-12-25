@@ -10,6 +10,7 @@ from pathlib import Path
 from . import checkup
 from . import debloat
 from . import features
+from . import reuse
 from .adb_tools import TRANSPORT_ID, cache_dir, find_adb
 from .checkup import CheckupError, run_adb, select_device
 from .simulator import simulate
@@ -29,7 +30,7 @@ def load_matrix():
     return matrix
 
 
-def build_batch(profile, matrix=None):
+def build_batch(profile, matrix=None, *, purpose=None, device_type=None):
     if matrix is None:
         matrix = load_matrix()
     rules = features.load_catalog()
@@ -50,6 +51,7 @@ def build_batch(profile, matrix=None):
         "schema_version": 1,
         "api_level": api,
         "android": version.get("android"),
+        "reuse": reuse.plan(profile, purpose, device_type),
         "mode": "read_only_with_simulation" if baseline else "read_only_only",
         "live_writes": False,
         "checks": version.get("checks", ["unverified_firmware_policy"]),
@@ -80,7 +82,7 @@ def listed_target(adb, target=None):
     return serial, transport_ids[0], plain
 
 
-def inspect(adb, target=None):
+def inspect(adb, target=None, *, purpose=None, device_type=None):
     serial, transport, listing = listed_target(adb, target)
 
     def bound(*args):
@@ -98,19 +100,36 @@ def inspect(adb, target=None):
         raise CheckupError("Android API level changed during batch inspection.")
     if profile_api is None:
         profile["api_level"] = snapshot_api
-    try:
-        packages = debloat.plan(bound)
-        package_scan_error = None
-    except CheckupError as error:
-        packages, package_scan_error = None, str(error)
+    api = profile["api_level"]
+    legacy = api is not None and api < 24
+    observations = None
+    if legacy or purpose or device_type:
+        observations = reuse.observe(lambda *cmd: bound("-s", serial, "shell", *cmd), api)
+    if legacy:
+        packages = None
+        package_scan_error = "Legacy inventory only. Home and protected handlers are unverified."
+        if profile["storage"] and snapshot["metrics"]["storage_available_kib"] is None:
+            snapshot["metrics"]["storage_available_kib"] = profile["storage"]["available_kib"]
+            snapshot["missing_metrics"].remove("storage_available_kib")
+    else:
+        try:
+            packages = debloat.plan(bound)
+            package_scan_error = None
+        except CheckupError as error:
+            packages, package_scan_error = None, str(error)
     if listed_target(adb, target)[:2] != (serial, transport):
         raise CheckupError("The selected ADB device changed during batch inspection.")
+    result = build_batch(profile, purpose=purpose, device_type=device_type)
+    advice = result.pop("reuse")
+    if observations is not None:
+        advice = reuse.plan(profile, purpose, device_type, observations)
     return {
         "profile": profile,
         "snapshot": snapshot,
         "package_plan": packages,
         "package_scan_error": package_scan_error,
-        "batch": build_batch(profile),
+        "batch": result,
+        "reuse": advice,
     }
 
 
@@ -128,10 +147,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan", help="select a batch offline")
+    reuse.arguments(plan)
     input_group = plan.add_mutually_exclusive_group()
     input_group.add_argument("--api-level", type=int)
     input_group.add_argument("--profile", type=Path)
-    commands.add_parser("inspect", help="read one authorised ADB device as a batch")
+    scan = commands.add_parser("inspect", help="read one authorised ADB device as a batch")
+    reuse.arguments(scan)
     demo = commands.add_parser("simulate", help="perform and undo a synthetic batch")
     demo.add_argument("--api-level", type=int, required=True)
     demo.add_argument("--launcher-failure", action="store_true")
@@ -139,12 +160,12 @@ def main():
     try:
         if args.command == "plan":
             profile = features.load_profile(args.profile) if args.profile else {"api_level": args.api_level}
-            result = build_batch(profile)
+            result = build_batch(profile, purpose=args.purpose, device_type=args.device_type)
         elif args.command == "inspect":
             executable = find_adb(cache_dir(), platform.system(), supported_only=True)
             if executable is None:
                 raise CheckupError("Run start.py discover to prepare compatible Android Platform-Tools.")
-            result = inspect(partial(run_adb, executable=executable))
+            result = inspect(partial(run_adb, executable=executable), purpose=args.purpose, device_type=args.device_type)
         else:
             result = simulate_batch(args.api_level, args.launcher_failure)
         print(json.dumps(result, indent=2))

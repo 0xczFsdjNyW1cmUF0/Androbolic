@@ -33,6 +33,65 @@ class FixtureSocket:
 
 
 class AdbToolsTests(unittest.TestCase):
+    def test_pinned_command_uses_one_extended_deadline_without_replay(self):
+        for pty in (False, True):
+            with patch.object(self.adb.time, "monotonic", return_value=400), patch.object(
+                    self.adb, "_pinned_request", side_effect=self.adb.TransportError("lost")) as request:
+                with self.assertRaises(self.adb.TransportError):
+                    self.adb.run_adb("-s", "selected", "shell", "sh", "-c", "example", transport_id="7",
+                                     transport_timeout=60, legacy_pty=pty)
+                request.assert_called_once_with("selected", "7", ("sh", "-c", "example"), 460, legacy=pty)
+
+    def test_api21_raw_read_does_not_require_printf_or_retry_partial_output(self):
+        prefix = b"OKAY" + struct.pack("<Q", 7) + b"OKAY"
+
+        class Lollipop(FixtureSocket):
+            def sendall(self, request):
+                super().sendall(request)
+                if self.requests[-1].startswith("exec:getprop "):
+                    self.response += b"21\n"
+                    if "printf" in self.requests[-1]:
+                        self.response += b"printf: not found\n"
+                    elif "rc=$?; echo; echo __androbolic_status__$rc" in self.requests[-1]:
+                        self.response += b"\n__androbolic_status__0\n"
+
+        server = Lollipop(prefix)
+        with patch.object(self.adb.socket, "create_connection",
+                          side_effect=[server, FixtureSocket(b"OKAY0008selected")]):
+            self.assertEqual(self.adb.pinned_shell("selected", "7", ("getprop", "ro.build.version.sdk")), "21\n")
+
+    def test_missing_exec_marker_retries_only_empty_fixed_reads_on_verified_transport(self):
+        prefix = b"OKAY" + struct.pack("<Q", 7) + b"OKAY"
+        for data, cmd in ((b"", ("getprop", "ro.build.version.sdk")),
+                          (b"partial", ("getprop", "ro.build.version.sdk")),
+                          (b"", ("settings", "put", "global", "x", "1"))):
+            first = FixtureSocket(prefix + data)
+            legacy = FixtureSocket(prefix + b"21\r\n\r\n__androbolic_status__0\r\n")
+            replies = [first, FixtureSocket(b"OKAY0008selected"), legacy, FixtureSocket(b"OKAY0008selected")]
+            with patch.object(self.adb.socket, "create_connection", side_effect=replies):
+                if data or cmd[0] == "settings":
+                    with self.assertRaises(self.adb.TransportError):
+                        self.adb.pinned_shell("selected", "7", cmd)
+                    self.assertFalse(legacy.requests)
+                else:
+                    self.assertEqual(self.adb.pinned_shell("selected", "7", cmd).strip(), "21")
+
+    def test_pre_exec_shell_fallback_repins_only_after_service_rejection_for_read(self):
+        prefix = b"OKAY" + struct.pack("<Q", 7)
+        identity = b"OKAY0008selected"
+        for command in (("getprop", "ro.build.version.sdk"), ("settings", "put", "global", "x", "1")):
+            first = FixtureSocket(prefix + b"FAIL")
+            legacy = FixtureSocket(prefix + b"OKAY10\r\n\r\n__androbolic_status__0\r\n")
+            replies = [first, FixtureSocket(identity), legacy, FixtureSocket(identity)]
+            with patch.object(self.adb.socket, "create_connection", side_effect=replies):
+                if command[0] == "settings":
+                    with self.assertRaises(self.adb.CheckupError):
+                        self.adb.pinned_shell("selected", "7", command)
+                    self.assertFalse(legacy.requests)
+                else:
+                    self.assertEqual(self.adb.pinned_shell("selected", "7", command).strip(), "10")
+                    self.assertTrue(legacy.requests[-1].startswith("shell:getprop "))
+
     def setUp(self):
         self.assertIsNotNone(importlib.util.find_spec("androbolic.adb_tools"), "shared ADB tools are missing")
         self.adb = importlib.import_module("androbolic.adb_tools")

@@ -2,6 +2,16 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
+## 0.1.0-beta.6
+
+- Choose a device type and a reuse task with `inspect --device-type` and `--purpose`. The [diagnostic plans](docs/android-batches.md) cover API 1–37. Ordinary changes stay limited to supported operations on API 24–36. The separate legacy benchmark is for disposable emulators.
+- [Find sustained background load](docs/maintenance.md#identify-background-load) with `resource-scan` on foreground user 0. Protect required apps and functions. A scan can suggest a plan. Disabling an app still requires an explicit unused declaration for that suggestion, a fresh plan and the owner's approval.
+- Capture optional RAM and pressure readings with `trial-record --resources`. Compare the same task before a change, after it and after rollback. Emulator runs distinguish cold launches, in-app work and shorter transitions. Performance on physical devices remains unverified.
+- Withhold background suggestions if either window focus or active activities cannot be verified. Exclude apps visible on another screen.
+- Improve shell compatibility on older systems and recognition of Android 16 role holders. Check the effective animation state and restore the original value if a legacy emulator ignores the requested setting.
+- [Prepare ADB](docs/setup.md#prepare-adb) using compatible local tools or the pinned open-source build. Verify the archive, selected binaries and component inventory. Downloading Google's archive requires a separate interactive choice. Added the [brand policy](docs/brand-policy.md) under the existing Apache 2.0 licensing model.
+- **Before updating**, keep the original checkout and NDK for any open quarantine receipt. Restoring those files needs the matching helper.
+
 ## 0.1.0-beta.5
 
 - Use `--user N` to clean up one optional app in an explicitly selected foreground profile. Verify the selected ADB transport even when two devices report the same serial.

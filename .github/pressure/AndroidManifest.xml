@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.androbolic.acceptance" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="28" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <application android:label="Androbolic AVD load" android:allowBackup="false">
+        <activity android:name=".Pressure" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".Pressure$Load" android:exported="false"/>
+    </application>
+</manifest>
