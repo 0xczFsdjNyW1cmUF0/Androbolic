@@ -838,7 +838,7 @@ def trial_checkpoint(device, directory, phase, trial_id):
         if phase in ("before", "control"):
             if row or active_on(database, device.key):
                 raise CheckupError("Record the baseline before applying cleanup or a group.")
-            return None, ()
+            return None, (), None
         if phase == "restored":
             if row or active_on(database, device.key):
                 raise CheckupError("Finish rollback before measuring the restored state.")
@@ -854,9 +854,12 @@ def trial_checkpoint(device, directory, phase, trial_id):
             raise CheckupError("The applied cleanup has not been verified.")
         if plan["build"] != device.build or not change_matches(device, plan, applied=phase == "after"):
             raise CheckupError("The build or device state no longer matches the recovery receipt.")
+        if ("package" in plan and "kind" not in plan
+                and (plan["package"] in inventory(device, "-e")) != (phase == "restored")):
+            raise CheckupError("Package Manager disagrees with the recorded app state.")
         if plan.get("keep_packages") and set(plan["keep_packages"]) - inventory(device, "-e"):
             raise CheckupError("A required app is no longer enabled. Check it before recording a measurement.")
-        return receipt, plan.get("keep_functions", [])
+        return receipt, plan.get("keep_functions", []), plan
 
 
 def rollback(device, directory, receipt, confirm_uncertain=False):

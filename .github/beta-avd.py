@@ -587,7 +587,12 @@ def pressure(choice, avd, api, lab):
     import catalog_trial
     import pressure_trial
 
-    trial = pressure_trial.Trial(sys.modules[__name__], api, avd)
+    rc_trial = os.environ.get("RC_TRIAL") == "yes"
+    if rc_trial:
+        import rc_avd
+        trial = rc_avd.Rehearsal(sys.modules[__name__], api, avd)
+    else:
+        trial = pressure_trial.Trial(sys.modules[__name__], api, avd)
 
     def installed():
         return catalog_trial.installed(shell("pm", "list", "packages").stdout, PACKAGE)
@@ -601,7 +606,9 @@ def pressure(choice, avd, api, lab):
         invoke("adb", "-s", SERIAL, "uninstall", PACKAGE)
 
     with catalog_trial.fixture(trial.guard, installed, install, remove):
-        if os.environ.get("RESOURCE_TRIAL") == "yes":
+        if rc_trial:
+            rc_avd.run(trial, choice, lab)
+        elif os.environ.get("RESOURCE_TRIAL") == "yes":
             trial.run_resources(choice, lab)
         else:
             trial.run(choice, lab)

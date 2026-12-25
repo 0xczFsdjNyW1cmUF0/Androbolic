@@ -1,0 +1,165 @@
+"""Guardrails for the optional, single-guest release rehearsal."""
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / ".github"), *sys.path]):
+    import rc_avd as rc
+
+
+class ReleaseEmulatorTests(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+
+    def cli(self, name, choice, *args):
+        self.events.append(name)
+        self.assertEqual(choice, "selected")
+        base = dict(package=rc.PACKAGE, operation=rc.OP)
+        if name == "background-plan":
+            self.assertEqual(args[0], rc.PACKAGE)
+            return dict(base, previous_state="allow", value="ignore", plan_id="approved")
+        if name == "background":
+            self.assertEqual(args[0], rc.PACKAGE)
+            self.assertEqual(args[-2:], ("--confirm", "approved"))
+            return dict(base, status="changed", receipt="recorded")
+        if name == "rollback":
+            self.assertEqual(args, ("recorded",))
+            return dict(base, status="restored", restored_state="allow", home_check="matches")
+        self.fail(name)
+
+    def test_apply_and_recover_exact_operation_even_on_failed_observation(self):
+        with self.assertRaisesRegex(ValueError, "observation"):
+            with rc.restricted(self.cli, "selected", lambda: None):
+                raise ValueError("observation")
+        self.assertEqual(self.events, ["background-plan", "background", "rollback"])
+
+    def test_unrelated_or_ambiguous_receipt_cannot_authorize_recovery(self):
+        def interrupted(name, *args):
+            if name == "background":
+                raise RuntimeError("interrupted")
+            if name == "cleanup-plan":
+                return active
+            return self.cli(name, *args)
+
+        for drift in [{"package": "another.app"}, {"operation": "other"}, {"outcome": "unverified"},
+                      {"recovery_blocked": "build_changed"}, {}]:
+            active = dict(package=rc.PACKAGE, operation=rc.OP, outcome="verified", active_receipt="recorded")
+            active.update(drift)
+            self.events.clear()
+            with self.assertRaises(RuntimeError):
+                with rc.restricted(interrupted, "selected", lambda: None):
+                    self.fail("no measurement after interruption")
+            self.assertEqual("rollback" in self.events, not drift)
+
+    def test_preflight_refuses_another_operation_and_rollback_must_restore_home(self):
+        for command, fields in [("background-plan", {"value": "deny"}), ("rollback", {"home_check": "changed"})]:
+            def invalid(name, *args):
+                value = self.cli(name, *args)
+                return {**value, **fields} if command == name else value
+
+            self.events.clear()
+            with self.assertRaises(ValueError):
+                with rc.restricted(invalid, "selected", lambda: None):
+                    pass
+            self.assertEqual("background" in self.events, command != "background-plan")
+
+    def test_memory_alone_requires_two_pressured_samples_and_no_unrequested_action(self):
+        sample = dict(total_kib=2048 * 1024, available_kib=300 * 1024)
+        row = dict(package=rc.PACKAGE, cpu_percent=[0, .1, 0], reasons=["large_pss_under_pressure"],
+                   pss_kib=[520000, 521000], next_plan=None, decision="review_only")
+        observed = dict(findings=[row], live_writes=False, speedup_measured=False,
+                        resource_snapshots=[sample, dict(sample)])
+        self.assertTrue(rc.memory_evidence(observed, 2048, unused=False))
+        for drift in [{"pss_kib": [None, 521000]}, {"pss_kib": [10, 521000]}, {"next_plan": "background-plan"},
+                      {"cpu_percent": [0, 12, 0]}, {"reasons": ["sustained_cpu"]}]:
+            self.assertFalse(rc.memory_evidence(dict(observed, findings=[{**row, **drift}]), 2048, unused=False))
+        self.assertFalse(rc.memory_evidence(observed, 2048, unused=True))
+        row.update(next_plan="cleanup-plan", decision="confirm_unused_app")
+        self.assertTrue(rc.memory_evidence(observed, 2048, unused=True))
+        sample["available_kib"] = 700 * 1024
+        self.assertFalse(rc.memory_evidence(observed, 2048, unused=True))
+
+    def test_only_a_restored_mode_can_be_pruned_and_uid_overrides_always_fail(self):
+        default = "No operations.\nDefault mode: allow"
+        def read(*args):
+            if args[0] == "pm":
+                return "package:" + rc.PACKAGE + " uid:10234"
+            return package if args[-2] == rc.PACKAGE else uid
+
+        guest = SimpleNamespace(check_state=lambda _: None, read=read)
+        uid, package = default, default
+        with self.assertRaises(ValueError):
+            rc.check_appop(guest, "allow")
+        rc.check_appop(guest, "allow", restored=True)
+        package = rc.OP + ": allow; time=+2s10ms ago"
+        rc.check_appop(guest, "allow")
+        uid = "Uid mode: " + rc.OP + ": ignore"
+        with self.assertRaises(ValueError):
+            rc.check_appop(guest, "allow", restored=True)
+
+    def test_memory_allocation_leaves_headroom_and_is_bounded(self):
+        self.assertLessEqual(rc.memory_load(4096, 3000), 1024)
+        self.assertLessEqual(rc.memory_load(2475, 1200), 990)
+        self.assertGreaterEqual(1150 - rc.memory_load(2475, 1150), 240)
+        for total, available in [(1024, 118), (2475, 300), (2400, 2600)]:
+            with self.assertRaises(ValueError):
+                rc.memory_load(total, available)
+
+    def test_reboot_targets_only_one_verified_runner_guest_by_transport(self):
+        listing = "List of devices attached\nemulator-5554 device product:emulator transport_id:5\n"
+        self.assertEqual(rc.single_transport(listing), "5")
+        for extra in [listing.replace("5554", "5556"), listing + "phone device transport_id:7\n",
+                      listing.replace(" device ", " offline "), listing.replace("transport_id:5", ""),
+                      listing.replace("transport_id:5", "transport_id:5 transport_id:6")]:
+            with self.assertRaises(ValueError):
+                rc.single_transport(extra)
+
+    def test_restart_cannot_run_on_local_or_stale_guest(self):
+        def blocked(*args, **kwargs):
+            self.fail("unexpected Android command")
+
+        guest = SimpleNamespace(api=34, host=SimpleNamespace(invoke=blocked, SERIAL="emulator-5554"),
+                                guard=lambda: (_ for _ in ()).throw(ValueError("wrong guest")))
+        for value in ["true", "false"]:
+            with patch.dict(rc.os.environ, GITHUB_ACTIONS=value, RC_TRIAL="yes"), self.assertRaises(ValueError):
+                rc.restart(guest)
+
+    def test_require_the_same_single_transport_before_fixture_install_and_every_guard(self):
+        listing = "List of devices attached\nemulator-5554 device transport_id:5\n"
+        def invoke(*args):
+            self.assertEqual(args, ("adb", "devices", "-l"))
+            return SimpleNamespace(stdout=devices)
+        host = SimpleNamespace(SERIAL="emulator-5554", PACKAGE=rc.PACKAGE, invoke=invoke)
+        with patch.dict(rc.os.environ, GITHUB_ACTIONS="true", RC_TRIAL="yes"):
+            devices = listing + "phone device transport_id:6\n"
+            with self.assertRaises(ValueError):
+                rc.Rehearsal(host, 34, "androbolic-pressure-ci")
+            guest = object.__new__(rc.Rehearsal)
+            guest.api, guest.host, guest.transport = 34, host, "5"
+            with patch.object(rc.Trial, "guard"):
+                with self.assertRaises(ValueError):
+                    guest.guard()
+                devices = listing.replace("transport_id:5", "transport_id:8")
+                with self.assertRaises(ValueError):
+                    guest.guard()
+                devices = listing
+                guest.guard()
+                with patch.dict(rc.os.environ, GITHUB_ACTIONS="false"), self.assertRaises(ValueError):
+                    guest.guard()
+
+    def test_read_only_recheck_rejects_an_untested_boot_or_inferred_owner_check(self):
+        result = dict(state_verified=True, home_resolution="matches", boot_comparability="different_boot",
+                      result="check_required_functions", functional_checks={"home": "unchecked"}, live_writes=False)
+        def verify(**changes):
+            cli = lambda *args: {**result, **changes}
+            with redirect_stdout(io.StringIO()):
+                rc.recheck(cli, "selected", ["before", "after", "restored"], "different_boot")
+        verify()
+        for drift in [dict(state_verified=False), dict(home_resolution="changed"), dict(live_writes=True),
+                      dict(functional_checks={"home": "works"}), dict(boot_comparability="unknown")]:
+            with self.assertRaises(ValueError):
+                verify(**drift)

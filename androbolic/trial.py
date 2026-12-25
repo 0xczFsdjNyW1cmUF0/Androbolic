@@ -9,6 +9,7 @@ from statistics import median
 
 from . import checkup
 from . import cleanup
+from . import debloat, trial_series
 from .adb_tools import CheckupError
 
 
@@ -76,6 +77,7 @@ def baseline_for(device, path, *, starting_in=None):
     if baseline["synthetic"] or baseline["device_build"] != device_build(device):
         raise CheckupError("The baseline belongs to a different physical device or Android build.")
     if starting_in is not None:
+        trial_series.verify_environment(device, baseline.get("protocol"))
         marker = change_marker(device, starting_in)
         if marker != baseline.get("change_marker"):
             raise CheckupError("An operation intervened. Record a fresh baseline.")
@@ -104,9 +106,37 @@ def verify_control(baseline, marker, confirmed):
     return "owner_confirmed"
 
 
+def _checkpoint(device, directory, phase, trial_id, group_receipt, *, verify_plan_home=False):
+    if group_receipt is None:
+        receipt, functions, plan = cleanup.trial_checkpoint(device, directory, phase, trial_id)
+        scope = trial_series.change_scope(plan) if plan else None
+        homes = {plan["home"]} if plan else set()
+    else:
+        from .device_batch import DeviceBatch
+
+        batch = DeviceBatch(device, directory, None)
+        receipt, functions = batch.measurement_checkpoint(group_receipt, phase, trial_id)
+        scope = trial_series.group_scope(batch, functions)
+        homes = {step["before"]["plan"]["home"] for step in batch.steps.values() if "plan" in step["before"]}
+    if verify_plan_home and homes != {debloat.launcher(device.shell)}:
+        raise CheckupError("The original Home resolution cannot be confirmed from this receipt.")
+    return receipt, functions, scope
+
+
+def _answers(checks):
+    answers = {}
+    for item in checks:
+        name, _, result = item.partition("=")
+        if name not in cleanup.OWNER_FUNCTIONS or result not in CHECK_RESULTS or name in answers:
+            raise CheckupError("Use one result per known function, in the form FUNCTION=works|fails|unchecked.")
+        answers[name] = result
+    return answers
+
+
 def capture(device, directory, phase, task, output, timings=None, *,
             mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False,
-            group_receipt=None, resources=False):
+            group_receipt=None, resources=False, min_gain_ms=None, timing_error_ms=None,
+            conditions=None, same_conditions=False):
     if group_receipt is not None and (phase not in ("after", "restored")
                                       or not re.fullmatch(r"[a-f0-9]{32}", group_receipt)):
         raise CheckupError("Use a valid --group receipt only for the after or restored measurement.")
@@ -116,6 +146,9 @@ def capture(device, directory, phase, task, output, timings=None, *,
             raise CheckupError("Describe the exact baseline task with --scenario.")
         mode = mode or "manual"
         trial_id = None
+        if same_conditions:
+            raise CheckupError("Declare the baseline conditions first.")
+        rules = trial_series.protocol(device, min_gain_ms, timing_error_ms, conditions)
     else:
         if baseline is None or scenario is not None:
             raise CheckupError("Give the original --baseline file for this measurement.")
@@ -127,27 +160,22 @@ def capture(device, directory, phase, task, output, timings=None, *,
         if resources and "resource_snapshot" not in baseline:
             raise CheckupError("Enable --resources when recording the baseline.")
         resources = "resource_snapshot" in baseline
-    answers = {}
-    for item in checks:
-        name, _, result = item.partition("=")
-        if name not in cleanup.OWNER_FUNCTIONS or result not in CHECK_RESULTS or name in answers:
-            raise CheckupError("Use one result per known function, in the form FUNCTION=works|fails|unchecked.")
-        answers[name] = result
+        if any(value is not None for value in (min_gain_ms, timing_error_ms, conditions)):
+            raise CheckupError("Choose thresholds and conditions only when recording the baseline.")
+        rules = baseline.get("protocol")
+        if same_conditions and not rules:
+            raise CheckupError("The baseline has no declared trial conditions.")
+        trial_series.verify_environment(device, rules)
+    answers = _answers(checks)
     if ad_events is not None and not 0 <= ad_events <= 100_000:
         raise CheckupError("Use a nonnegative ad count for the recorded task.")
     if confirm_reboot and phase != "control":
         raise CheckupError("A reboot confirmation applies only to the control phase.")
-    def checkpoint(current):
-        if group_receipt is None:
-            return cleanup.trial_checkpoint(current, directory, phase, trial_id)
-        from .device_batch import DeviceBatch
-
-        return DeviceBatch(current, directory, None).measurement_checkpoint(group_receipt, phase, trial_id)
 
     initial_change = change_marker(device, directory) if phase in ("before", "control") else None
     if phase == "control" and initial_change != baseline.get("change_marker"):
         raise CheckupError("Record a fresh baseline before measuring a control.")
-    receipt, required = checkpoint(device)
+    receipt, required, scope = _checkpoint(device, directory, phase, trial_id, group_receipt)
     if output.exists():
         raise CheckupError("Choose a new file for the measurement record.")
     marker = boot_marker(device)
@@ -161,9 +189,10 @@ def capture(device, directory, phase, task, output, timings=None, *,
     except CheckupError:
         storage = None
     same = cleanup.Device(device.adb, (device.serial, device.transport))
+    trial_series.verify_environment(same, rules)
     if ((phase in ("before", "control") and initial_change != change_marker(same, directory))
             or same.identity != device.identity or marker != boot_marker(same)
-            or checkpoint(same) != (receipt, required)):
+            or _checkpoint(same, directory, phase, trial_id, group_receipt) != (receipt, required, scope)):
         raise CheckupError("The Android device or cleanup state changed during recording.")
     record = {
         "schema_version": 1, "synthetic": False, "phase": phase, "task": task, "mode": mode,
@@ -178,6 +207,13 @@ def capture(device, directory, phase, task, output, timings=None, *,
         record["resource_snapshot"] = snapshot
     if group_receipt is not None:
         record["operation"] = "group"
+    if rules:
+        if phase == "before":
+            record["protocol"] = rules
+        else:
+            record["same_conditions"] = same_conditions
+            if phase in ("after", "restored"):
+                record["change_scope"] = scope
     if phase == "before":
         record["device_profile"] = describe_device(same)
         record["change_marker"] = initial_change
@@ -188,8 +224,58 @@ def capture(device, directory, phase, task, output, timings=None, *,
             "checks": record["checks"]}
 
 
+def recheck(device, directory, before, restored, checks):
+    """Re-read restored state without repeating any action or assuming a reboot."""
+    validate(before, "before")
+    validate(restored, "restored")
+    trial_series.check_binding(before, restored)
+    trial_id = cleanup.digest(before)
+    if (before["synthetic"] or restored["synthetic"] or before["device_build"] != device_build(device)
+            or restored["baseline_digest"] != trial_id or restored["recorded_at_ns"] <= before["recorded_at_ns"]
+            or any(restored[k] != before[k] for k in ("device_build", "task", "mode", "collection", "scenario"))):
+        raise CheckupError("The recovery measurement does not match this device and baseline.")
+    answers = _answers(checks)
+    group = restored["receipt"] if restored.get("operation") == "group" else None
+    marker = boot_marker(device)
+
+    def verified_state(current):
+        trial_series.verify_environment(current, before.get("protocol"))
+        return _checkpoint(current, directory, "restored", trial_id, group,
+                           verify_plan_home="protocol" not in before)
+
+    checkpoint = verified_state(device)
+    receipt, required, scope = checkpoint
+    if receipt != restored["receipt"] or ("protocol" in before and scope != restored["change_scope"]):
+        raise CheckupError("The recorded change does not match the latest restored receipt.")
+    same = cleanup.Device(device.adb, (device.serial, device.transport))
+    if (same.identity != device.identity or marker != boot_marker(same)
+            or checkpoint != verified_state(same)):
+        raise CheckupError("The device or restoration state changed while rechecking.")
+    functions = {"home", *required, *before["checks"], *restored["checks"]}
+    statuses = {**dict.fromkeys(sorted(functions), "unchecked"), **answers}
+    result = "state_and_checks_passed"
+    if "fails" in statuses.values():
+        result = "function_failed"
+    elif "unchecked" in statuses.values():
+        result = "check_required_functions"
+    return {"state_verified": True, "home_resolution": "matches", "live_writes": False, "result": result,
+            "boot_comparability": compare_boot(restored, {"boot_marker": marker}),
+            "functional_checks": statuses}
+
+
 def _private_file(path, flags):
     return os.open(path, flags, 0o600)
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate measurement field")
+    return fields
+
+
+def _invalid_constant(value):
+    raise ValueError("Unexpected numeric constant")
 
 
 def load_record(path):
@@ -198,8 +284,16 @@ def load_record(path):
     if len(raw) > 65536:
         raise CheckupError("Measurement files must be 64 KiB or smaller.")
     try:
-        return json.loads(raw.decode("utf-8"))
-    except ValueError as error:
+        record = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
+        if not isinstance(record, dict):
+            raise ValueError("Expected a measurement object")
+        # Records have one object level underneath the root plus arrays of scalars.
+        for field in record.values():
+            contents = field.values() if isinstance(field, dict) else field if isinstance(field, list) else ()
+            if any(isinstance(item, (list, dict)) for item in contents):
+                raise ValueError("Unexpected nested measurement")
+        return record
+    except (ValueError, RecursionError) as error:
         raise CheckupError("The measurement file is not valid JSON.") from error
 
 
@@ -236,6 +330,7 @@ def validate(record, phase):
     )
     if not valid:
         raise CheckupError(f"Invalid {phase} measurement record.")
+    trial_series.validate(record, phase)
     if "resource_snapshot" in record:
         validate_resources(record["resource_snapshot"])
     for field in ("ad_events", "storage_available_kib"):
@@ -340,6 +435,8 @@ def report(before, after, *, control=None, restored=None, include_device_profile
         records["restored"] = restored
     for phase, record in records.items():
         validate(record, phase)
+        if phase != "before":
+            trial_series.check_binding(before, record)
         if ("resource_snapshot" in before) != ("resource_snapshot" in record):
             raise CheckupError("Resource snapshots must follow the baseline for all phases.")
         if any(record[key] != before[key] for key in
@@ -350,6 +447,7 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     order = [records[phase]["recorded_at_ns"] for phase in PHASES if phase in records]
     if order != sorted(set(order)) or restored is not None and (
         restored["receipt"] != after["receipt"] or restored.get("operation") != after.get("operation")
+        or restored.get("change_scope") != after.get("change_scope")
     ):
         raise CheckupError("Measurement order or rollback receipt does not match the trial.")
     if control is not None:
@@ -395,6 +493,12 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     if "resource_snapshot" in before:
         summary["resource_snapshots"] = {key: record["resource_snapshot"] for key, record in records.items()}
         summary["optimization_review"] = optimization_review(timing, checks)
+    if "protocol" in before:
+        summary["criterion"] = trial_series.criterion(records, timing, checks)
+        issues = summary["criterion"]["issues"]
+        if ((issues and summary.get("optimization_review") == "benefit_observed_in_one_trial")
+                or ("slower_observed" in issues and summary.get("optimization_review") == "avoid_regression")):
+            summary["optimization_review"] = "benefit_not_established"
     if after.get("operation") == "group":
         summary["operation"] = "group"
     if include_device_profile:

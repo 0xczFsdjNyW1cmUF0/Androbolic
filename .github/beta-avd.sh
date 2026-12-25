@@ -121,6 +121,10 @@ if [[ "${OPEN_ADB_TRIAL:-no}" == yes ]]; then verify_open_server; fi
 
 if [[ "$ACCEPTANCE_MODE" == pressure ]]; then
   [[ "$avd" == androbolic-pressure-ci ]]
+  if [[ "${RC_TRIAL:-no}" == yes ]]; then
+    [[ "${GITHUB_ACTIONS:-}" == true && "$ANDROID_API" == 34 ]]
+    adb devices -l | PYTHONPATH=.github python3 -B -c 'import sys, rc_avd; rc_avd.single_transport(sys.stdin.read())'
+  fi
   [[ "$(adb -s "$serial" shell -n getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
   adb -s "$serial" shell -n input keyevent 82
   adb -s "$serial" shell -n input keyevent 3

@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb, open-adb-linux]
+        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb, open-adb-linux, rc-34]
 
 permissions:
   contents: read
@@ -60,7 +60,7 @@ jobs:
       contains(github.event.head_commit.message, '[compatibility-only]')))
     name: Android API ${{ matrix.api }} KVM / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ startsWith(inputs.target, 'pressure') && 35 || 18 }}
+    timeout-minutes: ${{ (startsWith(inputs.target, 'pressure') || inputs.target == 'rc-34') && 35 || 18 }}
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +68,7 @@ jobs:
           ${{ fromJSON(
           (inputs.target == 'pressure' || inputs.target == 'resources' || inputs.target == 'open-adb') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'pressure-25' || inputs.target == 'resources-25') && '[{"api":25,"mode":"pressure"}]' ||
-          (inputs.target == 'pressure-34' || inputs.target == 'resources-34') && '[{"api":34,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure-34' || inputs.target == 'resources-34' || inputs.target == 'rc-34') && '[{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'api-10' || inputs.target == 'settings-10') && '[{"api":10,"mode":"legacy"}]' ||
           inputs.target == 'api-21' && '[{"api":21,"mode":"legacy"}]' ||
           inputs.target == 'api-36' && '[{"api":36,"mode":"group"}]' ||
@@ -85,13 +85,23 @@ jobs:
       - name: Check legacy and boundary images
         shell: bash
         env:
-          OPEN_ADB_TRIAL: ${{ inputs.target == 'open-adb' && 'yes' || 'no' }}
+          OPEN_ADB_TRIAL: ${{ (inputs.target == 'open-adb' || inputs.target == 'rc-34') && 'yes' || 'no' }}
+          RC_TRIAL: ${{ inputs.target == 'rc-34' && 'yes' || 'no' }}
           RESOURCE_TRIAL: ${{ (startsWith(inputs.target, 'resources') || inputs.target == 'open-adb') && 'yes' || 'no' }}
           CATALOG_TRIAL: ${{ inputs.target != 'settings-10' && contains(fromJSON('[10,21,36]'), matrix.api) && 'yes' || 'no' }}
           ANDROID_API: ${{ matrix.api }}
           ACCEPTANCE_MODE: ${{ matrix.mode }}
           EXPECTED_SHA: ${{ github.sha }}
         run: bash .github/beta-avd.sh
+      - name: Linux-only file recovery checks
+        if: "!cancelled() && inputs.target == 'rc-34'"
+        env:
+          PYTHONPATH: tests
+        run: >-
+          python3 -B -m unittest
+          test_android_fd_binding.AndroidDescriptorTests.test_helper_executes_the_verified_descriptor_and_rejects_changed_bytes
+          test_android_quarantine.NativeQuarantineFixtureTests
+          test_quarantine_provision.ProvisionShellTests
       - name: Linux host regression suite
         if: "!cancelled() && inputs.target == 'open-adb' && matrix.api == 25"
         run: python3 -B -m unittest discover -s tests

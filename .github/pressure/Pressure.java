@@ -16,7 +16,13 @@ public final class Pressure extends Activity {
         int mb = getIntent().getIntExtra("mb", -1);
         boolean cpu = getIntent().getBooleanExtra("cpu", false);
         if ((Build.HARDWARE.startsWith("ranchu") || Build.HARDWARE.startsWith("goldfish"))
-                && run != null && run.matches("[0-9a-f]{32}") && mb >= 0 && mb <= 768) {
+                && run != null && run.matches("[0-9a-f]{32}") && mb >= 0
+                && mb <= (!cpu && Build.VERSION.SDK_INT == 34 ? 1024 : 768)) {
+            if (Build.VERSION.SDK_INT == 34 && getIntent().getBooleanExtra("note_op", false)) {
+                // Establish an explicit history entry for this package only, without setting a mode.
+                getSystemService(AppOpsManager.class).noteOpNoThrow("android:run_any_in_background",
+                        android.os.Process.myUid(), getPackageName(), null, "Disposable AVD rehearsal");
+            }
             startService(new Intent(this, Load.class).putExtra("run", run)
                     .putExtra("mb", mb).putExtra("cpu", cpu));
         }

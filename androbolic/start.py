@@ -590,6 +590,19 @@ def main():
     record.add_argument("--ad-events", type=int, help="ad events the owner observed during the same task")
     record.add_argument("--resources", action="store_true",
                         help="include RAM and recent CPU/memory pressure at recording time in all phases")
+    record.add_argument("--min-gain-ms", type=int, help="minimum useful improvement chosen before the trial")
+    record.add_argument("--timing-error-ms", type=int, help="uncertainty per reading, set with --min-gain-ms")
+    record.add_argument("--conditions", help="private baseline conditions for the timed comparison")
+    record.add_argument("--same-conditions", action="store_true", help="confirm matching conditions in this phase")
+    series = commands.add_parser("trial-series", help="review repeated timed changes and rollback offline")
+    series.add_argument("--cycle", type=Path, action="append", nargs="+", required=True, metavar="FILE",
+                        help="BEFORE [CONTROL] AFTER RESTORED, repeat in chronological order")
+    recheck = commands.add_parser("trial-recheck", help="verify the latest rollback on a reconnected device")
+    recheck.add_argument("choice", help="the ID returned by discover")
+    recheck.add_argument("before", type=Path)
+    recheck.add_argument("restored", type=Path)
+    recheck.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
+                         help="fresh functional check after reconnect, repeat for each function")
     report = commands.add_parser("trial-report", help="compare saved measurements without a connected device")
     report.add_argument("before", type=Path)
     report.add_argument("after", type=Path)
@@ -624,6 +637,11 @@ def main():
             from .lab import run
 
             print(json.dumps(run(args.scenario), indent=2))
+            return
+        if args.command == "trial-series":
+            from . import trial_series
+
+            print(json.dumps(trial_series.report(args.cycle), indent=2))
             return
         if args.command == "trial-report":
             print(json.dumps(trial.report(
@@ -730,11 +748,13 @@ def main():
                         result = evaluate_library(args.library, identity, args.package, args.keep_function)
                     else:
                         result = evaluate_profile(args.profile, identity, args.package, args.keep_function)
-        elif args.command in ("resource-scan", "cleanup-plan", "cleanup", "rollback", "trial-record", "archive-receipt",
+        elif args.command in ("resource-scan", "cleanup-plan", "cleanup", "rollback", "trial-record", "trial-recheck",
+                              "archive-receipt",
                               "tune-plan", "tune", "background-plan", "background", "governor-plan", "governor",
                               "dns-plan", "dns", "resource-plan", "resource", "freezer-plan", "freezer"):
             target = connect_choice(adb, choice, ready_only=args.command in (
-                "resource-scan", "trial-record", "archive-receipt", "tune-plan", "tune", "background-plan", "background",
+                "resource-scan", "trial-record", "trial-recheck", "archive-receipt", "tune-plan", "tune",
+                "background-plan", "background",
                 "governor-plan", "governor", "dns-plan", "dns", "resource-plan", "resource",
                 "freezer-plan", "freezer",
             ))
@@ -788,12 +808,17 @@ def main():
                                                        args.keep_function, trial_id)
             elif args.command == "archive-receipt":
                 result = cleanup.archive_receipt(device, directory, args.receipt)
+            elif args.command == "trial-recheck":
+                result = trial.recheck(device, directory, trial.load_record(args.before),
+                                       trial.load_record(args.restored), args.check_function)
             elif args.command == "trial-record":
                 baseline = trial.baseline_for(device, args.baseline) if args.baseline else None
                 result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,
                                        mode=args.mode, checks=args.check_function, ad_events=args.ad_events,
                                        baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot,
-                                       group_receipt=args.group, resources=args.resources)
+                                       group_receipt=args.group, resources=args.resources,
+                                       min_gain_ms=args.min_gain_ms, timing_error_ms=args.timing_error_ms,
+                                       conditions=args.conditions, same_conditions=args.same_conditions)
             else:
                 result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)
             if device.user != "0":

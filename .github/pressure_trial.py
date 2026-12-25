@@ -131,7 +131,7 @@ def disabled(cli, choice, guard, options=()):
 
 def pulse(text, token, pid, mb):
     entries = [v for v in text.splitlines() if v.startswith(token + " ")]
-    match = re.fullmatch(r"[a-f0-9]{32} ([1-9]\d*) (\d{1,3}) (\d{1,14}) (\d{1,14})",
+    match = re.fullmatch(r"[a-f0-9]{32} ([1-9]\d*) (\d{1,4}) (\d{1,14}) (\d{1,14})",
                          entries[-1]) if entries else None
     if not match or match[1] != pid or int(match[2]) != mb:
         raise ValueError("background process or allocation changed")
@@ -262,7 +262,7 @@ class Trial:
             raise ValueError("load process lost")
         return pulse(self.read("logcat", "-d", "-v", "raw", "-s", "LabLoad:I"), self.token, pid, self.mb)
 
-    def start_worker(self):
+    def start_worker(self, *, cpu=True, note_op=False):
         self.guard()
         if self.pid(PACKAGE):
             raise ValueError("load already active")
@@ -270,7 +270,8 @@ class Trial:
         # This trampoline finishes without drawing. Wait for the worker's
         # matching run marker, not a window that Nougat may never draw.
         self.read("am", "start", "-n", PACKAGE + "/.Pressure", "--es", "run", self.token,
-                  "--ei", "mb", str(self.mb), "--ez", "cpu", "true")
+                  "--ei", "mb", str(self.mb), "--ez", "cpu", str(cpu).lower(),
+                  "--ez", "note_op", str(note_op).lower())
         for _ in range(45):
             time.sleep(1)
             text = self.read("logcat", "-d", "-v", "raw", "-s", "LabLoad:I")
@@ -432,7 +433,7 @@ class Trial:
         if len(tasks) != 2:
             raise ValueError("ordinary app coverage incomplete")
 
-    def scan(self, choice, label, *flags):
+    def scan_result(self, choice, label, *flags):
         self.guard()
         result = self.host.cli("resource-scan", choice, *flags)
         rows = [r for r in result["findings"] if r["package"] == PACKAGE]
@@ -442,6 +443,11 @@ class Trial:
         self.check_state(False)
         if result["live_writes"] is not False or result["speedup_measured"] is not False:
             raise ValueError("unexpected claim from resource scan")
+        return result
+
+    def scan(self, choice, label, *flags):
+        result = self.scan_result(choice, label, *flags)
+        rows = [r for r in result["findings"] if r["package"] == PACKAGE]
         if label in ("idle", "required"):
             if rows:
                 raise ValueError("idle or required fixture was suggested")
