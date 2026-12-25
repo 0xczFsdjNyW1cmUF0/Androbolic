@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb, open-adb-linux, rc-34]
+        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb, open-adb-linux, rc-34, rc-memory-34]
 
 permissions:
   contents: read
@@ -60,7 +60,7 @@ jobs:
       contains(github.event.head_commit.message, '[compatibility-only]')))
     name: Android API ${{ matrix.api }} KVM / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (startsWith(inputs.target, 'pressure') || inputs.target == 'rc-34') && 35 || 18 }}
+    timeout-minutes: ${{ (startsWith(inputs.target, 'pressure') || startsWith(inputs.target, 'rc-')) && 35 || 18 }}
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +68,7 @@ jobs:
           ${{ fromJSON(
           (inputs.target == 'pressure' || inputs.target == 'resources' || inputs.target == 'open-adb') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'pressure-25' || inputs.target == 'resources-25') && '[{"api":25,"mode":"pressure"}]' ||
-          (inputs.target == 'pressure-34' || inputs.target == 'resources-34' || inputs.target == 'rc-34') && '[{"api":34,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure-34' || inputs.target == 'resources-34' || startsWith(inputs.target, 'rc-')) && '[{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'api-10' || inputs.target == 'settings-10') && '[{"api":10,"mode":"legacy"}]' ||
           inputs.target == 'api-21' && '[{"api":21,"mode":"legacy"}]' ||
           inputs.target == 'api-36' && '[{"api":36,"mode":"group"}]' ||
@@ -85,8 +85,9 @@ jobs:
       - name: Check legacy and boundary images
         shell: bash
         env:
-          OPEN_ADB_TRIAL: ${{ (inputs.target == 'open-adb' || inputs.target == 'rc-34') && 'yes' || 'no' }}
-          RC_TRIAL: ${{ inputs.target == 'rc-34' && 'yes' || 'no' }}
+          OPEN_ADB_TRIAL: ${{ (inputs.target == 'open-adb' || startsWith(inputs.target, 'rc-')) && 'yes' || 'no' }}
+          RC_TRIAL: ${{ startsWith(inputs.target, 'rc-') && 'yes' || 'no' }}
+          RC_MEMORY_ONLY: ${{ inputs.target == 'rc-memory-34' && 'yes' || 'no' }}
           RESOURCE_TRIAL: ${{ (startsWith(inputs.target, 'resources') || inputs.target == 'open-adb') && 'yes' || 'no' }}
           CATALOG_TRIAL: ${{ inputs.target != 'settings-10' && contains(fromJSON('[10,21,36]'), matrix.api) && 'yes' || 'no' }}
           ANDROID_API: ${{ matrix.api }}

@@ -97,6 +97,55 @@ def memory_load(total, available):
     return size
 
 
+def calibrate(guest):
+    """Measure reclaimed page cache before fixing one allocation for both cycles."""
+    total = guest.total
+    size = memory_load(total, guest.available() - 48)
+    for _ in range(3):
+        guest.mb = size
+        readings = []
+        try:
+            guest.start_worker(cpu=False)
+            for _ in range(3):
+                time.sleep(2)
+                guest.heartbeat()
+                readings.append(guest.available())
+        finally:
+            stop_worker(guest)
+        idle = guest.available()
+        # pidof can report exit before the kernel has released all shared pages.
+        for _ in range(5):
+            if idle >= min(readings) + size - 48:
+                break
+            time.sleep(1)
+            idle = guest.available()
+        print("RC_CALIBRATION", size, readings, idle)
+        if (min(readings) >= total // 10 and max(readings) * 100 <= total * 18
+                and idle - size >= max(200, total // 10)):
+            return size
+        # Aim for 14%, leaving margin to either side. Never add pages to a live worker.
+        target = size + sorted(readings)[1] - total * 14 // 100
+        updated = min(target, memory_load(total, idle - 48))
+        if updated == size or updated * 10 < total:
+            break
+        size = updated
+    raise ValueError("could not calibrate sustained memory pressure within the fixture budget")
+
+
+def comparable(row, total, *, loaded):
+    values = row["available_mib"]
+    return (len(values) == 5 and 0 <= row["cpu_percent"] < 10
+            and all(0 < value <= total and (5 * value <= total) == loaded for value in values))
+
+
+def require_headroom(guest):
+    for _ in range(5):
+        if guest.available() - guest.mb >= max(200, guest.total // 10):
+            return
+        time.sleep(1)
+    raise ValueError("insufficient headroom to repeat the calibrated load")
+
+
 def memory_evidence(result, total, *, unused):
     rows = [r for r in result["findings"] if r["package"] == PACKAGE]
     if len(rows) != 1 or result["live_writes"] is not False or result["speedup_measured"] is not False:
@@ -204,15 +253,17 @@ def cycle(guest, choice, task, lab, number):
     cli = guest.host.cli
     paths = [str(lab / f"rc-{number}-{phase}.json") for phase in ("before", "after", "restored")]
 
+    comparable_phases = {}
+
     def record(phase, path, *flags):
         row = guest.phase([task], "disabled" if phase == "after" else phase, phase != "after")[task]
-        if phase != "after" and row["cpu_percent"] >= 10:
-            raise ValueError("unexpected sustained CPU in the memory-only measurement")
+        comparable_phases[phase] = comparable(row, guest.total, loaded=phase != "after")
+        if phase != "before" and comparable_phases["before"] and comparable_phases[phase]:
+            flags += ("--same-conditions",)
         cli("trial-record", choice, phase, "app-start", path, "--check-function", "home=unchecked",
             *flags, "--samples-ms", *map(str, row["cold_ms"]))
 
-    if guest.available() - guest.mb < max(200, guest.total // 10):
-        raise ValueError("insufficient headroom to repeat the same workload")
+    require_headroom(guest)
     try:
         guest.start_worker(cpu=False)
         if number == 1:
@@ -222,12 +273,11 @@ def cycle(guest, choice, task, lab, number):
         record("before", paths[0], "--scenario", "Cold start of " + task + " on a disposable emulator",
                "--mode", "cold", "--resources", "--min-gain-ms", "100", "--timing-error-ms", "10",
                "--conditions", f"API 34, one vCPU, same file task, memory-only worker {guest.mb} MiB in references")
-        follow = ("--baseline", paths[0], "--same-conditions")
+        follow = ("--baseline", paths[0])
         with disabled(cli, choice, guest.guard, ("--trial", paths[0], "--keep-function", "home")):
             record("after", paths[1], *follow)
         guest.check_state(False)
-        if guest.available() - guest.mb < max(200, guest.total // 10):
-            raise ValueError("insufficient headroom to replay after rollback")
+        require_headroom(guest)
         guest.start_worker(cpu=False)
         record("restored", paths[2], *follow)
         report = cli("trial-report", paths[0], paths[1], "--restored", paths[2])
@@ -236,7 +286,7 @@ def cycle(guest, choice, task, lab, number):
                 or report["optimization_review"] == "benefit_observed_in_one_trial"):
             raise ValueError("unverified function treated as a measured benefit")
         recheck(cli, choice, paths, "same_boot")
-        print("RC_SNAPSHOTS", number, json.dumps(report["resource_snapshots"]))
+        print("RC_SNAPSHOTS", number, comparable_phases, json.dumps(report["resource_snapshots"]))
     finally:
         stop_worker(guest)
     return paths
@@ -253,9 +303,10 @@ def run(guest, choice, lab):
     tasks = guest.preflight()
     task = "files" if "files" in tasks else tasks[0]
     guest.scan(choice, "idle")
-    appops(guest, choice)
-    # Reserve additional room for variation between process teardowns.
-    guest.mb = memory_load(guest.total, guest.available() - 48)
+    memory_only = os.environ.get("RC_MEMORY_ONLY") == "yes"
+    if not memory_only:
+        appops(guest, choice)
+    guest.mb = calibrate(guest)
     print("RC_LAB", guest.api, guest.total, guest.mb, task)
     first, second = [cycle(guest, choice, task, lab, n) for n in (1, 2)]
     result = guest.host.cli("trial-series", "--cycle", *first, "--cycle", *second)
@@ -268,4 +319,5 @@ def run(guest, choice, lab):
     recheck(guest.host.cli, choice, second, "different_boot")
     if "active_receipt" in guest.host.cli("cleanup-plan", choice):
         raise ValueError("unexpected pending receipt after restart")
-    check_appop(guest, "allow", restored=True)
+    if not memory_only:
+        check_appop(guest, "allow", restored=True)

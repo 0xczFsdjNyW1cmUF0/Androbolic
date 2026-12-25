@@ -109,6 +109,44 @@ class ReleaseEmulatorTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rc.memory_load(total, available)
 
+    def test_calibration_allows_for_reclaim_without_changing_production_thresholds(self):
+        # The first API 34 guest freed cache. A 701 MiB allocation left 541–569 MiB available.
+        observed = iter([996, 541, 553, 569, 570, 582, 1244, 346, 352, 330, 1240])
+        events = []
+        guest = SimpleNamespace(total=2475, available=lambda: next(observed),
+                                heartbeat=lambda: None, start_worker=lambda cpu: events.append((guest.mb, cpu)))
+        with patch.object(rc, "stop_worker", lambda _: events.append("stop")), patch.object(rc.time, "sleep"), (
+            redirect_stdout(io.StringIO())
+        ):
+            size = rc.calibrate(guest)
+        self.assertEqual(events, [(701, False), "stop", (size, False), "stop"])
+        self.assertTrue(875 <= size <= 965)
+
+    def test_calibration_stops_the_worker_and_never_uses_an_unverified_load(self):
+        guest = SimpleNamespace(total=2475, available=lambda: 1200, heartbeat=lambda: None,
+                                start_worker=lambda cpu: None)
+        with patch.object(rc, "stop_worker") as stop, patch.object(rc.time, "sleep"), (
+            redirect_stdout(io.StringIO())
+        ):
+            with self.assertRaises(ValueError):
+                rc.calibrate(guest)
+            self.assertLessEqual(stop.call_count, 3)
+            self.assertGreaterEqual(stop.call_count, 1)
+            self.assertLessEqual(guest.mb, 990)
+        guest.start_worker = lambda cpu: (_ for _ in ()).throw(RuntimeError("lost reply"))
+        with patch.object(rc, "stop_worker") as stop, self.assertRaises(RuntimeError):
+            rc.calibrate(guest)
+        stop.assert_called_once_with(guest)
+
+    def test_measured_memory_uses_the_actual_phase_readings(self):
+        for loaded, readings, expected in [(True, [320, 340, 311, 358, 361], True),
+                                           (True, [520, 530, 560, 555, 570], False),
+                                           (False, [1200] * 5, True), (False, [300] * 5, False)]:
+            row = dict(available_mib=readings, cpu_percent=0.1)
+            self.assertEqual(rc.comparable(row, 2475, loaded=loaded), expected)
+            row["cpu_percent"] = 20
+            self.assertFalse(rc.comparable(row, 2475, loaded=loaded))
+
     def test_reboot_targets_only_one_verified_runner_guest_by_transport(self):
         listing = "List of devices attached\nemulator-5554 device product:emulator transport_id:5\n"
         self.assertEqual(rc.single_transport(listing), "5")
