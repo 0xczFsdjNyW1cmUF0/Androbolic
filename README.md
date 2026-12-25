@@ -6,9 +6,9 @@
 
 Androbolic helps you clean up and tune an older Android phone, tablet, TV, streaming box or aftermarket head unit from your computer. Disable an app you no longer use, deal with crowded Downloads, or try a targeted system adjustment. Measure the same everyday task before and after, then keep the change or restore the original state.
 
-This branch adds [reuse plans for Android 1–17](docs/android-batches.md). Each operation depends on firmware capabilities. A separate benchmark targets disposable legacy emulators.
+[Diagnostic plans for Android 1–17](docs/android-batches.md) account for what you use the device for. Ordinary changes require API 24–36 and the relevant firmware capabilities. A separate benchmark targets disposable legacy emulators.
 
-**0.1.0-beta.5** adds explicit foreground profile selection for app cleanup and improves recovery after updates, restarts and interrupted transfers. [Published builds](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases). See the [release notes](CHANGELOG.md) and [recovery guide](docs/maintenance.md). Compatibility and repeatable speed gains on physical hardware still need verification. Check your local version with `python3 start.py --version` or `py -3 start.py --version` on Windows.
+**0.1.0-beta.6** can identify sustained background load, record resource readings alongside timings and prepare a verified open-source ADB build. [Published builds](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases). See the [release notes](CHANGELOG.md) and [recovery guide](docs/maintenance.md). Compatibility and repeatable speed gains on physical hardware still need verification. Check your local version with `python3 start.py --version` or `py -3 start.py --version` on Windows.
 
 **First run.** Send the launch link to an AI assistant that can open the repository and run commands on your computer. It prepares the tools and shows a numbered list of devices.
 
@@ -39,7 +39,7 @@ Works from Windows, macOS and Linux, without an Android app or root access. [Con
 | **Review and disable an optional app** | Get a shortlist of launchable third-party apps on Android 7–16 (API 24–36). Androbolic checks the exact package before asking you to approve a change. |
 | **Review factory apps and ads** | With reviewed evidence for the exact firmware and package, disable an optional factory app or a dedicated ad package for the primary user. [Factory cleanup and group recovery](docs/maintenance.md#apply-and-restore-a-group) |
 | **Measure the effect and undo it** | Compare repeated timings for one task and record which functions still work. Androbolic can restore the app's original enabled state and record the result of a repeat measurement. |
-| **Identify sustained app load** | This branch adds [resource-scan](docs/maintenance.md#identify-background-load) for user 0 on API 24–36. Review CPU and memory evidence before choosing a reversible trial. Changes require approval. |
+| **Identify sustained app load** | Run [resource-scan](docs/maintenance.md#identify-background-load) for user 0 on API 24–36. Review CPU and memory evidence before choosing a reversible trial. Changes require approval. |
 | **Inspect system load and trial a change** | Read performance, kernel and ART data. Experimental trials include animation, background apps, cached-app freezing, strict Private DNS and compatible kernel settings. Each action has its own recovery record. |
 | **Quarantine a file from Downloads** | Save a verified copy to your computer. With a local Android NDK, Androbolic prepares the matching helper automatically, then moves the selected file after approval. If the connection drops, reconnect to the same device and retry rollback. Keep the local backup until recovery is complete. [Storage guide](docs/maintenance.md#review-downloads-and-save-a-verified-copy) |
 | **Try ART compilation in a disposable emulator** | Compile one test app on Android 14–16 and restore the whole saved emulator snapshot. On ordinary Android devices, ART inspection is read-only. [ART trial](docs/maintenance.md#rehearse-art-on-a-disposable-emulator) |

@@ -2,11 +2,11 @@
 
 ## Current goal
 
-Extend published beta.5 (`c8736d0`) across Android generations on `codex/androbolic-beta-generations`. Keep VERSION at beta.5 pending a release decision. [Generation plans](../android-batches.md) cover API 1–37, with read-only legacy inventory, device and task checks and a dedicated legacy emulator experiment. The [maintenance guide](../maintenance.md) covers ordinary recovery. No physical device is part of this milestone.
+Beta.6 brings [reuse plans](../android-batches.md) for API 1–37, monitored load trials and verified ADB setup. Read the [release notes](../../CHANGELOG.md) and [maintenance guide](../maintenance.md) before upgrading. Keep ordinary changes within their supported API, user and capability gates. No physical device is part of this milestone.
 
 ## Brand and ADB setup
 
-2026-12-18 UTC, work paused on `codex/androbolic-beta-generations`. The branch includes the verified ADB changes through `f663b82`, setup guides and the [brand policy](../brand-policy.md). Both Apache 2.0 licence files remain unchanged. No PR, main update or release.
+2026-12-26 CET. The beta.6 release tree includes the verified ADB changes through `f663b82`, setup guides and the [brand policy](../brand-policy.md). Both Apache 2.0 licence files remain unchanged. The next development phase is preparation for a release candidate.
 
 [ADB setup](../setup.md#prepare-adb) prefers the verified managed build, then compatible local ADB. When missing, it fetches pinned android-tools-static 36.0.1 and the host SBOM. `start.py setup-adb --source open` skips SDK lookup. Only `--source google` offers a new Google download when ADB is missing. Leave both decisions to the owner. Never include the tools cache in a release. See the [component review](../adb-licensing.ru.md) for SDK section 3.5, Windows Platform-Tools 37.0.1, the independent DLLs and limits on redistribution.
 

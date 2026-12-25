@@ -172,20 +172,34 @@ def package_uids(device):
     return pairs
 
 
+def _foreground_packages(dump, fields, kind):
+    error = "Cannot verify the foreground app. Return to Home and repeat."
+    if "DUMP TIMEOUT" in dump or "Permission Denial" in dump:
+        raise CheckupError(error)
+    pattern = re.compile(r"[ \t]*[:=][ \t]*" + kind +
+                         r"\{[a-fA-F0-9]+ u0 ([a-zA-Z0-9_.]+)/[\w.$]+(?: [^{}]*)?\}")
+    packages = set()
+    for row in re.findall(r"^[ \t]*(?:" + fields + r")\b([^\r\n]*)", dump, re.M):
+        # An inactive stack can have no resumed activity. Another must be verified.
+        if kind == "ActivityRecord" and re.fullmatch(r"[ \t]*[:=][ \t]*null", row.rstrip()):
+            continue
+        match = pattern.fullmatch(row.rstrip())
+        if not match:
+            raise CheckupError(error)
+        packages.add(match[1])
+    if not packages:
+        raise CheckupError(error)
+    return packages
+
+
 def foreground(device):
     windows = device.shell("dumpsys", "window")
     activities = device.shell("dumpsys", "activity", "activities")
-    focus = re.findall(r"^[ \t]*mCurrentFocus=([^\r\n]+)", windows, re.M)
-    active = re.findall(r"^[ \t]*(?:topResumedActivity|mResumedActivity|mFocusedActivity)[:=] *"
-                        r"([^\r\n]+)", activities, re.M)
-    component = re.compile(r"(?:Window|ActivityRecord)\{[a-f0-9]+ u0 ([a-zA-Z0-9_.]+)/[\w.$]+[ }]")
-    matches = [component.match(row) for row in focus + active if row != "null" or row in focus]
-    if (not matches or not all(matches) or "DUMP TIMEOUT" in windows or "DUMP TIMEOUT" in activities
-            or not windows or not activities):
-        raise CheckupError("Cannot verify the foreground app. Return to Home and repeat.")
+    visible = _foreground_packages(windows, "mCurrentFocus", "Window")
+    visible.update(_foreground_packages(activities, "topResumedActivity|mResumedActivity|mFocusedActivity",
+                                        "ActivityRecord"))
     # Include other windows (split screen, PiP) even if they do not have input focus.
-    visible = {match[1] for match in matches}
-    visible.update(re.findall(r"^[ \t]*Window #\d+ Window\{[a-f0-9]+ u0 ([a-zA-Z0-9_.]+)/", windows, re.M))
+    visible.update(re.findall(r"^[ \t]*Window #\d+ Window\{[a-fA-F0-9]+ u0 ([a-zA-Z0-9_.]+)/", windows, re.M))
     return visible
 
 

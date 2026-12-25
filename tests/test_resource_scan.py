@@ -213,6 +213,58 @@ class ScanTests(unittest.TestCase):
         with self.assertRaises(CheckupError):
             scan.parse_frame(frame(1, 50).replace("\nend", "\nproc 10002 8473 503 94 0\nend"))
 
+    def test_each_foreground_source_must_supply_verified_evidence(self):
+        for field, value in [
+            ("window", "Permission Denial: dumpsys window"),
+            ("window", "mCurrentFocus=ActivityRecord{f02 u0 com.android.settings/.Main t9}"),
+            ("activity", "ACTIVITY MANAGER ACTIVITIES"),
+            ("activity", "mResumedActivity: null"),
+            ("activity", "Permission Denial: dumpsys activity"),
+            ("activity", "topResumedActivity=Window{f01 u0 com.android.settings/.Main}"),
+            ("activity", "mResumedActivity: ActivityRecord{f02 u0 com.android.settings/.Main t9}\n"
+                         "topResumedActivity : invalid"),
+        ]:
+            with self.subTest(field=field, value=value):
+                self.device = ScanAndroid()
+                original = self.device.adb
+
+                def missing(*args, **kwargs):
+                    if args[3:5] == ("dumpsys", field) and self.device.pos == 4:
+                        return value
+                    return original(*args, **kwargs)
+
+                with patch.object(self.device, "adb", missing), contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        self.run_scan("--unused-package", PACKAGE)
+                self.assertFalse(self.device.writes or self.device.appops_writes)
+
+    def test_visible_in_another_activity_is_not_a_background_candidate(self):
+        original = self.device.adb
+
+        def split_screen(*args, **kwargs):
+            output = original(*args, **kwargs)
+            if args[3:] == ("dumpsys", "activity", "activities"):
+                return output + "\n  topResumedActivity : ActivityRecord{f01 u0 " + PACKAGE + "/.Main t9}"
+            return output
+
+        with patch.object(self.device, "adb", split_screen):
+            self.assertEqual(self.run_scan("--unused-package", PACKAGE)["findings"], [])
+        self.assertFalse(self.device.writes or self.device.appops_writes)
+
+    def test_inactive_stack_with_verified_resumed_activity_and_focus(self):
+        original = self.device.adb
+
+        def inactive(*args, **kwargs):
+            if args[3:] == ("dumpsys", "activity", "activities"):
+                return ("  mResumedActivity: null\r\n"
+                        "  topResumedActivity=ActivityRecord{abc u0 com.android.settings/.Settings t9}")
+            return original(*args, **kwargs)
+
+        with patch.object(self.device, "adb", inactive):
+            row, = self.run_scan("--unused-package", PACKAGE)["findings"]
+        self.assertEqual(row["next_plan"], "cleanup-plan")
+        self.assertFalse(self.device.writes or self.device.appops_writes)
+
     def test_identity_change_or_missing_focus_cannot_produce_a_recommendation(self):
         for changed in ("boot", "owner", "focus"):
             self.device = ScanAndroid()
