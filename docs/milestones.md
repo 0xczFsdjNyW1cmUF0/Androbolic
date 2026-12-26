@@ -81,3 +81,30 @@ The first API 34 run lacked process exit observations in all six windows. Raw lo
 At [b86b87f](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/b86b87fa4cf609a102c95fd3145b3c7f7d40cec0) the [Android 14 job](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51935608332/job/160574327546) failed. Four scans missed the worker in cycle one with 387–473 MiB available. The next cycle found it after the load was restarted. The unsuccessful scans had no saved PSS values, so the exact cause is unknown. The [macOS job](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51935608332/job/160574327935) had no runner and no step started.
 
 All six observed windows had zero new `LOW_MEMORY` entries for the fixture. The system may not report every eviction. The package was restored twice and checked again after reboot. AppOps returned to its original mode. Files cold launch medians were 1206 / 1100 / 1259 and 1269 / 1239 / 1196 ms. Available memory increased by 994 and 955 MiB. No speed metric passed its threshold in both cycles.
+
+### Follow-up memory checks
+
+[Source 8cfcd5e](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/8cfcd5e8d2dccf108cb5126f56c6bca34a7a140a) matched all 174 files of the verified archive. Windows with Git sh and Python 3.13 passed 612 tests, with three Linux-only skips. An additional 115 focused checks passed on Python 3.9. [Linux](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167/job/160593723309) passed all 615 tests. [macOS 15 Intel](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167/job/160593723628) passed 610 with five platform-specific skips. All three hosts verified the open ADB installation. All 24 simulated journal upgrades from beta.5 through beta.10 restored and rechecked the original state.
+
+[Android 14](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167/job/160593723309) found the memory consumer on the first scan, excluded it when protected and suggested a cleanup plan only when declared unused. All memory scans used complete compact reports. Separate process summary checks read 943,685 and 1,019,313 KiB PSS. Only synthetic tests exercised the automatic fallback after an incomplete report.
+
+MemAvailable increased by 1,028 and 953 MiB during the Files launch trials. Restored timing drifted in cycle one. The restored workload in cycle two did not meet the memory pressure criterion. All six windows had zero new `LOW_MEMORY` entries for the fixture. The tool offered both rollbacks. The package and Home resolver were checked after each rollback and after reboot. In the separate AppOps trial the process stayed alive during the restriction and the setting returned from `ignore` to `allow`.
+
+Times in milliseconds show baseline, disabled and restored phases with the load replayed. Load coverage requires both cycles to meet the specified conditions. The threshold column evaluates timing only.
+
+| API | Task | Cycle 1 | Cycle 2 | Repeated | Load verified | Threshold |
+| --- | --- | --- | --- | --- | --- | --- |
+| 25 | Settings · cold launch | 1076 / 963 / 1085 (+10.5%) | 1133 / 1258 / 1163 (-11%) | no | no | no |
+| 25 | Settings · next screen | 411 / 225 / 508 (+45.3%) | 365 / 233 / 353 (+36.2%) | yes | no | no |
+| 25 | Files · cold launch | 2127 / 867 / 2171 (+59.2%) | 1782 / 841 / 2248 (+52.8%) | yes | no | 20% |
+| 25 | Files · next screen | 118 / 112 / 110 (+5.1%) | 117 / 122 / 107 (-4.3%) | no | no | no |
+| 25 | Settings · switch | 91 / 99 / 104 (-8.8%) | 97 / 98 / 92 (-1%) | no | no | no |
+| 25 | Files · switch | 56 / 55 / 51 (+1.8%) | 44 / 50 / 46 (-13.6%) | no | no | no |
+| 34 | Files · cold launch | 1068 / 1007 / 944 (+5.7%) | 934 / 934 / 958 (0%) | no | no | no |
+| 34 | Files · next screen | 127 / 127 / 168 (0%) | 124 / 134 / 146 (-8.1%) | no | no | no |
+| 34 | Settings · switch | 117 / 118 / 109 (-0.9%) | 117 / 128 / 104 (-9.4%) | no | yes | no |
+| 34 | Files · switch | 99 / 94 / 100 (+5.1%) | 92 / 93 / 83 (-1.1%) | no | yes | no |
+
+[Android 7.1](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167/job/160593723594) repeated the shorter Files cold launches with CPU contention. Conservative timing gains were 697 and 391 ms. The memory estimate met the pressure criterion in cycle one. In cycle two the two reference phases had 387 and 386 MiB available against a maximum of 378.5 MiB. The result cannot establish an improvement under simultaneous CPU and memory pressure in both cycles on this revision. The test restarted the competing app after each rollback.
+
+Settings reached its next screen faster in both cycles. The second conservative gain was 12.2%, below 15%. Switching apps showed no repeatable gain. The two guests restored all four package changes and the separate AppOps change. Owner function checks remain open.
