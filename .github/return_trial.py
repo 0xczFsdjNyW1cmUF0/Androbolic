@@ -15,9 +15,15 @@ MODES = ("resident", "reloaded")
 
 def returned(before, current, removed):
     """Android must resume the original ActivityRecord in its original task."""
-    if (not before[0] or not current[0] or before[1:] != current[1:]
-            or (current[0] != before[0]) != removed):
-        raise ValueError("unexpected process, activity or task on return")
+    mismatch = []
+    if not before[0] or not current[0] or (current[0] != before[0]) != removed:
+        mismatch.append("process")
+    if before[1] != current[1]:
+        mismatch.append("activity")
+    if before[2] != current[2]:
+        mismatch.append("task")
+    if mismatch:
+        raise ValueError("return mismatch: " + ",".join(mismatch))
 
 
 def background(activities, package, component, previous, partner):
@@ -131,7 +137,9 @@ class ReturnTrial(mixed.JointTrial):
         display, partner = self.first_action("settings", current)
         self.prepare_return(files, partner, removed=removed)
         available = self.available()
-        current, to_files = switch(self, "files", False, recreated=removed)
+        # On Nougat request reuse of the top Files instance on both paths.
+        # A flag never proves reuse. Check process, activity and task independently.
+        current, to_files = switch(self, "files", False, recreated=removed, single_top=self.api == 25)
         returned(files, current, removed)
         work, _ = self.first_action("files", current)
         return dict(return_ms=to_files, work_ms=work, settings_ms=to_settings, display_ms=display,

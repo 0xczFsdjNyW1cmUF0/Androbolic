@@ -323,7 +323,9 @@ class JointTrial(lab.Trial):
         def protected_scan():
             self.scan(choice, "required", "--keep-package", lab.PACKAGE)
 
-        if self.api == 34:
+        # The file page estimate can rise during a protected scan on Nougat too.
+        # Sample on both sides before fixing one allocation for the return cycles.
+        if self.api == 34 or self.symptom == "reload":
             self.mb = rc.calibrate(self, mixed=True, check_loaded=protected_scan)
         else:
             self.mb = rc.calibrate(self, mixed=True)

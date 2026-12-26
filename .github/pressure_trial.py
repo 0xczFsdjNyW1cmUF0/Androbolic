@@ -492,12 +492,16 @@ class Trial:
                 or canonical(package, targets[0][1]) != canonical(package, component)):
             raise ValueError("unexpected task seed")
 
-    def _switch(self, task, seed, *, recreated=False, setup=False):
+    def _switch(self, task, seed, *, recreated=False, setup=False, single_top=False):
         package, initial, _ = self.tasks[task]
         if task == "settings":
             initial = ("-n", "com.android.settings/.Settings")
         component = initial[-1].split("/")[1]
         args = ("-S",) if seed else ("--activity-reorder-to-front",)
+        if single_top:
+            if seed or task != "files" or self.api != 25:
+                raise ValueError("unexpected single-top target")
+            args += ("--activity-single-top",)
         self.guard()
         previous = self.pid(package) if seed else None
         untimed = seed and setup and self.api == 25

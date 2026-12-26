@@ -73,6 +73,7 @@ class ReturnAvdTests(unittest.TestCase):
                     package = SETTINGS if settings or args[-1] == SETTINGS else FILES
                     seed = "-S" in args
                     switch = "--activity-reorder-to-front" in args
+                    self.assertEqual("--activity-single-top" in args, api == 25 and package == FILES and switch)
                     if seed or switch:
                         self.assertFalse(seed and switch)
                         screen = ".Settings" if settings else component
@@ -140,6 +141,37 @@ class ReturnAvdTests(unittest.TestCase):
         with patch.object(guest, "read", return_value=""), self.assertRaises(ValueError):
             lab.Trial._switch(guest, "files", True, setup=True)
         self.assertEqual(len(commands), 3)  # Only poll the foreground. Never retry a launch.
+
+    def test_return_errors_identify_the_changed_part_without_revealing_ids(self):
+        for removed, current, expected in (
+                (False, ("77", "1f", "32"), "process"),
+                (True, PREVIOUS, "process"),
+                (True, ("77", "09", "32"), "activity"),
+                (False, ("88", "1f", "07"), "task"),
+                (False, ("77", "09", "07"), "process,activity,task")):
+            with self.assertRaises(ValueError) as err:
+                rt.returned(PREVIOUS, current, removed)
+            self.assertEqual(str(err.exception), "return mismatch: " + expected)
+
+    def test_nougat_return_pilot_samples_after_protected_inspection(self):
+        guest = self.guest
+        guest.api = 25
+        guest.host = SimpleNamespace(package_state=lambda: 0)
+        guest.check_state, guest.pid = lambda off: None, lambda name: None
+        guest.ready_tasks = lambda: ["files", "settings"]
+        checks = []
+        guest.scan = lambda choice, mode, *args: checks.append((mode, args))
+
+        def calibration(target, *, mixed, check_loaded):
+            self.assertIs(target, guest)
+            self.assertTrue(mixed)
+            check_loaded()
+            raise ValueError("pilot complete")
+
+        with patch.object(rt.rc, "calibrate", side_effect=calibration), self.assertRaisesRegex(
+                ValueError, "pilot complete"):
+            guest.run("choice", Path("unused"))
+        self.assertEqual(checks, [("idle", ()), ("required", ("--keep-package", lab.PACKAGE))])
 
     def test_missing_nougat_work_time_still_stops_the_trial(self):
         guest = self.guest
