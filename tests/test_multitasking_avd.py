@@ -89,6 +89,53 @@ class CombinedTests(unittest.TestCase):
             rc.calibrate(guest, mixed=True)
         stop.assert_called_once_with(guest)
 
+    def test_android14_pilot_checks_drift_during_the_protected_scan_before_locking(self):
+        # The first six seconds of the 716 MiB pilot showed 441–444 MiB available.
+        # By the protected scan it was 510–547 MiB, outside the scanner's threshold.
+        readings = iter([995, 441, 441, 444, 547, 510, 512, 1250,
+                         350, 348, 361, 365, 368, 369, 1265])
+        events = []
+        guest = SimpleNamespace(api=34, total=2475, available=lambda: next(readings), heartbeat=lambda: None,
+                                start_worker=lambda **kw: events.append(("start", guest.mb, kw)))
+        with patch.object(rc, "stop_worker", lambda _: events.append("stop")), patch.object(rc.time, "sleep"), (
+            redirect_stdout(io.StringIO())
+        ):
+            size = rc.calibrate(guest, mixed=True, check_loaded=lambda: events.append("protected"))
+        self.assertEqual(size, 882)
+        self.assertEqual(events, [("start", 716, {"stream": True}), "protected", "stop",
+                                  ("start", 882, {"stream": True}), "protected", "stop"])
+        guest.available = lambda: 1240
+        with patch.object(rc, "stop_worker") as stop, patch.object(rc.time, "sleep"), self.assertRaises(RuntimeError):
+            rc.calibrate(guest, mixed=True, check_loaded=lambda: (_ for _ in ()).throw(RuntimeError("lost scan")))
+        stop.assert_called_once_with(guest)
+
+    def test_mixed_pilot_never_increases_after_an_unsafe_early_low(self):
+        # Even when memory recovers by the protected scan, an earlier 8% dip
+        # makes this allocation ineligible and can only reduce the next one.
+        data = iter([995, 205, 441, 444, 547, 510, 512, 1250,
+                     440, 441, 447, 567, 569, 571, 1250,
+                     315, 322, 310, 357, 356, 350, 1250])
+        attempts = []
+        guest = SimpleNamespace(api=34, total=2475, available=lambda: next(data), heartbeat=lambda: None,
+                                start_worker=lambda **kw: attempts.append(guest.mb))
+        with patch.object(rc, "stop_worker"), patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
+            rc.calibrate(guest, mixed=True, check_loaded=lambda: None)
+        self.assertLess(attempts[1], attempts[0])
+        self.assertTrue(all(size < attempts[0] for size in attempts[1:]), attempts)
+
+    def test_pilot_cannot_reuse_a_previously_valid_size_after_a_later_dip(self):
+        data = iter([995, 441, 441, 444, 547, 510, 512, 1250,
+                     180, 214, 230, 290, 300, 310, 1250,
+                     210, 299, 320, 420, 491, 465, 1250])
+        attempts = []
+        guest = SimpleNamespace(api=34, total=2475, available=lambda: next(data), heartbeat=lambda: None,
+                                start_worker=lambda **kw: attempts.append(guest.mb))
+        with patch.object(rc, "stop_worker") as stop, patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, "no verified memory load"):
+                rc.calibrate(guest, mixed=True, check_loaded=lambda: None)
+        self.assertEqual(attempts, [716, 882, 716])
+        self.assertEqual(stop.call_count, 3)
+
     def test_first_draw_only_on_same_task_window_with_fresh_unambiguous_data(self):
         def dump(v, extra="", modern=True):
             fields = "Flags,FrameTimelineVsyncId,IntendedVsync,Vsync" if modern else "Flags,IntendedVsync,Vsync"

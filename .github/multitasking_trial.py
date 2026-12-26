@@ -282,14 +282,21 @@ class JointTrial(lab.Trial):
         if "files" not in tasks:
             raise ValueError("the primary Files task was unavailable")
         self.scan(choice, "idle")
-        self.mb = rc.calibrate(self, mixed=True)
-        print("MIXED_LAB", self.api, self.total, self.mb, self.source, tasks)
-        try:
-            rc.require_headroom(self, mixed=True)
-            self.start_worker(stream=True)
+
+        def protected_scan():
             self.scan(choice, "required", "--keep-package", lab.PACKAGE)
-        finally:
-            rc.stop_worker(self)
+
+        if self.api == 34:
+            self.mb = rc.calibrate(self, mixed=True, check_loaded=protected_scan)
+        else:
+            self.mb = rc.calibrate(self, mixed=True)
+            try:
+                rc.require_headroom(self, mixed=True)
+                self.start_worker(stream=True)
+                protected_scan()
+            finally:
+                rc.stop_worker(self)
+        print("MIXED_LAB", self.api, self.total, self.mb, self.source, tasks)
         first, a, found_a = self.cycle(choice, tasks, lab_dir, 1)
         second, b, found_b = self.cycle(choice, tasks, lab_dir, 2)
         cli = self.host.cli

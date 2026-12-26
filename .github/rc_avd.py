@@ -105,7 +105,7 @@ def _reserve(guest, mixed):
     return max(128 if mixed and guest.api == 25 else 200, guest.total // 10)
 
 
-def calibrate(guest, *, mixed=False):
+def calibrate(guest, *, mixed=False, check_loaded=None):
     """Measure reclaimed page cache before fixing one allocation for both cycles."""
     total = guest.total
     reserve = _reserve(guest, mixed)
@@ -120,6 +120,10 @@ def calibrate(guest, *, mixed=False):
             raise ValueError("insufficient headroom for a mixed trial")
         return size
 
+    # The protected pilot runs longer than the original quick calibration.
+    floor = total // 10 if check_loaded is None else (total + 9) // 10
+    ceiling = 20 if check_loaded is None else 15
+    max_size = total
     size = limit(guest.available())
     candidate = None
     for _ in range(3):
@@ -130,10 +134,15 @@ def calibrate(guest, *, mixed=False):
                 guest.start_worker(stream=True)
             else:
                 guest.start_worker(cpu=False)
-            for _ in range(3):
-                time.sleep(2)
-                guest.heartbeat()
-                readings.append(guest.available())
+            for batch in range(1 if check_loaded is None else 2):
+                if batch:
+                    # The cache can still be shrinking during a real scan. Observe
+                    # the same worker on both sides, before taking any timings.
+                    check_loaded()
+                for _ in range(3):
+                    time.sleep(2)
+                    guest.heartbeat()
+                    readings.append(guest.available())
         finally:
             stop_worker(guest)
         idle = guest.available()
@@ -146,15 +155,24 @@ def calibrate(guest, *, mixed=False):
         print("RC_CALIBRATION", size, readings, idle)
         # Select a tested allocation, not a pressure verdict. The scanner uses its
         # own two snapshots and each timing phase checks all five observations.
-        middle = sorted(readings)[1]
-        if (min(readings) >= total // 10 and idle - middle >= total // 10
+        late = readings[-3:]
+        middle = sorted(late)[1]
+        low = min(readings)
+        if (low >= floor and idle - middle >= floor
                 and idle - size >= reserve):
             candidate = size
-            if (max(readings) + 1) * 5 <= total:
+            if (max(late) + 1) * 100 <= total * ceiling:
                 return size
         # Aim for 14%, leaving margin to either side. Never add pages to a live worker.
+        if check_loaded is not None and low < floor:
+            # Even one low reading disqualifies this size and larger ones,
+            # including any earlier candidate. Keep the missing reserve free.
+            max_size = min(max_size, size - (floor - low))
+            if candidate is not None and candidate > max_size:
+                candidate = None
+            middle = low
         target = size + middle - total * 14 // 100
-        updated = min(target, limit(idle))
+        updated = min(target, limit(idle), max_size)
         if updated == size or updated * 10 < total or mixed and updated < 64:
             break
         size = updated
