@@ -170,10 +170,11 @@ def memory_evidence(result, total, *, unused):
     return (row["reasons"] == ["large_pss_under_pressure"]
             and (row["next_plan"], row["decision"]) == expected
             and len(row["cpu_percent"]) == 3 and all(0 <= v < 10 for v in row["cpu_percent"])
-            and len(snapshots) == len(row["pss_kib"]) == 2
+            and len(snapshots) == len(row["pss_kib"]) == len(row.get("pss_sources", [])) == 2
+            and all(source in ("compact", "local_summary") for source in row["pss_sources"])
             and all(type(size) is int and s["total_kib"] // 1024 == total
                     and type(s["available_kib"]) is int and 0 < 5 * s["available_kib"] <= s["total_kib"]
-                    and 10 * size >= s["total_kib"] for size, s in zip(row["pss_kib"], snapshots)))
+                    and 10 * size >= s["total_kib"] >= size for size, s in zip(row["pss_kib"], snapshots)))
 
 
 def scan_memory(guest, choice, unused):
@@ -351,6 +352,23 @@ def validate_intervals(result):
     return not missing
 
 
+def local_pss(guest):
+    """Exercise the fallback even when Android happened to give complete compact reports."""
+    from androbolic.resource_scan import process_pss
+
+    guest.guard()
+    guest.heartbeat()
+    sample = process_pss(guest.read, PACKAGE, int(guest.worker))
+    guest.heartbeat()
+    guest.guard()
+    total_kib = guest.total * 1024
+    if sample is None or sample.process != PACKAGE or 10 * sample.kib < total_kib or sample.kib > total_kib:
+        print("RC_LOCAL_PSS_KIB unavailable")
+        return False
+    print("RC_LOCAL_PSS_KIB", sample.kib)
+    return True
+
+
 def cycle(guest, choice, task, lab, number):
     candidate = os.environ.get("CANDIDATE_TRIAL") == "yes"
     exits_complete = None
@@ -381,6 +399,7 @@ def cycle(guest, choice, task, lab, number):
             review_ok = scan_memory(guest, choice, unused=False)
             guest.scan(choice, "required", "--keep-package", PACKAGE)
         unused_ok = scan_memory(guest, choice, unused=True)
+        summary_ok = not candidate or local_pss(guest)
         # This separate rollback test is pre-authorised for our disposable fixture
         # only. A missing finding is never counted as a scanner recommendation.
         record("before", paths[0], "--scenario", "Cold start of " + task + " on a disposable emulator",
@@ -428,7 +447,7 @@ def cycle(guest, choice, task, lab, number):
         print("RC_SNAPSHOTS", number, comparable_phases, json.dumps(report["resource_snapshots"]))
     finally:
         stop_worker(guest)
-    return paths, review_ok and unused_ok, exits_complete
+    return paths, review_ok and unused_ok, exits_complete, summary_ok
 
 
 def run(guest, choice, lab):
@@ -450,8 +469,8 @@ def run(guest, choice, lab):
         appops(guest, choice)
     guest.mb = calibrate(guest)
     print("RC_LAB", guest.api, guest.total, guest.mb, task)
-    first, first_ok, first_exits = cycle(guest, choice, task, lab, 1)
-    second, second_ok, second_exits = cycle(guest, choice, task, lab, 2)
+    first, first_ok, first_exits, first_summary = cycle(guest, choice, task, lab, 1)
+    second, second_ok, second_exits, second_summary = cycle(guest, choice, task, lab, 2)
     result = guest.host.cli("trial-series", "--cycle", *first, "--cycle", *second)
     if (result["verdict"] not in ("inconclusive", "regression") or len(result["cycles"]) != 2
             or result["live_writes"] or result["hardware_qualified"]
@@ -486,3 +505,5 @@ def run(guest, choice, lab):
         print("PASS RC watched package exit history available in all six windows.")
     if not (first_ok and second_ok):
         raise ValueError("incomplete memory evidence for the fixture in one or more scans")
+    if not (first_summary and second_summary):
+        raise ValueError("incomplete local PSS for the test process")

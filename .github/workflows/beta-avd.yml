@@ -120,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.target == 'open-adb-linux' && '["ubuntu-24.04"]' || startsWith(inputs.target, 'rc-candidate') && '["macos-15"]' || '["macos-15","macos-15-intel"]') }}
+        os: ${{ fromJSON(inputs.target == 'open-adb-linux' && '["ubuntu-24.04"]' || startsWith(inputs.target, 'rc-candidate') && '["macos-15-intel"]' || '["macos-15","macos-15-intel"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ startsWith(inputs.target, 'rc-candidate') && 12 || 5 }}
     steps:

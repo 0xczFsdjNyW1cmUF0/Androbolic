@@ -205,6 +205,10 @@ def render(result, language):
         sample = {"resource_snapshots": dict(enumerate(result["resource_snapshots"])),
                   "system": {"snapshots": dict(enumerate(result.get("system", {}).get("snapshots", [])))}}
         lines.extend(_readings(sample, range(len(result["resource_snapshots"])), ru))
+    if result.get("incomplete_memory_apps"):
+        count = result["incomplete_memory_apps"]
+        lines.append(f"При нехватке памяти не удалось измерить PSS. Приложений без полной оценки — {count}. Повторите замер."
+                     if ru else f"Androbolic could not measure PSS under memory pressure. Affected apps — {count}. Repeat the scan.")
     if result.get("keep_packages"):
         lines.append("Повторите каждый --keep-package при создании плана и применении." if ru else
                      "Repeat every --keep-package option when planning and applying the change.")

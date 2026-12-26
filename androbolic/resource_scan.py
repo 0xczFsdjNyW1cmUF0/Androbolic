@@ -117,38 +117,68 @@ def cpu_samples(uid, frames, intervals):
     return readings
 
 
-def pss(text, package, pids, api=None):
-    # AOSP compact reports contain one PSS section or an RSS section followed
-    # by PSS. Never add duplicate rows or rely on process names alone.
-    if "DUMP TIMEOUT" in text:
-        return None
-    values = defaultdict(list)
+def _belongs_to(process, package):
+    return bool(process and re.fullmatch(re.escape(package) + r"(?::[a-zA-Z0-9_.]+)?", process))
+
+
+def _compact_table(text, api):
+    # Parse this potentially large report once per sample. Keep conflicting
+    # identities even in an incomplete report so they cannot trigger a fallback.
+    values, owners, order = defaultdict(list), {}, []
     header = complete = False
+    invalid = any(marker in text for marker in ("DUMP TIMEOUT", "Permission Denial", "Permission denied", "\0"))
     for line in text.splitlines():
         if line.startswith("version,"):
             if header or line != "version,1":
-                return None
+                invalid = True
             header = True
-        if line.startswith("ram,"):
+        elif line.startswith("ram,"):
             if complete or not header or not re.fullmatch(r"ram,(?:[0-9]{1,12},){2}[0-9]{1,12}", line):
-                return None
+                invalid = True
             complete = True
-        if not line.startswith("proc,"):
-            continue
-        row = line.split(",")
-        if (not header or complete or len(row) != 7 or not re.fullmatch(r"[1-9][0-9]{0,6}", row[3])
-                or not re.fullmatch(r"[0-9]{1,12}", row[4]) or row[6] not in ("a", "e")):
-            return None
-        pid = int(row[3])
-        if pid in pids and row[2].split(":", 1)[0] != package:
-            return None
-        values[pid].append(int(row[4]))
+        elif line.startswith("proc,"):
+            row = line.split(",")
+            if len(row) < 4 or not re.fullmatch(r"[0-9]{1,7}", row[3]):
+                invalid = True
+                continue
+            pid = int(row[3])
+            if owners.setdefault(pid, row[2]) != row[2]:
+                owners[pid] = None
+            if (not header or complete or len(row) != 7 or row[3].startswith("0")
+                    or not re.fullmatch(r"[0-9]{1,12}", row[4]) or row[6] not in ("a", "e")
+                    or not re.fullmatch(r"N/A|[0-9]{1,12}", row[5])):
+                invalid = True
+                continue
+            order.append((pid, row[1], row[6]))
+            values[pid].append((int(row[4]), None if row[5] == "N/A" else int(row[5])))
+    # AOSP prints PSS alone through API 29, then RSS followed by PSS.
     counts = {len(v) for v in values.values()}
-    if not complete or not pids <= values.keys() or counts not in ({1}, {2}):
+    if invalid or not complete or counts not in ({1}, {2}):
+        return {}, owners
+    if api is not None and counts != {2 if api >= 30 else 1}:
+        return {}, owners
+    # AOSP uses the same unsorted OOM groups for both compact passes. Simply
+    # counting two rows per PID could turn a repeated RSS row into a PSS value.
+    if counts == {2} and order[:len(values)] != order[len(values):]:
+        return {}, owners
+    sizes = {}
+    for pid, rows in values.items():
+        total, swap_pss = rows[-1]
+        if (len(rows) == 2 and rows[0][1] is not None) or (swap_pss or 0) > total:
+            return {}, owners
+        # Android includes SwapPss in getTotalPss(). Don't count those pages as resident.
+        sizes[pid] = total - (swap_pss or 0)
+    return sizes, owners
+
+
+def _aggregate(values, owners, package, pids):
+    if not pids or any(pid not in values or not _belongs_to(owners[pid], package) for pid in pids):
         return None
-    if api is not None and api >= 34 and counts != {2}:
-        return None
-    return sum(values[pid][-1] for pid in pids)
+    return sum(values[pid] for pid in pids)
+
+
+def pss(text, package, pids, api=None):
+    return _aggregate(*_compact_table(text, api), package, pids)
 
 
 def package_uids(device):
@@ -241,12 +271,99 @@ def guarded_boot(device, directory):
     return marker, trial.change_marker(device, directory)
 
 
-def memory_reading(device):
+@dataclass(frozen=True)
+class ProcessPss:
+    process: str
+    kib: int
+
+
+def process_pss(shell, package, pid):
+    """Read the system's local summary, never calling into the application process."""
+    if type(pid) is not int or not 1 <= pid <= 9999999:
+        return None
+    raw = performance._read(shell, "dumpsys", "meminfo", "-s", "--local", str(pid))
+    lines = [" ".join(line.split()) for line in raw.splitlines() if line.strip()]
+    if (len(lines) != 15 or lines[0] != "Applications Memory Usage (in Kilobytes):"
+            or not re.fullmatch(r"Uptime: [0-9]{1,16} Realtime: [0-9]{1,16}", lines[1])
+            or lines[3:6] != ["App Summary", "Pss(KB) Rss(KB)", "------ ------"]):
+        return None
+    identity = re.fullmatch(r"\*\* MEMINFO in pid " + str(pid) + r" \[([^\]]+)\] \*\*", lines[2])
+    if not identity or not _belongs_to(identity[1], package):
+        return None
+    # In AOSP the first five lines contribute to both totals, Private Other
+    # and System only to PSS, and Unknown only to RSS. Remainders can be signed.
+    fields = ("Java Heap", "Native Heap", "Code", "Stack", "Graphics", "Private Other", "System", "Unknown")
+    pss_total = rss_total = 0
+    for index, (label, line) in enumerate(zip(fields, lines[6:-1])):
+        counters = r" (-?[0-9]{1,12})" * (2 if index < 5 else 1)
+        match = re.fullmatch(label + ":" + counters, line)
+        if not match:
+            return None
+        if label != "Unknown":
+            pss_total += int(match[1])
+        if index < 5 or label == "Unknown":
+            rss_total += int(match[2 if index < 5 else 1])
+    total = re.fullmatch(r"TOTAL PSS: ([1-9][0-9]{0,11}) TOTAL RSS: ([1-9][0-9]{0,11}) "
+                         r"TOTAL SWAP (PSS|\(KB\)): ([0-9]{1,12})", lines[-1])
+    if not total or (int(total[1]), int(total[2])) != (pss_total, rss_total):
+        return None
+    swap_pss = int(total[4]) if total[3] == "PSS" else 0
+    if swap_pss > pss_total:
+        return None
+    return ProcessPss(identity[1], pss_total - swap_pss)
+
+
+@dataclass(frozen=True)
+class _AppMemory:
+    kib: int
+    source: str
+    processes: dict
+
+
+def _local_reading(shell, name, pids, owners):
+    processes = {}
+    size = 0
+    for pid in sorted(pids):
+        part = process_pss(shell, name, pid)
+        if not part or (pid in owners and owners[pid] != part.process):
+            return None
+        processes[pid] = part.process
+        size += part.kib
+    return _AppMemory(size, "local_summary", processes)
+
+
+def memory_reading(device, frame, candidates, visible):
     try:
-        table = device.shell("dumpsys", "meminfo", "-c")
+        table = device.shell("dumpsys", "meminfo", "-c", "-S")
     except CheckupError:
         table = ""
-    return table, performance.resource_snapshot(device.shell)
+    snapshot = performance.resource_snapshot(device.shell)
+    values, owners = _compact_table(table, device.api)
+    sizes, missing = {}, {}
+    for name, uid in candidates.items():
+        if name in visible or uid not in frame.processes:
+            continue
+        pids = {pid for pid, _ in frame.processes[uid]}
+        size = _aggregate(values, owners, name, pids)
+        if size is not None and (not snapshot["total_kib"] or size <= snapshot["total_kib"]):
+            sizes[name] = _AppMemory(size, "compact", {pid: owners[pid] for pid in pids})
+        elif (30 <= device.api <= 36 and snapshot["total_kib"] and under_pressure(snapshot)
+              and all(pid not in owners or _belongs_to(owners[pid], name) for pid in pids)):
+            missing[name] = pids
+
+    # Bound extra ADB work on a struggling device. Never sum part of an app or
+    # select an arbitrary subset of apps when more processes need verification.
+    if missing and sum(map(len, missing.values())) <= 8:
+        recovered = {}
+        for name, pids in missing.items():
+            reading = _local_reading(device.shell, name, pids, owners)
+            if reading and reading.kib <= snapshot["total_kib"]:
+                recovered[name] = reading
+        if recovered:
+            end = performance.resource_snapshot(device.shell)
+            if end["total_kib"] == snapshot["total_kib"] and under_pressure(end):
+                sizes.update(recovered)
+    return sizes, snapshot
 
 
 def under_pressure(snapshot):
@@ -298,11 +415,11 @@ def scan(device, directory, keep=(), functions=(), unused=(), *, system=False):
         if i:
             time.sleep(2)
         if i == 3:
-            last = memory_reading(device)
+            last = memory_reading(device, frames[-1], candidates, visible)
         visible.update(foreground(device))
         frames.append(parse_frame(device.shell("sh", "-c", COUNTERS, "androbolic-resources")))
         if i == 0:
-            first = memory_reading(device)
+            first = memory_reading(device, frames[-1], candidates, visible)
     visible.update(foreground(device))
     if system:
         states.append(system_profile.sample(device))
@@ -310,14 +427,18 @@ def scan(device, directory, keep=(), functions=(), unused=(), *, system=False):
     if package_uids(device) != ownership:
         raise CheckupError("Package ownership changed during sampling.")
     findings = []
-    stable = ineligible = 0
+    stable = ineligible = incomplete = 0
     for name, uid in sorted(candidates.items()):
         cpu = cpu_samples(uid, frames, intervals)
         if cpu is None or name in visible:
             continue
         stable += 1
-        pids = {pid for pid, _ in frames[0].processes[uid]}
-        sizes = [pss(table, name, pids, device.api) for table, _ in (first, last)]
+        readings = [table.get(name) for table, _ in (first, last)]
+        if all(readings) and readings[0].processes != readings[1].processes:
+            readings = [None, None]
+        sizes = [r.kib if r else None for r in readings]
+        if None in sizes and all(under_pressure(snapshot) for _, snapshot in (first, last)):
+            incomplete += 1
         reasons = []
         if min(cpu) >= 10:
             reasons.append("sustained_cpu")
@@ -332,6 +453,7 @@ def scan(device, directory, keep=(), functions=(), unused=(), *, system=False):
             continue
         next_plan, decision = proposal
         findings.append(dict(package=name, cpu_percent=[round(v, 2) for v in cpu], pss_kib=sizes,
+                             pss_sources=[r.source if r else None for r in readings],
                              reasons=reasons, next_plan=next_plan, decision=decision,
                              owner_checks=sorted(set(functions))))
     resources = [first[1], last[1]]
@@ -346,10 +468,12 @@ def scan(device, directory, keep=(), functions=(), unused=(), *, system=False):
         raise CheckupError("The boot or cleanup state changed during sampling.")
     findings.sort(key=lambda r: (-len(r["reasons"]), -median(r["cpu_percent"]), r["package"]))
     status = "no_sustained_load" if stable else "no_stable_background_sample"
+    if incomplete:
+        status = "incomplete_memory_sample"
     if ineligible:
         status = "no_eligible_findings"
     return dict(api_level=device.api, live_writes=False, speedup_measured=False,
                 elapsed_seconds=round(frames[-1].uptime - frames[0].uptime, 2),
                 cpu_unit="percent_of_one_core", intervals=3, stable_background_apps=stable,
-                status="review" if findings else status, excluded_findings=ineligible,
+                status="review" if findings else status, excluded_findings=ineligible, incomplete_memory_apps=incomplete,
                 resource_snapshots=resources, findings=findings, **context)

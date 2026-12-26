@@ -85,9 +85,25 @@ class GuideTests(unittest.TestCase):
         answer = self.guide("--symptom", "memory", "--unused-package", PACKAGE)
         self.assertEqual(answer["recommendation"]["next_plan"], "cleanup-plan")
         self.assertIn("large_pss_under_pressure", answer["recommendation"]["reasons"])
+        self.assertEqual(answer["recommendation"]["pss_sources"], ["compact", "compact"])
         self.refresh()
         self.assertIsNone(self.guide("--keep-package", PACKAGE)["recommendation"])
         self.assertFalse(self.device.writes or self.device.appops_writes)
+
+    def test_missing_pressure_evidence_stays_unknown_in_both_languages(self):
+        from androbolic.readable import render
+
+        self.device.available = 160000
+        self.device.frames = [frame(i, 0) for i in range(4)]
+        self.device.compact = ""
+        report = self.guide("--symptom", "memory", "--unused-package", PACKAGE)
+        self.assertEqual(report["scan_status"], "incomplete_memory_sample")
+        self.assertEqual(report["incomplete_memory_apps"], 1)
+        self.assertIsNone(report["recommendation"])
+        self.assertIn("не удалось измерить PSS", render(report, "ru"))
+        self.assertIn("could not measure PSS", render(report, "en"))
+        self.assertNotIn(PACKAGE, render(report, "ru"))
+        self.assertFalse(self.device.writes or self.device.appops_writes or self.device.kernel.writes)
 
     def test_no_intervention_with_failed_home_transient_load_or_heat(self):
         self.device.home_resolves = False

@@ -190,6 +190,14 @@ def guided(guest, choice, *, unused):
             or row.get("next_plan") != ("cleanup-plan" if unused else "background-plan")):
         raise ValueError("unexpected guided action or missing evidence on the disposable guest")
     verify_suggestion({"findings": [row], "live_writes": result["live_writes"]}, unused=unused)
+    sizes, sources = row.get("pss_kib"), row.get("pss_sources")
+    allowed = ("compact",) if guest.api == 25 else ("compact", "local_summary")
+    if (not isinstance(sizes, list) or not isinstance(sources, list) or len(sizes) != 2 or len(sources) != 2
+            or any((source is not None or size is not None)
+                   and (source not in allowed or type(size) is not int or size < 0)
+                   for size, source in zip(sizes, sources))):
+        raise ValueError("unverified memory source in the CPU recommendation")
+    print("RC_GUIDE_MEMORY", guest.api, json.dumps(dict(kib=sizes, sources=sources)))
     print("PASS RC guided CPU attribution", guest.api, row["next_plan"], row["cpu_percent"])
     return tuple(value for name in result["keep_functions"] for value in ("--keep-function", name))
 
@@ -656,6 +664,7 @@ class Trial:
         rows = [r for r in result["findings"] if r["package"] == PACKAGE]
         print("RESOURCE_SCAN", label, json.dumps(dict(
             status=result["status"], stable=result["stable_background_apps"], excluded=result["excluded_findings"],
+            incomplete_memory_apps=result["incomplete_memory_apps"],
             elapsed=result["elapsed_seconds"], fixture=rows, snapshots=result["resource_snapshots"])))
         self.check_state(False)
         if result["live_writes"] is not False or result["speedup_measured"] is not False:

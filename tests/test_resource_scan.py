@@ -18,12 +18,25 @@ def frame(index, ticks, *, start=700, uid=10234, pid=8473):
             f"proc {uid} {pid} {start} {ticks} 0\nend")
 
 
+def summary(pid=8473, package=PACKAGE, pss=155000):
+    return ("Applications Memory Usage (in Kilobytes):\nUptime: 1000 Realtime: 1500\n\n"
+            f"** MEMINFO in pid {pid} [{package}] **\n \n App Summary\n"
+            "                 Pss(KB)      Rss(KB)\n                 ------       ------\n"
+            f" Java Heap: {pss}    {pss + 4096}\n Native Heap: 0 0\n Code: 0 0\n Stack: 0 0\n"
+            " Graphics: 0 0\n Private Other: 0\n System: 0\n Unknown: 321\n \n"
+            f"     TOTAL PSS: {pss}    TOTAL RSS: {pss + 4417}   TOTAL SWAP PSS: 0")
+
+
 class ScanAndroid(BackgroundAndroid):
     def __init__(self):
         super().__init__()
         self.frames = [frame(i, 50 * i) for i in range(4)]
         self.pos = 0
         self.pss = 155000
+        self.compact = None
+        self.compact_options = []
+        self.summaries = {}
+        self.summary_reads = []
         self.available = 350000
         self.foreground = ["com.android.settings"] * 12
         self.shared = False
@@ -42,9 +55,18 @@ class ScanAndroid(BackgroundAndroid):
             return "mCurrentFocus=Window{f01 u0 " + package + "/.Main}" + getattr(self, "extra_window", "")
         if cmd == ("dumpsys", "activity", "activities"):
             return "mResumedActivity: ActivityRecord{f02 u0 " + getattr(self, "resumed", "com.android.settings") + "/.Main t9}"
-        if cmd == ("dumpsys", "meminfo", "-c"):
-            rows = f"proc,vis,{PACKAGE},8473,{self.pss},N/A,e\n" * (2 if int(self.api) >= 34 else 1)
+        if cmd[:3] == ("dumpsys", "meminfo", "-c"):
+            self.compact_options.append(cmd[3:])
+            if self.compact is not None:
+                return self.compact
+            rows = f"proc,vis,{PACKAGE},8473,{self.pss},N/A,e\n" * (2 if int(self.api) >= 30 else 1)
             return "version,1\n" + rows + "ram,1000000,500000,500000"
+        if cmd[:4] == ("dumpsys", "meminfo", "-s", "--local"):
+            self.summary_reads.append((self.pos, cmd[4:]))
+            reply = self.summaries.get((self.pos, int(cmd[4])), "")
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
         if cmd == ("cat", "/proc/meminfo"):
             return f"MemTotal: 1000000 kB\nMemAvailable: {self.available} kB\n"
         if cmd == ("dumpsys", "package", "--checkin"):
@@ -124,6 +146,158 @@ class ScanTests(unittest.TestCase):
         self.device.pos = 0
         self.assertEqual(self.run_scan("--unused-package", PACKAGE)["findings"][0]["next_plan"], "cleanup-plan")
 
+    def pressure_fixture(self):
+        self.device = ScanAndroid()
+        self.device.api = "34"
+        self.device.frames = [frame(i, 0) for i in range(4)]
+        self.device.available = 160000
+        # A complete RSS row with no corresponding PSS must never stand in for PSS.
+        self.device.compact = f"version,1\nproc,vis,{PACKAGE},8473,750000,N/A,e\nram,1000000,450000,550000"
+        self.device.summaries = {(1, 8473): summary(pss=160000), (3, 8473): summary(pss=150000)}
+
+    def test_memory_pressure_can_be_verified_from_two_independent_local_pid_summaries(self):
+        for flags, decision in (((), "review_only"), (("--unused-package", PACKAGE), "confirm_unused_app")):
+            self.pressure_fixture()
+            result = self.run_scan(*flags)
+            self.assertEqual(self.device.summary_reads, [(1, ("8473",)), (3, ("8473",))])
+            self.assertEqual(len(result["findings"]), 1)
+            finding = result["findings"][0]
+            self.assertEqual(finding["reasons"], ["large_pss_under_pressure"])
+            self.assertEqual(finding["pss_kib"], [160000, 150000])
+            self.assertEqual(finding["pss_sources"], ["local_summary", "local_summary"])
+            self.assertEqual(finding["decision"], decision)
+            self.assertEqual(finding["next_plan"], "cleanup-plan" if flags else None)
+            self.assertNotIn("8473", json.dumps(result))
+            self.assertNotIn("MEMINFO", json.dumps(result))
+            self.assertFalse(result["live_writes"] or result["speedup_measured"] or self.device.writes)
+
+    def test_incomplete_or_contradictory_summary_is_not_a_negative_or_a_positive_finding(self):
+        other = summary(package=PACKAGE + ".foreign")
+        for value in ("", "DUMP TIMEOUT", CheckupError("denied"), other, summary(pid=8474), summary()+summary(),
+                      summary().replace("TOTAL PSS:", "TOTAL RSS:"), summary().split("TOTAL SWAP")[0],
+                      summary().replace("App Summary", "Other Summary"), summary()+"\nPermission Denial",
+                      summary().replace("Pss(KB)", "Rss(KB)"), summary().replace("Kilobytes", "Bytes"),
+                      summary(pss=-10), summary(pss=0), summary().replace("TOTAL PSS:", "TOTAL PSS: 123 TOTAL PSS:")):
+            with self.subTest(sample=type(value).__name__):
+                self.pressure_fixture()
+                self.device.summaries[3, 8473] = value
+                result = self.run_scan("--unused-package", PACKAGE)
+                self.assertEqual(result["findings"], [])
+                self.assertEqual(result["status"], "incomplete_memory_sample")
+                self.assertEqual(result["incomplete_memory_apps"], 1)
+                self.assertEqual(self.device.writes, [])
+        self.pressure_fixture()
+        self.device.summaries[3, 8473] = TransportError("disconnected")
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_scan()
+
+    def test_recovered_memory_sample_requires_pressure_and_all_original_processes(self):
+        self.pressure_fixture()
+        self.device.frames = [frame(i, 0).replace("\nend", "\nproc 10234 8474 318 0 0\nend")
+                              for i in range(4)]
+        self.device.summaries[1, 8474] = summary(8474, PACKAGE + ":service", 76000)
+        self.device.summaries[3, 8474] = summary(8474, PACKAGE + ":service", 75000).replace(
+            "TOTAL SWAP PSS:", "TOTAL SWAP (KB):")
+        result = self.run_scan()
+        self.assertEqual([r["pss_kib"] for r in result["findings"]], [[236000, 225000]])
+        self.device.pos = 0
+        self.device.summaries.pop((1, 8474))
+        self.assertEqual(self.run_scan()["status"], "incomplete_memory_sample")
+        self.pressure_fixture()
+        self.device.summaries[3, 8473] = summary(pss=99999)
+        self.assertEqual(self.run_scan()["status"], "no_sustained_load")
+        self.pressure_fixture()
+        self.device.frames[-1] = frame(3, 0, start=830)
+        self.assertEqual(self.run_scan()["findings"], [])
+
+    def test_missing_duplicate_or_misplaced_rows_are_not_a_complete_local_summary(self):
+        source = summary()
+        for sample in (source.replace(" System: 0\n", ""), source.replace("Stack:", "Code:"),
+                       source.replace("Unknown: 321", "Unknown: 1 321"), source.replace("0 0\n", "0\n")):
+            with self.subTest(sample=sample):
+                self.assertIsNone(scan.process_pss(lambda *args: sample, PACKAGE, 8473))
+        for bad in (False, None, "8; exit", 0, -1, 10000000):
+            self.assertIsNone(scan.process_pss(lambda *args: self.fail("unexpected ADB call"), PACKAGE, bad))
+
+    def test_missing_pss_work_is_bounded_and_pressure_must_persist_until_the_last_read(self):
+        self.pressure_fixture()
+        extra = "".join(f"\nproc 10234 {n} 172 0 0" for n in range(1000, 1008))
+        self.device.frames = [frame(i, 0).replace("\nend", extra + "\nend") for i in range(4)]
+        result = self.run_scan()
+        self.assertEqual(self.device.summary_reads, [])
+        self.assertEqual(result["status"], "incomplete_memory_sample")
+        for field, value in (("total_kib", 2000000), ("available_kib", 500000)):
+            self.pressure_fixture()
+            reading = dict(total_kib=1000000, available_kib=160000, memory_some_avg10_percent=None)
+            samples = [reading, {**reading, field: value}, reading, reading]
+            with patch.object(scan.performance, "resource_snapshot", side_effect=samples):
+                self.assertEqual(self.run_scan()["status"], "incomplete_memory_sample")
+
+    def test_summary_totals_must_match_pss_and_rss_components_before_an_app_can_be_suggested(self):
+        source = summary(pss=150000)
+        zeroed = source.replace("150000    154096", "0    0").replace("321", "0").replace("154417", "0")
+        for mismatch in (zeroed, source.replace("System: 0", "System: 1"),
+                         source.replace("Unknown: 321", "Unknown: 322"),
+                         source.replace("TOTAL SWAP PSS: 0", "TOTAL SWAP PSS: 180000")):
+            with self.subTest(case=mismatch[-70:]):
+                self.pressure_fixture()
+                self.device.summaries[3, 8473] = mismatch
+                result = self.run_scan("--unused-package", PACKAGE)
+                self.assertEqual(result["findings"], [])
+                self.assertEqual(result["status"], "incomplete_memory_sample")
+
+    def test_one_pid_needs_one_exact_process_name_across_reports_and_across_sampling(self):
+        for case in ("compact", "local", "both", "matches"):
+            with self.subTest(case=case):
+                self.pressure_fixture()
+                self.device.compact = self.device.compact.replace(PACKAGE, PACKAGE + ":a")
+                if case == "local":
+                    self.device.compact = ""
+                if case == "both":
+                    self.device.compact = self.device.compact.replace(
+                        "ram,", f"proc,vis,{PACKAGE}:b,8473,152000,N/A,e\nram,")
+                self.device.summaries[1, 8473] = summary(package=PACKAGE + ":a")
+                self.device.summaries[3, 8473] = summary(package=PACKAGE + (":a" if case == "matches" else ":b"))
+                result = self.run_scan("--unused-package", PACKAGE)
+                if case == "matches":
+                    self.assertEqual(result["findings"][0]["next_plan"], "cleanup-plan")
+                else:
+                    self.assertEqual(result["findings"], [])
+                    self.assertEqual(result["status"], "incomplete_memory_sample")
+                self.assertEqual(self.device.writes, [])
+
+    def test_excessive_compact_reading_is_unknown_and_cannot_trigger_cleanup(self):
+        self.pressure_fixture()
+        self.device.compact = None
+        self.device.pss = 1200000
+        self.device.summaries = {}
+        result = self.run_scan("--unused-package", PACKAGE)
+        self.assertEqual(result["status"], "incomplete_memory_sample")
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(self.device.writes, [])
+
+    def test_direct_reads_never_override_valid_small_samples_or_ineligible_identities(self):
+        for case in ("complete", "kept", "shared", "foreground", "old", "unloaded", "foreign"):
+            with self.subTest(case=case):
+                self.pressure_fixture()
+                if case == "complete":
+                    self.device.compact = None
+                    self.device.pss = 9000
+                if case == "shared":
+                    self.device.shared = True
+                if case == "foreground":
+                    self.device.foreground[0] = PACKAGE
+                if case == "old":
+                    self.device.api = "25"
+                    self.device.compact = ""
+                if case == "unloaded":
+                    self.device.available = 500000
+                if case == "foreign":
+                    self.device.compact = self.device.compact.replace(PACKAGE, PACKAGE+".foreign")
+                flags = ("--keep-package", PACKAGE) if case == "kept" else ()
+                self.assertEqual(self.run_scan(*flags)["findings"], [])
+                self.assertEqual(self.device.summary_reads, [])
+
     def test_unknown_appops_never_escalates_to_disable(self):
         self.device.bad_mode = True
         self.assertIsNone(self.run_scan()["findings"][0]["next_plan"])
@@ -144,7 +318,7 @@ class ScanTests(unittest.TestCase):
         self.device.available = 100000
         read = self.device.adb
         def partial(*args, **kwargs):
-            if args[3:] == ("dumpsys", "meminfo", "-c") and self.device.pos == 3:
+            if args[3:6] == ("dumpsys", "meminfo", "-c") and self.device.pos == 3:
                 return f"version,1\nproc,vis,{PACKAGE},8473,300000,N/A,e"
             return read(*args, **kwargs)
         with patch.object(self.device, "adb", partial):
@@ -187,6 +361,48 @@ class ScanTests(unittest.TestCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 self.run_scan()
             self.assertEqual(self.device.writes, [])
+
+    def test_rss_without_pss_is_incomplete_on_android_11_and_newer(self):
+        table = f"version,1\nproc,vis,{PACKAGE},8473,760000,N/A,e\nram,1000000,450000,550000"
+        for api in range(24, 37):
+            with self.subTest(api=api):
+                self.assertEqual(scan.pss(table, PACKAGE, {8473}, api), 760000 if api < 30 else None)
+
+    def test_proportional_swap_is_excluded_from_both_memory_sources(self):
+        for api in (24, 25, 29, 30, 32, 34, 36):
+            with self.subTest(api=api):
+                self.pressure_fixture()
+                self.device.api = str(api)
+                self.device.summaries = {}
+                rss = f"proc,vis,{PACKAGE},8473,560000,N/A,e\n" if api >= 30 else ""
+                self.device.compact = ("version,1\n" + rss + f"proc,vis,{PACKAGE},8473,150000,99999,e\n"
+                                       "ram,1000000,450000,550000")
+                result = self.run_scan("--unused-package", PACKAGE)
+                self.assertEqual(result["status"], "no_sustained_load")
+                self.assertEqual(self.device.summary_reads, [])
+                self.assertEqual(self.device.compact_options, [("-S",), ("-S",)])
+                self.assertEqual(scan.pss(self.device.compact, PACKAGE, {8473}, api), 50001)
+                for bad in ("?", "-1", "150001"):
+                    self.assertIsNone(scan.pss(self.device.compact.replace("99999", bad), PACKAGE, {8473}, api))
+        self.pressure_fixture()
+        self.device.summaries[3, 8473] = summary(pss=150000).replace("SWAP PSS: 0", "SWAP PSS: 99999")
+        self.assertEqual(self.run_scan("--unused-package", PACKAGE)["status"], "no_sustained_load")
+        self.pressure_fixture()
+        self.device.summaries[3, 8473] = summary(pss=150000).replace("SWAP PSS: 0", "SWAP (KB): 99999")
+        self.assertEqual(self.run_scan()["findings"][0]["pss_kib"], [160000, 150000])
+
+    def test_duplicated_process_is_not_a_second_oom_section(self):
+        self.pressure_fixture()
+        a = f"proc,vis,{PACKAGE},8473,750000,N/A,e\n"
+        b = "proc,vis,org.other.app,4560,85000,N/A,e\n"
+        same = "version,1\n" + a + a + b + b + "ram,1000000,450000,550000"
+        self.device.compact = same
+        self.device.summaries = {(pos, 8473): summary(pss=3000) for pos in (1, 3)}
+        result = self.run_scan("--unused-package", PACKAGE)
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(self.device.summary_reads, [(1, ("8473",)), (3, ("8473",))])
+        self.assertIsNone(scan.pss(same, PACKAGE, {8473}, 34))
+        self.assertEqual(scan.pss(same.replace(a + a + b + b, a + b + a + b), PACKAGE, {8473}, 34), 750000)
 
     def test_exact_pss_uses_the_second_oom_section_and_sum_of_distinct_pids(self):
         text = ("version,1\nproc,vis,org.example.game,100,800,N/A,a\nproc,vis,org.example.game:sync,101,300,N/A,e\n"

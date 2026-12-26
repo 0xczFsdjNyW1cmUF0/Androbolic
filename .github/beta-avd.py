@@ -589,6 +589,7 @@ def pressure(choice, avd, api, lab):
 
     rc_trial = os.environ.get("RC_TRIAL") == "yes"
     if rc_trial:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         import rc_avd
         trial = rc_avd.Rehearsal(sys.modules[__name__], api, avd)
     else:

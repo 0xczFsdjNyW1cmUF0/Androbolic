@@ -106,12 +106,14 @@ class ReleaseEmulatorTests(unittest.TestCase):
     def test_memory_alone_requires_two_pressured_samples_and_no_unrequested_action(self):
         sample = dict(total_kib=2048 * 1024, available_kib=300 * 1024)
         row = dict(package=rc.PACKAGE, cpu_percent=[0, .1, 0], reasons=["large_pss_under_pressure"],
-                   pss_kib=[520000, 521000], next_plan=None, decision="review_only")
+                   pss_kib=[520000, 521000], pss_sources=["compact", "local_summary"],
+                   next_plan=None, decision="review_only")
         observed = dict(findings=[row], live_writes=False, speedup_measured=False,
                         resource_snapshots=[sample, dict(sample)])
         self.assertTrue(rc.memory_evidence(observed, 2048, unused=False))
         for drift in [{"pss_kib": [None, 521000]}, {"pss_kib": [10, 521000]}, {"next_plan": "background-plan"},
-                      {"cpu_percent": [0, 12, 0]}, {"reasons": ["sustained_cpu"]}]:
+                      {"cpu_percent": [0, 12, 0]}, {"reasons": ["sustained_cpu"]},
+                      {"pss_sources": ["rss", "compact"]}, {"pss_kib": [520000, 2097153]}]:
             self.assertFalse(rc.memory_evidence(dict(observed, findings=[{**row, **drift}]), 2048, unused=False))
         self.assertFalse(rc.memory_evidence(observed, 2048, unused=True))
         row.update(next_plan="cleanup-plan", decision="confirm_unused_app")
@@ -275,6 +277,7 @@ class ReleaseEmulatorTests(unittest.TestCase):
                     steps=["record_baseline", "cleanup-plan", "owner_approval", "cleanup",
                            "trial-report", "rollback", "rollback-check"],
                     recommendation=dict(next_plan="cleanup-plan", package=rc.PACKAGE,
+                                        pss_kib=[765432, 765000], pss_sources=["compact", "compact"],
                                         reasons=["sustained_cpu"], cpu_percent=[20, 25, 30], decision="confirm_unused_app",
                                         risks=["app_unavailable", "delayed_notifications"],
                                         expected_effect="stop_optional_work",
@@ -302,7 +305,8 @@ class ReleaseEmulatorTests(unittest.TestCase):
         for update in (dict(package="org.other.example"), dict(next_plan="background-plan"), dict(cpu_percent=[0, 0, 0]),
                        dict(reasons=[]), dict(rollback="archive-receipt"), dict(plan_id="unexpected"),
                        dict(expected_effect="speedup_guaranteed"), dict(risks=[]), dict(risks=["app_unavailable"]),
-                       dict(decision="review_only")):
+                       dict(decision="review_only"), dict(pss_kib=[None, 503000]), dict(pss_kib=[-1, 502000]),
+                       dict(pss_sources=["compact", "rss"]), dict(pss_sources=["local_summary", "compact"])):
             with self.assertRaises(ValueError):
                 verify(dict(base, recommendation={**base["recommendation"], **update}))
         self.assertEqual({cmd[0] for cmd in called}, {"guide"})
@@ -353,14 +357,37 @@ class ReleaseEmulatorTests(unittest.TestCase):
     def test_candidate_cannot_pass_with_an_unreadable_exit_window_but_still_checks_recovery(self):
         self._rehearse([True, True, True], candidate=True, missing=True)
 
-    def _rehearse(self, evidence, candidate=False, missing=False):
+    def test_candidate_requires_direct_pss_evidence_independently_of_the_scanner(self):
+        self._rehearse([True] * 3, candidate=True, missing_pss=True)
+
+    def test_direct_check_requires_the_controlled_worker_and_pressure_threshold(self):
+        from test_resource_scan import summary
+
+        for kib, suffix, accepted in ((1, "", False), (253439, "", False), (253440, "", True),
+                                      (990000, ":other", False), (2534401, "", False)):
+            with self.subTest(kib=kib, suffix=suffix), redirect_stdout(io.StringIO()):
+                checks = []
+                raw = summary(72319, rc.PACKAGE + suffix, kib)
+                guest = SimpleNamespace(guard=lambda: checks.append("guard"), heartbeat=lambda: checks.append("alive"),
+                                        worker="72319", total=2475, mb=941, read=lambda *args: raw)
+                self.assertEqual(rc.local_pss(guest), accepted)
+                self.assertEqual(checks, ["guard", "alive", "alive", "guard"])
+
+    def _rehearse(self, evidence, candidate=False, missing=False, missing_pss=False):
         from test_cleanup import Android, cli
+        from test_resource_scan import summary
         device = Android()
         device.api = "34"
         guest = object.__new__(rc.Rehearsal)
         guest.api, guest.total, guest.source = 34, 2475, "mem_available"
         guest.guard = lambda: None
-        guest.read = lambda *args: "  ANR time: example\nmCurrentFocus=null\nmCurrentFocus=private.window"
+        def read(*args):
+            if args == ("dumpsys", "window"):
+                return "  ANR time: example\nmCurrentFocus=null\nmCurrentFocus=private.window"
+            self.assertEqual(args, ("dumpsys", "meminfo", "-s", "--local", "72319"))
+            return "DUMP TIMEOUT" if missing_pss else summary(72319, rc.PACKAGE, 987654)
+
+        guest.read, guest.worker, guest.heartbeat = read, "72319", lambda: None
         guest.available = lambda: 1410
         guest.pid = lambda package: None
         guest.start_worker = lambda cpu: self.assertFalse(cpu)
@@ -410,6 +437,8 @@ class ReleaseEmulatorTests(unittest.TestCase):
             outcome = nullcontext() if all(evidence) else self.assertRaisesRegex(ValueError, "memory evidence")
             if missing:
                 outcome = self.assertRaisesRegex(ValueError, "exit history")
+            if missing_pss:
+                outcome = self.assertRaisesRegex(ValueError, "local PSS")
             now = [0]
             def wait(seconds):
                 now[0] += seconds
@@ -425,6 +454,9 @@ class ReleaseEmulatorTests(unittest.TestCase):
             self.assertEqual(switches.call_count, int(candidate))
             self.assertEqual(now[0], 30 if candidate else 0)
             self.assertEqual(output.getvalue().count("RC_WINDOWS"), 2 if candidate else 0)
+            self.assertEqual(output.getvalue().count("RC_LOCAL_PSS_KIB 987654"), 2 if candidate and not missing_pss else 0)
+            self.assertNotIn("72319", output.getvalue())
+            self.assertNotIn("DUMP TIMEOUT", output.getvalue())
             if candidate:
                 windows = [json.loads(line.split(" ", 2)[2]) for line in output.getvalue().splitlines()
                            if line.startswith("RC_WINDOWS ")]

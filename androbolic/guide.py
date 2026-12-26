@@ -46,7 +46,7 @@ def _options(scan, symptom):
             continue
         if symptom == "memory" and (command != "cleanup-plan" or "large_pss_under_pressure" not in finding["reasons"]):
             continue
-        keys = ("next_plan", "package", "decision", "reasons", "cpu_percent", "pss_kib")
+        keys = ("next_plan", "package", "decision", "reasons", "cpu_percent", "pss_kib", "pss_sources")
         choices.append({**{k: finding[k] for k in keys}, "rollback": "rollback", "requires_baseline": True})
     candidate = scan["system"]["system_trial"]
     if candidate and symptom != "memory":
@@ -154,7 +154,8 @@ def _measure(device, directory, args, result):
     result.update(system={k: v for k, v in scan["system"].items() if k != "system_trial"},
                   resource_snapshots=scan["resource_snapshots"],
                   workload=reuse.plan({"api_level": device.api}, args.purpose, args.device_type, observations)["workload"],
-                  scan_status=scan["status"], observed_apps=len(scan["findings"]))
+                  scan_status=scan["status"], observed_apps=len(scan["findings"]),
+                  incomplete_memory_apps=scan["incomplete_memory_apps"])
     if scan["system"]["defer"] or args.symptom == "heat":
         return "repeat_when_stable"
     if baseline and not _compatible(baseline, result):
