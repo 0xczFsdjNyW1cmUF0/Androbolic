@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from androbolic import resource_scan, trial
+from androbolic import readable, resource_scan, trial
 from androbolic.storage_backup import source_file
 from test_cleanup import cli, PACKAGE
 from test_generations import OldAndroid
@@ -88,6 +88,92 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(answer["recommendation"]["pss_sources"], ["compact", "compact"])
         self.refresh()
         self.assertIsNone(self.guide("--keep-package", PACKAGE)["recommendation"])
+        self.assertFalse(self.device.writes or self.device.appops_writes)
+
+    def test_legacy_memory_estimate_is_distinct_and_needs_two_complete_low_samples(self):
+        self.device.api = "25"
+        data = ("MemTotal: 1000000 kB\nMemFree: 45000 kB\nActive(file): 75000 kB\n"
+                "Inactive(file): 77000 kB\nCached: 400000 kB\n")
+        original = self.device.adb
+
+        def read(*args, **kwargs):
+            if args[3:] == ("cat", "/proc/meminfo"):
+                return next(outputs)
+            if args[3:] == ("cat", "/proc/pressure/memory"):
+                return ""
+            return original(*args, **kwargs)
+
+        with patch.object(self.device, "adb", read):
+            flags = ("--symptom", "multitasking", "--unused-package", PACKAGE)
+            outputs = iter([data, data])
+            answer = self.guide(*flags)
+            self.assertEqual(answer["memory_signal"], "estimated_low")
+            self.assertIsNone(answer["resource_snapshots"][0]["available_kib"])
+            self.assertEqual(answer["resource_snapshots"][0]["free_plus_file_kib"], 197000)
+            self.assertCountEqual(answer["recommendation"]["reasons"],
+                                  ["sustained_cpu", "large_pss_low_file_headroom"])
+            self.assertIn("оценк", readable.render(answer, "ru").lower())
+            self.assertIn("estimate", readable.render(answer, "en").lower())
+            for value in (data.replace("77000", "81000"), data.replace("Active(file)", "Active"),
+                          data + "MemAvailable: broken\n", data + "MemAvailable: 600000 kB\n",
+                          data + "MemFree: 900 kB\n", data.replace("45000", "-20")):
+                self.refresh()
+                outputs = iter([data, value])
+                self.assertIsNone(self.guide(*flags)["recommendation"])
+            for pss, ticks, api in ((1000, 70, "25"), (150000, 0, "25"), (150000, 70, "34")):
+                self.refresh()
+                self.device.api = api
+                self.device.frames = [frame(i, ticks*i) for i in range(4)]
+                self.device.pss = pss
+                outputs = iter([data, data])
+                self.assertIsNone(self.guide(*flags)["recommendation"])
+        self.assertFalse(self.device.writes or self.device.appops_writes or self.device.kernel.writes)
+
+    def test_multitasking_only_targets_a_measured_joint_competitor_with_owner_consent(self):
+        self.device.available = 160000
+        # A background AppOp does not guarantee that a running service releases memory.
+        self.assertIsNone(self.guide("--symptom", "multitasking")["recommendation"])
+        self.refresh()
+        chosen = self.guide("--symptom", "multitasking", "--unused-package", PACKAGE)
+        item = chosen["recommendation"]
+        self.assertEqual(chosen["next_step"], "record_baseline")
+        self.assertEqual(chosen["measurement_tasks"], ["cold", "work", "switch"])
+        self.assertEqual(chosen["memory_signal"], "observed")
+        self.assertEqual(item["next_plan"], "cleanup-plan")
+        self.assertTrue(chosen["recovery_check"]["journal_roundtrip"])
+        self.assertFalse(chosen["live_writes"] or chosen["speedup_measured"])
+        self.refresh()
+        self.assertIsNone(self.guide("--symptom", "multitasking", "--keep-package", PACKAGE)["recommendation"])
+        for available, pss, ticks in ((150000, 90000, 50), (150000, 170000, 0), (600000, 180000, 70)):
+            self.refresh()
+            self.device.available, self.device.pss = available, pss
+            self.device.frames = [frame(i, ticks*i) for i in range(4)]
+            answer = self.guide("--symptom", "multitasking", "--unused-package", PACKAGE)
+            self.assertIsNone(answer["recommendation"])
+        self.assertFalse(self.device.writes or self.device.appops_writes or self.device.kernel.writes)
+
+    def test_joint_guide_cannot_rely_on_a_launch_only_baseline(self):
+        self.device.available = 160000
+        self.device.characteristics = ""
+        base = self.record(1, folder=self.folder)
+        self.refresh()
+        answer = self.guide("--symptom", "multitasking", "--unused-package", PACKAGE, "--trial", base)
+        self.assertIsNone(answer["recommendation"])
+        self.assertEqual(answer["next_step"], "record_joint_baseline")
+        self.assertFalse(self.device.writes or self.device.appops_writes)
+
+    def test_joint_guide_does_not_infer_ram_pressure_from_absent_or_malformed_counters(self):
+        original = self.device.adb
+
+        def adb(*args, **kwargs):
+            if args[3:] == ("cat", "/proc/meminfo"):
+                return "MemTotal: 1000000 kB\nMemFree: 90000 kB\n"
+            return original(*args, **kwargs)
+
+        self.device.adb = adb
+        answer = self.guide("--symptom", "multitasking", "--unused-package", PACKAGE)
+        self.assertEqual(answer["memory_signal"], "unavailable")
+        self.assertIsNone(answer["recommendation"])
         self.assertFalse(self.device.writes or self.device.appops_writes)
 
     def test_missing_pressure_evidence_stays_unknown_in_both_languages(self):

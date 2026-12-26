@@ -55,6 +55,9 @@ def validate(record, phase):
 
 def check_binding(before, record):
     planned = "protocol" in before
+    if (before["schema_version"] != record["schema_version"]
+            or before["schema_version"] == 2 and len(before["samples_ms"]) != len(record["samples_ms"])):
+        raise CheckupError("Match all the measured tasks and counts to the original baseline.")
     if (planned != ("same_conditions" in record) or
             record["phase"] in ("after", "restored") and planned != ("change_scope" in record)):
         raise CheckupError("The measurement does not follow the baseline protocol.")
@@ -150,6 +153,7 @@ def comparison_key(before, records):
     return (before["device_build"], before["task"], before["mode"], before["collection"], before["scenario"],
             before["protocol"], "resource_snapshot" in before, "system_snapshot" in before,
             observation.protocol(before),
+            len(before["samples_ms"]) if before["schema_version"] == 2 else None,
             before.get("interval", {}).get("disk_scope"), before.get("interval", {}).get("disk_source"),
             set().union(*(record["checks"] for record in records)))
 
@@ -180,8 +184,14 @@ def verdict(rows):
     return "inconclusive" if failures or len(rows) < 2 else "repeated_in_records"
 
 
+def sample_sets(records):
+    """Reuse of a whole timing track cannot establish an independent repeat."""
+    keys = ("samples_ms", "work_ms", "switch_ms") if "work_ms" in records[0] else ("samples_ms",)
+    return {tuple(tuple(item[key]) for item in records) for key in keys}
+
+
 def report(cycles, *, profile_checks=()):
-    from . import trial
+    from . import trial, trial_history
 
     if not 2 <= len(cycles) <= 30:
         raise CheckupError("Provide 2 to 30 independent --cycle BEFORE [CONTROL] AFTER RESTORED sets.")
@@ -202,19 +212,22 @@ def report(cycles, *, profile_checks=()):
             rules = before["protocol"]
         elif key != expected:
             raise CheckupError("Trials must match the device, task, method, change, conditions and checks.")
-        readings = tuple(tuple(item["samples_ms"]) for item in records)
-        if after["receipt"] in receipts or readings in samples or before["recorded_at_ns"] <= previous_end:
+        readings = sample_sets(records)
+        if after["receipt"] in receipts or readings & samples or before["recorded_at_ns"] <= previous_end:
             raise CheckupError("Use independent, non-overlapping trials in chronological order.")
         receipts.add(after["receipt"])
-        samples.add(readings)
+        samples.update(readings)
         previous_end = restored["recorded_at_ns"]
         timing = summary["timing"]
         rows.append({"reference": timing["reference"], "timing": timing,
                      "functional_checks": summary["functional_checks"], **summary["criterion"]})
-        for field in ("system", "intervals", "resource_snapshots"):
+        for field in ("activities", "system", "intervals", "resource_snapshots"):
             if field in summary:
                 rows[-1][field] = summary[field]
     check_context(rows)
+    if "activities" in rows[0] and trial_history.reference_drift(rows, rules["timing_error_ms"]):
+        for row in rows:
+            row["issues"].append("reference_drift")
     return {"verdict": verdict(rows), "live_writes": False, "hardware_qualified": False,
             "task": before["task"], "mode": before["mode"], "collection": before["collection"],
             "api_level": rules["api_level"], "conditions": "owner_reported",

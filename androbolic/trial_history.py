@@ -33,11 +33,21 @@ def _sessions(folder):
     return sorted(groups.values(), key=lambda group: group["before"]["recorded_at_ns"])
 
 
+def timings(row):
+    """Align the same task across all phases and variants. Never pool unlike activities."""
+    return {"samples_ms": row["timing"], **{key + "_ms": item["timing"]
+                                          for key, item in row.get("activities", {}).items()}}
+
+
 def reference_drift(timeline, error, *, fresh=None):
-    references = [row["timing"][key] for row in timeline for key in (row["timing"]["reference"], "restored")]
-    if fresh is not None:
-        references.append(fresh)
-    return max(r["min_ms"] for r in references) > min(r["max_ms"] for r in references) + 2 * error
+    tracks = [timings(row) for row in timeline]
+    for key in tracks[0]:
+        references = [row[key][phase] for row in tracks for phase in (row[key]["reference"], "restored")]
+        if fresh is not None:
+            references.append(trial.stats(fresh, key))
+        if max(r["min_ms"] for r in references) > min(r["max_ms"] for r in references) + 2 * error:
+            return True
+    return False
 
 
 def _choice(timeline, variants, error):
@@ -57,9 +67,12 @@ def _choice(timeline, variants, error):
     for variant in variants:
         if variant["verdict"] != "repeated_in_records":
             continue
-        slowest = max(timeline[n-1]["timing"]["after"]["max_ms"] for n in variant["cycles"])
-        if all(r["variant"] == variant["variant"] or r["timing"]["after"]["min_ms"] > slowest + 2 * error
-               for r in timeline):
+        for key in timings(timeline[0]):
+            slowest = max(timings(timeline[n-1])[key]["after"]["max_ms"] for n in variant["cycles"])
+            if any(r["variant"] != variant["variant"] and timings(r)[key]["after"]["min_ms"] <= slowest + 2 * error
+                   for r in timeline):
+                break
+        else:
             return variant["variant"], "review_with_owner"
     return None, "no_clear_benefit"
 
@@ -97,11 +110,6 @@ def review(folder, *, profile_checks=()):
             if scope not in scopes:
                 scopes.append(scope)
             variant = scopes.index(scope) + 1
-        readings = tuple(tuple(item["samples_ms"]) for item in ordered)
-        if before["recorded_at_ns"] <= previous_end or readings in samples:
-            raise CheckupError("Sessions must be independent and must not overlap.")
-        samples.add(readings)
-        previous_end = ordered[-1]["recorded_at_ns"]
         row = {"cycle": len(timeline) + 1, "variant": variant, "missing": missing}
         if missing:
             trial.validate_cycle(records)
@@ -109,19 +117,32 @@ def review(folder, *, profile_checks=()):
             if any("fails" in item["checks"].values() for item in ordered):
                 row["issues"].append("function_failed")
             row["timing"] = {item["phase"]: trial.stats(item) for item in ordered}
+            if "work_ms" in before:
+                row["activities"] = {
+                    name: {"timing": {item["phase"]: trial.stats(item, name + "_ms") for item in ordered}}
+                    for name in ("work", "switch")}
         else:
             result = trial.report(**records, profile_checks=profile_checks)
             row.update(result["criterion"], timing=result["timing"])
-            for field in ("system", "intervals", "resource_snapshots"):
+            for field in ("activities", "system", "intervals", "resource_snapshots"):
                 if field in result:
                     row[field] = result[field]
+        # Only index a track once every phase has passed schema and receipt binding checks.
+        readings = trial_series.sample_sets(ordered)
+        if before["recorded_at_ns"] <= previous_end or readings & samples:
+            raise CheckupError("Sessions must be independent and must not overlap.")
+        samples.update(readings)
+        previous_end = ordered[-1]["recorded_at_ns"]
         timeline.append(row)
     trial_series.check_context(timeline)
     variants = []
     for index in range(1, len(scopes) + 1):
         rows = [r for r in timeline if r["variant"] == index]
-        variants.append({"variant": index, "cycles": [r["cycle"] for r in rows],
-                         "verdict": trial_series.verdict(rows)})
+        verdict = trial_series.verdict(rows)
+        if (verdict == "repeated_in_records" and "activities" in rows[0]
+                and reference_drift(rows, before["protocol"]["timing_error_ms"])):
+            verdict = "inconclusive"
+        variants.append({"variant": index, "cycles": [r["cycle"] for r in rows], "verdict": verdict})
     rules = before["protocol"]
     winner, decision = _choice(timeline, variants, rules["timing_error_ms"])
     public = {"live_writes": False, "hardware_qualified": False, "api_level": rules["api_level"],

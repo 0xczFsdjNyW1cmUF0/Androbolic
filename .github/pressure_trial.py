@@ -236,32 +236,45 @@ def disabled(cli, choice, guard, options=()):
         restore(receipt["receipt"])
 
 
-def pulse(text, token, pid, mb):
+def pulse(text, token, pid, mb, *, stream=False):
     entries = [v for v in text.splitlines() if v.startswith(token + " ")]
-    match = re.fullmatch(r"[a-f0-9]{32} ([1-9]\d*) (\d{1,4}) (\d{1,14}) (\d{1,14})",
+    suffix = " stream" + r" ([1-9]\d{0,12})" * 4 if stream else ""
+    match = re.fullmatch(r"[a-f0-9]{32} ([1-9]\d*) (\d{1,4}) (\d{1,14}) (\d{1,14})" + suffix,
                          entries[-1]) if entries else None
     if not match or match[1] != pid or int(match[2]) != mb:
-        raise ValueError("background process or allocation changed")
-    return int(match[3]), int(match[4])
+        raise ValueError("background process, mode or allocation changed")
+    return tuple(map(int, match.groups()[2:]))
 
 
 def cpu_percent(first, last):
     wall, cpu = last[0] - first[0], last[1] - first[1]
-    if wall <= 0 or cpu < 0:
+    if (wall <= 0 or cpu < 0 or len(first) != len(last) or len(first) not in (2, 6)
+            or any(end <= start for start, end in zip(first[2:], last[2:]))):
         raise ValueError("missing or stale load heartbeat")
-    return round(100 * cpu / wall, 1)
+    return (1000 * cpu // wall) / 10
+
+
+def phase_evidence(row, total, *, loaded):
+    values, cpu = row.get("available_mib"), row.get("cpu_percent")
+    return (isinstance(values, list) and len(values) == 5
+            and all(type(value) is int and 0 < value <= total for value in values)
+            and type(cpu) in (float, int) and math.isfinite(cpu)
+            and (cpu >= 10 and 4 * (median(values) + 1) <= total if loaded else cpu == 0))
 
 
 def pressure_verified(cycles, total):
-    for before, disabled_row, restored in cycles:
+    """Allow for rounding down to MiB on both sides of each comparison."""
+    if not cycles or type(total) is not int or total <= 0:
+        return False
+    for cycle in cycles:
+        if len(cycle) != 3 or not all(phase_evidence(row, total, loaded=i != 1)
+                                     for i, row in enumerate(cycle)):
+            return False
+        before, disabled_row, restored = cycle
         free = median(disabled_row["available_mib"])
-        for loaded in before, restored:
-            values = loaded["available_mib"]
-            if (loaded["cpu_percent"] < 10 or median(values) > total * .25
-                    or free - median(values) < total * .10):
-                return False
+        if any(10 * (free - median(row["available_mib"]) - 1) < total + 1 for row in (before, restored)):
+            return False
     return True
-
 
 def canonical(package, name):
     name = package + name if name.startswith(".") else name
@@ -375,10 +388,14 @@ class Trial:
         pid = self.pid(PACKAGE)
         if not pid or pid != self.worker:
             raise ValueError("load process lost")
-        return pulse(self.read("logcat", "-d", "-v", "raw", "-s", "LabLoad:I"), self.token, pid, self.mb)
+        return pulse(self.read("logcat", "-d", "-v", "raw", "-s", "LabLoad:I"),
+                     self.token, pid, self.mb, stream=self.stream)
 
-    def start_worker(self, *, cpu=True, note_op=False):
+    def start_worker(self, *, cpu=True, note_op=False, stream=False):
         self.guard()
+        if stream and (not cpu or self.mb < 64):
+            raise ValueError("streaming requires CPU and four memory chunks")
+        self.stream = stream
         if self.pid(PACKAGE):
             raise ValueError("load already active")
         self.token = uuid4().hex
@@ -386,13 +403,13 @@ class Trial:
         # matching run marker, not a window that Nougat may never draw.
         self.read("am", "start", "-n", PACKAGE + "/.Pressure", "--es", "run", self.token,
                   "--ei", "mb", str(self.mb), "--ez", "cpu", str(cpu).lower(),
-                  "--ez", "note_op", str(note_op).lower())
+                  "--ez", "note_op", str(note_op).lower(), "--ez", "stream", str(stream).lower())
         for _ in range(45):
             time.sleep(1)
             text = self.read("logcat", "-d", "-v", "raw", "-s", "LabLoad:I")
             if self.token + " " in text:
                 self.worker = self.pid(PACKAGE)
-                pulse(text, self.token, self.worker, self.mb)
+                pulse(text, self.token, self.worker, self.mb, stream=stream)
                 return
         raise ValueError("load did not become ready")
 

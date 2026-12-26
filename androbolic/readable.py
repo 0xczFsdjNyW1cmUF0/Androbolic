@@ -24,6 +24,9 @@ _RU = {
     "works": "работает", "unchecked": "не проверено", "fails": "сбой",
     "verify_home": "Не удалось определить Home. Проверьте домашний экран.",
     "record_baseline": "Сначала измерьте задачу с помощью trial-record before.",
+    "record_joint_baseline": "Нужны новые исходные замеры запуска, работы и переключения.",
+    "review_joint_pressure": "Проверьте фоновую нагрузку и дефицит ОЗУ во время задержки. "
+                             "Уточните, какое приложение можно временно отключить.",
     "record_matching_baseline": "Повторите исходное измерение по прежним правилам, сохраните его вне истории.",
     "review_fresh_plan": "Проверьте новый план вместе с владельцем.",
     "review_controlled_trials": "Сравните контрольные замеры после перезагрузки отдельно.",
@@ -47,6 +50,7 @@ _RU = {
     "review_with_owner": "Обсудите результат с владельцем. Требуется новая проверка на устройстве.",
     "review_conditions": "Проверьте сопоставимость условий.",
     "reference_drift": "Исходное время изменилось между циклами.",
+    "duplicate_activity_samples": "измерения разных задач полностью совпадают, повторите их независимо",
     "no_matching_change": "Подходящего изменения для текущей нагрузки нет.",
     "check_restoration": "Перепроверьте восстановление.", "check_incomplete_trials": "Проверьте незавершённые циклы.",
     "investigate_failed_functions": "Разберитесь с отказом функций до любых других изменений.",
@@ -65,6 +69,7 @@ _RU = {
     "review_failed_functions_after_restore": "Проверьте отказавшие функции после отката.",
     "review_result": "Сверьте замеры и работу нужных функций.",
     "sustained_cpu": "фоновая нагрузка на CPU", "large_pss_under_pressure": "занимает значительную долю ОЗУ при дефиците",
+    "large_pss_low_file_headroom": "большая доля ОЗУ при малом запасе по оценке старого ядра",
     "cpu_wait_both_samples": "ожидание CPU в обоих замерах", "writable_powersave_policy": "доступен режим powersave",
 }
 
@@ -72,6 +77,9 @@ _RU = {
 _EN = {
     "hdmi-input": "HDMI input", "hdmi-output": "HDMI output",
     "workload-check": "Compare these tasks manually with workload-check. No changes to Android.",
+    "record_joint_baseline": "Record a fresh launch, work and switch baseline.",
+    "review_joint_pressure": "Check background CPU load and memory pressure during the delay. "
+                             "Review which optional app could be disabled temporarily.",
     "offer_rollback_now": "A required function failed. Stop changes and offer rollback now.",
     "offer_rollback": "Benefit unconfirmed. Offer rollback to the owner.",
     "check_active_change": "Check the unfinished operation and its recovery first.",
@@ -181,11 +189,23 @@ def render(result, language):
             phases = ("before", "control", "after", "restored")
             lines.append("С контролем после перезагрузки" if ru else "Includes reboot control")
         ms = " → ".join(str(values[p]["median_ms"]) if p in values else "—" for p in phases)
-        lines.append(ms + (" мс" if ru else " ms"))
+        prefix = ("Запуск" if ru else "Launch") + " · " if "activities" in row else ""
+        lines.append(prefix + ms + (" мс" if ru else " ms"))
         lines.extend(_readings(row, phases, ru))
         lower = row.get("criterion", row).get("lower_bound_ms")
         if lower is not None:
             lines.append(f"Нижняя граница выигрыша — {lower} мс" if ru else f"Lower bound on gain — {lower} ms")
+        for name, detail in row.get("activities", {}).items():
+            title = {"work": "Работа в приложении" if ru else "In-app task",
+                     "switch": "Переключение" if ru else "Task switch"}[name]
+            timings = detail["timing"]
+            medians = " → ".join(str(timings[p]["median_ms"]) if p in timings else "—" for p in phases)
+            lines.append(title + " · " + medians + (" мс" if ru else " ms"))
+            bound = detail.get("lower_bound_ms")
+            if bound is not None:
+                lines.append(f"Нижняя граница выигрыша — {bound} мс" if ru else f"Lower bound on gain — {bound} ms")
+            if detail.get("issues"):
+                lines.append(names(detail["issues"]))
         issues = row.get("criterion", row).get("issues", row.get("environment_issues", ()))
         if issues:
             lines.append(names(issues))
@@ -205,6 +225,17 @@ def render(result, language):
         sample = {"resource_snapshots": dict(enumerate(result["resource_snapshots"])),
                   "system": {"snapshots": dict(enumerate(result.get("system", {}).get("snapshots", [])))}}
         lines.extend(_readings(sample, range(len(result["resource_snapshots"])), ru))
+    if result.get("measurement_tasks"):
+        lines.append("Холодный запуск, действие в приложении и возврат к открытой задаче. "
+                     "Запишите --samples-ms, --work-ms и --switch-ms в каждой фазе." if ru else
+                     "Time a cold launch, an in-app action and a return to the existing task. "
+                     "Record --samples-ms, --work-ms and --switch-ms in each phase.")
+        if result.get("memory_signal") == "estimated_low":
+            lines.append("Запас ОЗУ мал по приблизительной оценке. Учтены свободная память и файловые страницы. "
+                         "MemAvailable недоступен." if ru else
+                         "Low memory estimate from free memory and file pages. MemAvailable is unavailable.")
+        if result.get("memory_signal") == "unavailable":
+            lines.append("Недостаточно данных о дефиците ОЗУ." if ru else "Insufficient memory pressure data.")
     if result.get("incomplete_memory_apps"):
         count = result["incomplete_memory_apps"]
         lines.append(f"При нехватке памяти не удалось измерить PSS. Приложений без полной оценки — {count}. Повторите замер."

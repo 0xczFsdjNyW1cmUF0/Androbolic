@@ -10,6 +10,18 @@ Choose one everyday task with a clear end point, such as tapping an offline app 
 
 Set the smallest useful gain and a conservative uncertainty **per reading** before measuring. The example uses 150 ms and ±50 ms to illustrate the calculation. Choose values appropriate to your task and method. The terminal timer includes human reaction time. Record at least five runs per phase, or enter 5–30 actual integer readings with `--samples-ms` in every phase. Keep the same method throughout.
 
+## Three activities in one trial
+
+The development branch after RC1 can compare launch, work and switching together. This can catch a faster start that makes returning to an app slower. [Identify the competing workload](guide.md#launch-in-app-work-and-switching-under-low-memory) first.
+
+1. Define the app pair, content, process state and observable end points. Time a cold start to the chosen response, one repeatable in-app action and a return from another app to the existing screen. Record a reload if the screen restarts. Do not count it as a hot return or discard slow attempts.
+2. Use `trial-record ID before app-start` with `--mode cold`. As in the example below, declare the scenario, conditions, uncertainty and absolute threshold. A relative threshold via `--min-gain-percent` is also required. All three activities share the same criteria. Allow for the accuracy needed to time the shortest one.
+3. Supply three equally sized sets of 5–30 positive integer millisecond readings in **every** phase. Keep the sample count constant. Use `--samples-ms` for cold launches, `--work-ms` for the action and `--switch-ms` for returns. This automatically includes system snapshots, which may be taken at a different moment from the delay. The entered times are observations provided by the operator.
+4. Keep every required function check. Bind the plan and the approved change to the original file with `--trial`. Record `after`, carry out the agreed rollback, confirm the state and replay the competing workload. Only then record `restored`. Re-enabling a package does not resume its previous work.
+5. Compare at least two independent complete cycles. Look at `activities` for `work` and `switch` and at `timing` for launch. A regression in any one task, drift between reference ranges, copying entire sets of readings, unchecked functions or unconfirmed recovery blocks a positive verdict.
+
+These records use version 2. Compare them separately from version 1 single-activity trials. Leave the recorded fields intact and preserve all files and receipts until recovery is confirmed.
+
 ## Record the first cycle
 
 Use a fresh selection from `discover`. Inspect the device and review the [maintenance guide](maintenance.md). Substitute actual results for `RESULT` each time. Use `works`, `fails` or `unchecked` for Home and for every other protected function. Only the owner can verify that the functions work.

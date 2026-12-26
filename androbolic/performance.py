@@ -190,12 +190,31 @@ def _memory(output):
     return {"total_kib": total, "available_kib": available}
 
 
-def resource_snapshot(shell):
+def _legacy_headroom(text, total):
+    """Old kernels can lack MemAvailable. File pages are not necessarily reclaimable."""
+    if not total or re.search(r"^\s*MemAvailable\b", text, re.M):
+        return None
+    size = 0
+    for field in ("MemFree", "Active(file)", "Inactive(file)"):
+        rows = [s for s in text.splitlines() if s.lstrip().startswith(field + ":")]
+        match = re.fullmatch(re.escape(field) + r":[ \t]+([0-9]{1,20})[ \t]+kB", rows[0]) if len(rows) == 1 else None
+        if not match:
+            return None
+        size += int(match[1])
+    return size if 0 < size <= total else None
+
+
+def resource_snapshot(shell, *, legacy_estimate=False):
     """Optional end-of-record observations, separate from the task timer."""
-    result = _memory(_read(shell, "cat", "/proc/meminfo"))
+    text = _read(shell, "cat", "/proc/meminfo")
+    result = _memory(text)
     for name in ("cpu", "memory"):
         psi = _psi(_read(shell, "cat", "/proc/pressure/" + name), name)
         result[name + "_some_avg10_percent"] = psi["some_avg10_percent"]
+    if legacy_estimate and result["memory_some_avg10_percent"] is None:
+        estimate = _legacy_headroom(text, result["total_kib"])
+        if estimate is not None:
+            result["free_plus_file_kib"] = estimate
     return result
 
 

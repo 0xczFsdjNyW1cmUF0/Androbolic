@@ -2,6 +2,11 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
+## In development after RC1
+
+- [Combined diagnostics](docs/guide.md#launch-in-app-work-and-switching-under-low-memory) check sustained CPU use and an optional app's memory share during low memory.
+- [Three-activity measurements](docs/repeatable-trials.md#three-activities-in-one-trial) bind launch, work and switching to one reversible trial. Earlier single-activity reports remain readable separately.
+
 ## 0.1.0-rc.1
 
 Candidate for testing from the development branch. Preserve the journal, backups, previous sources and NDK for pending quarantine operations before upgrading.

@@ -572,7 +572,7 @@ def main():
     scan = commands.add_parser("resource-scan", help="measure background CPU and memory and suggest a reversible trial")
     guide = commands.add_parser("guide", help="check recovery and choose one evidence-based next step")
     reuse.arguments(guide)
-    guide.add_argument("--symptom", choices=SYMPTOMS, default="app")
+    guide.add_argument("--symptom", choices=(*SYMPTOMS, "multitasking"), default="app")
     guide.add_argument("--history", type=Path, help="review a local folder of independent completed trials")
     guide.add_argument("--trial", type=Path, help="new baseline outside the history folder")
     for action in (scan, guide):
@@ -615,6 +615,8 @@ def main():
     record.add_argument("--confirm-reboot", action="store_true",
                         help="confirm a control restart if the Android boot marker cannot be read")
     record.add_argument("--samples-ms", type=int, nargs="+", help="5–30 owner-measured times in milliseconds")
+    record.add_argument("--work-ms", type=int, nargs="+", help="timings for a fixed action inside the app")
+    record.add_argument("--switch-ms", type=int, nargs="+", help="timings for returning to the existing task with --work-ms")
     record.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
                         help="report works, fails or unchecked; repeat for each function")
     record.add_argument("--ad-events", type=int, help="ad events the owner observed during the same task")
@@ -918,6 +920,7 @@ def main():
                 result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,
                                        mode=args.mode, checks=args.check_function, ad_events=args.ad_events,
                                        baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot,
+                                       work_ms=args.work_ms, switch_ms=args.switch_ms,
                                        group_receipt=args.group, resources=args.resources, system=args.system,
                                        observe_seconds=args.observe_seconds, watch_package=args.watch_package,
                                        min_gain_ms=args.min_gain_ms, timing_error_ms=args.timing_error_ms,

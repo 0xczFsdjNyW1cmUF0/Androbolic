@@ -41,6 +41,21 @@ python3 start.py observe ID --seconds 60 --watch-package PACKAGE
 
 To include [an observation](milestones.md) in a comparison add `--observe-seconds 60` only to the baseline. If watching an app, repeat `--watch-package PACKAGE` in every phase. After the timings, reproduce the workload again for the observation interval. Keep power, temperature and transport comparable.
 
+## Launch, in-app work and switching under low memory
+
+On API 24–36, select a device, reproduce the delay and keep the affected app visible. Identify possible competitors with `resource-scan` first. Protect both target apps and any other required packages with `--keep-package`. Substitute actual package names. Only use the second command if the owner has confirmed the background app is unnecessary.
+
+~~~text
+python3 start.py resource-scan ID --system --keep-package com.example.reader --keep-package com.example.notes
+python3 start.py guide ID --symptom multitasking --keep-package com.example.reader --keep-package com.example.notes --unused-package com.example.optional --keep-function notifications --format en
+~~~
+
+The recommendation requires at least 10% of one CPU core in each of three intervals, plus PSS of at least 10% of total RAM in both snapshots with concurrent memory pressure. For multiple candidates the guide compares the lowest CPU sample first, then the lowest PSS. Visible apps, required packages and protected apps are excluded. With no suitable target, `review_joint_pressure` leaves settings unchanged.
+
+On API 24–25 without `MemAvailable` or memory PSI, a separate estimate adds `MemFree`, `Active(file)` and `Inactive(file)`. The sum must be at most 20% of RAM in both samples. The guide marks this approximation as `memory_signal=estimated_low`. Some file pages may be unavailable for reclaim. The `available_kib` field stays unknown. The ordinary `memory` guide does not use this estimate.
+
+`guide` never applies the recommendation. Record [all three activities](repeatable-trials.md#three-activities-in-one-trial) and repeat the guide with `--trial` and the baseline file. Only perform the reviewed operation after a fresh plan and owner approval. Disabling the optional app also stops its notifications and sync. Preserve the receipt for [rollback](maintenance.md). The [emulator results in Russian](pressure-trial.ru.md) apply only to the tested workload.
+
 ## Compare options from local history
 
 Record 5–30 readings per phase. Choose the minimum gain in milliseconds, uncertainty and conditions upfront. Add an optional relative target such as `--min-gain-percent 15` at baseline. Both targets must pass. Subtract the uncertainty from the fastest reference including restoration, and add it to the slowest changed reading. The percentage uses that adjusted reference without rounding.

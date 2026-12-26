@@ -332,12 +332,12 @@ def _local_reading(shell, name, pids, owners):
     return _AppMemory(size, "local_summary", processes)
 
 
-def memory_reading(device, frame, candidates, visible):
+def memory_reading(device, frame, candidates, visible, *, legacy_estimate=False):
     try:
         table = device.shell("dumpsys", "meminfo", "-c", "-S")
     except CheckupError:
         table = ""
-    snapshot = performance.resource_snapshot(device.shell)
+    snapshot = performance.resource_snapshot(device.shell, legacy_estimate=legacy_estimate)
     values, owners = _compact_table(table, device.api)
     sizes, missing = {}, {}
     for name, uid in candidates.items():
@@ -390,7 +390,7 @@ def propose(device, app, uid, reasons, keep, functions, unused):
     return None, "review_only"
 
 
-def scan(device, directory, keep=(), functions=(), unused=(), *, system=False):
+def scan(device, directory, keep=(), functions=(), unused=(), *, system=False, legacy_estimate=False):
     device.require_supported()
     if device.user != "0" or set(keep) & set(unused):
         raise CheckupError("Use user 0 and keep required and unused apps separate.")
@@ -415,11 +415,11 @@ def scan(device, directory, keep=(), functions=(), unused=(), *, system=False):
         if i:
             time.sleep(2)
         if i == 3:
-            last = memory_reading(device, frames[-1], candidates, visible)
+            last = memory_reading(device, frames[-1], candidates, visible, legacy_estimate=legacy_estimate)
         visible.update(foreground(device))
         frames.append(parse_frame(device.shell("sh", "-c", COUNTERS, "androbolic-resources")))
         if i == 0:
-            first = memory_reading(device, frames[-1], candidates, visible)
+            first = memory_reading(device, frames[-1], candidates, visible, legacy_estimate=legacy_estimate)
     visible.update(foreground(device))
     if system:
         states.append(system_profile.sample(device))

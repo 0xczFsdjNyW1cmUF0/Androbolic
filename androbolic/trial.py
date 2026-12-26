@@ -142,11 +142,19 @@ def capture(device, directory, phase, task, output, timings=None, *,
             mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False,
             group_receipt=None, resources=False, min_gain_ms=None, timing_error_ms=None,
             conditions=None, same_conditions=False, min_gain_percent=None, system=False,
-            observe_seconds=None, watch_package=None):
+            observe_seconds=None, watch_package=None, work_ms=None, switch_ms=None):
     if group_receipt is not None and (phase not in ("after", "restored")
                                       or not re.fullmatch(r"[a-f0-9]{32}", group_receipt)):
         raise CheckupError("Use a valid --group receipt only for the after or restored measurement.")
     collection = "terminal_timer" if timings is None else "owner_entered"
+    joint = work_ms is not None or switch_ms is not None
+    if joint:
+        if timings is None or any(len(samples(values)) != len(timings) for values in (work_ms, switch_ms)):
+            raise CheckupError("Use equally sized launch, work and switch samples in every phase.")
+        system = True
+    if baseline is not None and (joint != ("work_ms" in baseline)
+                                 or joint and len(timings) != len(baseline["samples_ms"])):
+        raise CheckupError("Use the same tasks and sample counts as the baseline.")
     reference_window = baseline.get("interval") if baseline else None
     if phase != "before":
         if observe_seconds is not None:
@@ -185,6 +193,8 @@ def capture(device, directory, phase, task, output, timings=None, *,
         if same_conditions and not rules:
             raise CheckupError("The baseline has no declared trial conditions.")
         trial_series.verify_environment(device, rules)
+    if joint and (task != "app-start" or mode != "cold" or not rules or "min_gain_percent" not in rules):
+        raise CheckupError("Joint trials need cold app-start, declared conditions and both gain thresholds.")
     answers = _answers(checks)
     if ad_events is not None and not 0 <= ad_events <= 100_000:
         raise CheckupError("Use a nonnegative ad count for the recorded task.")
@@ -245,6 +255,10 @@ def capture(device, directory, phase, task, output, timings=None, *,
     if phase == "before":
         record["device_profile"] = describe_device(same)
         record["change_marker"] = initial_change
+    if joint:
+        # Older readers must reject this record rather than judge the launch alone.
+        record.update(schema_version=2, work_ms=work_ms, switch_ms=switch_ms)
+        validate(record, phase)
     with open(output, "x", encoding="utf-8", opener=_private_file) as file:
         json.dump(record, file, indent=2)
         file.write("\n")
@@ -358,7 +372,7 @@ def validate_resources(snapshot):
 def validate(record, phase):
     valid = (
         isinstance(record, dict) and type(record.get("schema_version")) is int
-        and record.get("schema_version") == 1 and record.get("phase") == phase
+        and record.get("schema_version") in (1, 2) and record.get("phase") == phase
         and type(record.get("synthetic")) is bool and record.get("task") in TASKS and record.get("mode") in MODES
         and isinstance(record.get("device_build"), str)
         and re.fullmatch(r"[a-f0-9]{64}", record["device_build"])
@@ -411,10 +425,19 @@ def validate(record, phase):
     if phase != "control" and control_verification is not None:
         raise CheckupError("Unexpected reboot evidence.")
     samples(record.get("samples_ms"))
+    if record["schema_version"] == 2:
+        if (record["task"] != "app-start" or record["mode"] != "cold" or record["collection"] != "owner_entered"
+                or record["synthetic"] or "system_snapshot" not in record
+                or phase == "before" and "min_gain_percent" not in record.get("protocol", {})
+                or phase != "before" and "same_conditions" not in record
+                or any(len(samples(record.get(key))) != len(record["samples_ms"]) for key in ("work_ms", "switch_ms"))):
+            raise CheckupError("Invalid joint app measurement.")
+    elif "work_ms" in record or "switch_ms" in record:
+        raise CheckupError("Additional tasks require the joint measurement format.")
 
 
-def stats(record):
-    values = record["samples_ms"]
+def stats(record, key="samples_ms"):
+    values = record[key]
     return {"sample_count": len(values), "median_ms": median(values),
             "min_ms": min(values), "max_ms": max(values)}
 
@@ -505,17 +528,12 @@ def validate_cycle(records):
             raise CheckupError("Reboot evidence does not match the control measurement.")
 
 
-def report(before, after, *, control=None, restored=None, include_device_profile=False, profile_checks=()):
-    records = {"before": before, "after": after}
-    if control is not None:
-        records["control"] = control
-    if restored is not None:
-        records["restored"] = restored
-    validate_cycle(records)
+def _timing(records, key):
+    control, restored = records.get("control"), records.get("restored")
     reference = "control" if control is not None else "before"
-    timing = {phase: stats(record) for phase, record in records.items()}
+    timing = {phase: stats(record, key) for phase, record in records.items()}
     a, b = timing[reference], timing["after"]
-    boot_comparability = compare_boot(records[reference], after)
+    boot_comparability = compare_boot(records[reference], records["after"])
     result = "unclear"
     if boot_comparability == "same_boot":
         if b["max_ms"] < a["min_ms"]:
@@ -529,6 +547,34 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     if restored is not None:
         timing["rollback_comparison"] = compare_restored_timing(
             a, timing["restored"], compare_boot(records[reference], restored))
+    return timing
+
+
+def _activities(records, checks, environment, issues):
+    # All three tasks share the same receipt, environment, checks and threshold.
+    results = {}
+    for name in ("work", "switch"):
+        timing = _timing(records, name + "_ms")
+        result = trial_series.criterion(records, timing, checks, environment)
+        if "restored" not in records:
+            # Even before rollback, an unconvincing secondary task must block a keep decision.
+            _, unmet = trial_series.gain_issues(timing[timing["reference"]]["min_ms"],
+                                                timing["after"]["max_ms"], records["before"]["protocol"])
+            result["issues"].extend(unmet)
+        issues.extend(issue for issue in result["issues"] if issue not in issues)
+        results[name] = {"timing": timing, **result}
+    return results
+
+
+def report(before, after, *, control=None, restored=None, include_device_profile=False, profile_checks=()):
+    records = {"before": before, "after": after}
+    if control is not None:
+        records["control"] = control
+    if restored is not None:
+        records["restored"] = restored
+    validate_cycle(records)
+    reference = "control" if control is not None else "before"
+    timing = _timing(records, "samples_ms")
     names = sorted(set(profile_checks).union(*(record["checks"] for record in records.values())))
     checks = {name: {phase: record["checks"].get(name, "unchecked") for phase, record in records.items()}
               for name in names}
@@ -572,10 +618,19 @@ def report(before, after, *, control=None, restored=None, include_device_profile
         summary["threshold"] = trial_series.threshold(before["protocol"])
         summary["criterion"] = trial_series.criterion(records, timing, checks, environment)
         issues = summary["criterion"]["issues"]
+        if before["schema_version"] == 2:
+            summary["activities"] = _activities(records, checks, environment, issues)
+            if len(trial_series.sample_sets(list(records.values()))) != 3:
+                issues.append("duplicate_activity_samples")
         summary["next_step"] = trial_series.next_step(records, timing, issues)
         if ((issues and summary.get("optimization_review") == "benefit_observed_in_one_trial")
                 or ("slower_observed" in issues and summary.get("optimization_review") == "avoid_regression")):
             summary["optimization_review"] = "benefit_not_established"
+        if "activities" in summary and "function_failed" not in issues:
+            if "regression" in issues:
+                summary["optimization_review"] = "avoid_regression"
+            elif summary["next_step"] == "offer_rollback":
+                summary["optimization_review"] = "benefit_not_established"
     if after.get("operation") == "group":
         summary["operation"] = "group"
     if include_device_profile:

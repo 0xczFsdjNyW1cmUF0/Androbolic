@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb, open-adb-linux, rc-34, rc-memory-34, rc-candidate, rc-candidate-34]
+        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, pressure-mixed, pressure-mixed-25, pressure-mixed-34, resources, resources-25, resources-34, open-adb, open-adb-linux, rc-34, rc-memory-34, rc-candidate, rc-candidate-34]
 
 permissions:
   contents: read
@@ -66,9 +66,9 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(
-          (inputs.target == 'pressure' || inputs.target == 'resources' || inputs.target == 'open-adb' || inputs.target == 'rc-candidate') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
-          (inputs.target == 'pressure-25' || inputs.target == 'resources-25') && '[{"api":25,"mode":"pressure"}]' ||
-          (inputs.target == 'pressure-34' || inputs.target == 'resources-34' || startsWith(inputs.target, 'rc-')) && '[{"api":34,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure' || inputs.target == 'pressure-mixed' || inputs.target == 'resources' || inputs.target == 'open-adb' || inputs.target == 'rc-candidate') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure-25' || inputs.target == 'pressure-mixed-25' || inputs.target == 'resources-25') && '[{"api":25,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure-34' || inputs.target == 'pressure-mixed-34' || inputs.target == 'resources-34' || startsWith(inputs.target, 'rc-')) && '[{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'api-10' || inputs.target == 'settings-10') && '[{"api":10,"mode":"legacy"}]' ||
           inputs.target == 'api-21' && '[{"api":21,"mode":"legacy"}]' ||
           inputs.target == 'api-36' && '[{"api":36,"mode":"group"}]' ||
@@ -85,7 +85,8 @@ jobs:
       - name: Check legacy and boundary images
         shell: bash
         env:
-          OPEN_ADB_TRIAL: ${{ (inputs.target == 'open-adb' || startsWith(inputs.target, 'rc-')) && 'yes' || 'no' }}
+          OPEN_ADB_TRIAL: ${{ (inputs.target == 'open-adb' || startsWith(inputs.target, 'rc-') || startsWith(inputs.target, 'pressure-mixed')) && 'yes' || 'no' }}
+          MULTITASK_TRIAL: ${{ startsWith(inputs.target, 'pressure-mixed') && 'yes' || 'no' }}
           RC_TRIAL: ${{ matrix.api == 34 && startsWith(inputs.target, 'rc-') && 'yes' || 'no' }}
           RC_MEMORY_ONLY: ${{ matrix.api == 34 && (inputs.target == 'rc-memory-34' || startsWith(inputs.target, 'rc-candidate')) && 'yes' || 'no' }}
           CANDIDATE_TRIAL: ${{ startsWith(inputs.target, 'rc-candidate') && 'yes' || 'no' }}
@@ -105,7 +106,7 @@ jobs:
           test_android_quarantine.NativeQuarantineFixtureTests
           test_quarantine_provision.ProvisionShellTests
       - name: Linux host regression suite
-        if: "!cancelled() && ((inputs.target == 'open-adb' && matrix.api == 25) || (startsWith(inputs.target, 'rc-candidate') && matrix.api == 34))"
+        if: "!cancelled() && ((inputs.target == 'open-adb' && matrix.api == 25) || ((startsWith(inputs.target, 'rc-candidate') || startsWith(inputs.target, 'pressure-mixed')) && matrix.api == 34))"
         run: python3 -B -m unittest discover -s tests
       - name: Other Linux architectures under QEMU user mode
         if: "!cancelled() && inputs.target == 'open-adb' && matrix.api == 34"

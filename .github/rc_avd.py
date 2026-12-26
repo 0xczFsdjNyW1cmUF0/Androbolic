@@ -101,16 +101,35 @@ def memory_load(total, available):
     return size
 
 
-def calibrate(guest):
+def _reserve(guest, mixed):
+    return max(128 if mixed and guest.api == 25 else 200, guest.total // 10)
+
+
+def calibrate(guest, *, mixed=False):
     """Measure reclaimed page cache before fixing one allocation for both cycles."""
     total = guest.total
-    size = memory_load(total, guest.available() - 48)
+    reserve = _reserve(guest, mixed)
+
+    def limit(idle):
+        if not mixed:
+            return memory_load(total, idle - 48)
+        if guest.api not in (25, 34) or not 0 < idle <= total:
+            raise ValueError("unexpected mixed-load guest")
+        size = min(768 if guest.api == 25 else 1024, total // 2, idle - reserve - 32)
+        if size < 64 or size * 10 < total:
+            raise ValueError("insufficient headroom for a mixed trial")
+        return size
+
+    size = limit(guest.available())
     candidate = None
     for _ in range(3):
         guest.mb = size
         readings = []
         try:
-            guest.start_worker(cpu=False)
+            if mixed:
+                guest.start_worker(stream=True)
+            else:
+                guest.start_worker(cpu=False)
             for _ in range(3):
                 time.sleep(2)
                 guest.heartbeat()
@@ -129,14 +148,14 @@ def calibrate(guest):
         # own two snapshots and each timing phase checks all five observations.
         middle = sorted(readings)[1]
         if (min(readings) >= total // 10 and idle - middle >= total // 10
-                and idle - size >= max(200, total // 10)):
+                and idle - size >= reserve):
             candidate = size
             if (max(readings) + 1) * 5 <= total:
                 return size
         # Aim for 14%, leaving margin to either side. Never add pages to a live worker.
         target = size + middle - total * 14 // 100
-        updated = min(target, memory_load(total, idle - 48))
-        if updated == size or updated * 10 < total:
+        updated = min(target, limit(idle))
+        if updated == size or updated * 10 < total or mixed and updated < 64:
             break
         size = updated
     if candidate is None:
@@ -153,9 +172,9 @@ def comparable(row, total, *, loaded):
                     for value in values))
 
 
-def require_headroom(guest):
+def require_headroom(guest, *, mixed=False):
     for _ in range(5):
-        if guest.available() - guest.mb >= max(200, guest.total // 10):
+        if guest.available() - guest.mb >= _reserve(guest, mixed):
             return
         time.sleep(1)
     raise ValueError("insufficient headroom to repeat the calibrated load")
@@ -196,10 +215,11 @@ def scan_memory(guest, choice, unused):
         print("RC memory preflight had no sustained finding. Resampling once before any change.")
 
 
-def verify_recovery(result, boot):
+def verify_recovery(result, boot, functions=("home",)):
     if (result["state_verified"] is not True or result["live_writes"] is not False
             or result["home_resolution"] != "matches" or result["boot_comparability"] != boot
-            or result["result"] != "check_required_functions" or result["functional_checks"] != {"home": "unchecked"}):
+            or result["result"] != "check_required_functions"
+            or result["functional_checks"] != dict.fromkeys(functions, "unchecked")):
         raise ValueError("recovery, restart or owner check status unverified")
     print("PASS RC read-only restoration recheck", boot, "Home resolver matched. Owner checks unchecked.")
 

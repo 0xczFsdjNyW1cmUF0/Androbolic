@@ -1,0 +1,307 @@
+"""Acceptance checks use only a disposable guest. No real device or ADB subprocess in these tests."""
+from contextlib import redirect_stdout
+import io
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / ".github"), *sys.path]):
+    import pressure_trial as lab
+    import rc_avd as rc
+    import multitasking_trial as mixed
+
+
+def phase(available=175, cpu=79):
+    return {"available_mib": [available] * 5, "cpu_percent": cpu}
+
+
+class CombinedTests(unittest.TestCase):
+    def test_incomplete_or_contradictory_evidence_cannot_confirm_mixed_load(self):
+        off = phase(612, 0)
+        good = [phase(), off, phase()]
+        self.assertTrue(lab.pressure_verified([good, good], 1000))
+        for bad in ([], [[phase(), phase(612, 12), phase()]], [[phase(), off, phase(250)]],
+                    [[phase(), off, phase(177, float("nan"))]], [[phase(0), off, phase()]],
+                    [[phase(), dict(off, available_mib=[612]*4), phase()]],
+                    [[phase(), off, phase(175, True)]], [[phase(), phase(275, 0), phase()]]):
+            with self.subTest(bad=bad):
+                self.assertFalse(lab.pressure_verified(bad, 1000))
+
+    def test_active_memory_mode_needs_the_expected_heartbeat(self):
+        guest = object.__new__(lab.Trial)
+        guest.guard = lambda: None
+        guest.mb = 500
+        pids = iter([None, "42"])
+        guest.pid = lambda pkg: next(pids)
+        calls = []
+
+        def read(*args):
+            calls.append(args)
+            return "OK" if args[0] == "am" else guest.token + " 42 500 1000 500"
+
+        guest.read = read
+        with patch.object(lab.time, "sleep"), self.assertRaises(ValueError):
+            guest.start_worker(stream=True)
+        self.assertEqual(calls[0][-3:], ("--ez", "stream", "true"))
+        with self.assertRaises(ValueError):
+            guest.start_worker(cpu=False, stream=True)
+
+    def test_rounds_require_all_workers_to_continue_during_a_phase(self):
+        token = "b" * 32
+        with self.assertRaises(ValueError):
+            lab.cpu_percent((1000, 500, 9, 2, 2, 2), (3000, 1500, 9, 3, 3, 3))
+        a = lab.pulse(token + " 42 500 1000 500 stream 9 2 2 2", token, "42", 500, stream=True)
+        for suffix in ("", " stream 0", " stream -1", " stream 1 4", " stream 1 1 0 1", " stale"):
+            with self.assertRaises(ValueError):
+                lab.pulse(token + " 42 500 1000 500" + suffix, token, "42", 500, stream=True)
+        for stale in ((3100, 900), (3100, 900, 2), (3100, 900, 12, 4, 4, 2), (3100, 900, 12, 4, 1, 4)):
+            with self.assertRaises(ValueError):
+                lab.cpu_percent(a, stale)
+        self.assertEqual(lab.cpu_percent(a, (3000, 1500, 12, 4, 3, 8)), 50)
+
+    def test_pilot_calibrates_memory_before_timing_then_stops_it(self):
+        for api, total, cap, free, samples in ((25, 1000, 500, 717, [170, 182, 180]),
+                                                (34, 2475, 1024, 1480, [431, 416, 460])):
+            events = []
+            available = iter([free, *samples, free])
+            guest = SimpleNamespace(api=api, total=total, available=lambda: next(available),
+                                    heartbeat=lambda: None,
+                                    start_worker=lambda **kw: events.append((guest.mb, kw)))
+            with patch.object(rc, "stop_worker", lambda _: events.append("stop")), patch.object(rc.time, "sleep"), (
+                redirect_stdout(io.StringIO())
+            ):
+                amount = rc.calibrate(guest, mixed=True)
+            self.assertEqual(amount, cap)
+            self.assertEqual(events, [(cap, {"stream": True}), "stop"])
+            guest.available = lambda: cap + 50
+            with patch.object(rc.time, "sleep"), self.assertRaises(ValueError):
+                rc.require_headroom(guest, mixed=True)
+            guest.available = lambda: 90
+            with self.assertRaises(ValueError):
+                rc.calibrate(guest, mixed=True)
+        guest = SimpleNamespace(api=25, total=1000, available=lambda: 720,
+                                start_worker=lambda **kw: (_ for _ in ()).throw(RuntimeError("lost reply")))
+        with patch.object(rc, "stop_worker") as stop, self.assertRaises(RuntimeError):
+            rc.calibrate(guest, mixed=True)
+        stop.assert_called_once_with(guest)
+
+    def test_first_draw_only_on_same_task_window_with_fresh_unambiguous_data(self):
+        def dump(v, extra="", modern=True):
+            fields = "Flags,FrameTimelineVsyncId,IntendedVsync,Vsync" if modern else "Flags,IntendedVsync,Vsync"
+            row = "0,450," if modern else "0,"
+            return ("** Graphics info for pid 42 [com.android.settings] **\nProfile data in ms:\n"
+                    "\tcom.android.settings/.Settings/android.view.ViewRootImpl@ab (visibility=0)\n"
+                    "---PROFILEDATA---\n" + fields + ",DrawStart,FrameCompleted,\n"
+                    + row + f"{v},{v+1000},{v+2000},{v+17500000},\n" + extra + "---PROFILEDATA---\n")
+
+        def compare(before, after):
+            return mixed.first_draw(before, after, "com.android.settings", ".Settings", "42")
+
+        for modern in (False, True):
+            first = dump(1000000000, modern=modern).replace("visibility=0", "visibility=8")
+            extra = ("0,451," if modern else "0,") + "1100000000,1100000200,1100000400,1124000000,\n"
+            valid = dump(1000000000, extra, modern)
+            self.assertEqual(compare(first, valid), 24.0)
+            self.assertIsNone(compare(first.replace("visibility=8", "visibility=0"), valid))
+            for bad in (first, None, "Permission Denial\n" + valid, valid.replace("pid 42", "pid 7"),
+                        valid.replace("/.Settings", "/.Other"), valid + valid, valid.replace("@ab", "@ae"),
+                        valid.replace("FrameCompleted", "GpuCompleted"), valid.replace("1124000000", "100"),
+                        valid.replace("1124000000", "9223372036854775807"), valid.replace(extra, extra + extra),
+                        valid.replace(extra, "1" + extra[1:]), valid.replace("visibility=0", "visibility=8"),
+                        valid.replace("1000000000", "1020000000"), "DUMP TIMEOUT\n" + valid):
+                with self.subTest(bad=str(bad)[:40]):
+                    self.assertIsNone(compare(first, bad))
+
+    def test_refuse_arbitrary_canary_and_unselected_transport(self):
+        host = SimpleNamespace(SERIAL="emulator-5554")
+        host.invoke = lambda *a: SimpleNamespace(stdout="List of devices attached\nemulator-5554 device transport_id:5")
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "MULTITASK_TRIAL": "yes",
+                                     "CANDIDATE_TRIAL": "no", "RC_TRIAL": "no"}):
+            self.assertEqual(mixed.runner_transport(host, 25), "5")
+            self.assertEqual(mixed.runner_transport(host, 34), "5")
+            with self.assertRaises(ValueError):
+                mixed.runner_transport(host, 28)
+            for key, value in (("GITHUB_ACTIONS", ""), ("MULTITASK_TRIAL", "no"), ("RC_TRIAL", "yes"),
+                               ("CANDIDATE_TRIAL", "yes")):
+                with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
+                    mixed.runner_transport(host, 25)
+            host.SERIAL = "emulator-5556"
+            with self.assertRaises(ValueError):
+                mixed.runner_transport(host, 34)
+            host.SERIAL = "emulator-5554"
+            host.invoke = lambda *a: SimpleNamespace(
+                stdout="List of devices attached\nemulator-5554 device transport_id:5\nother offline")
+            with self.assertRaises(ValueError):
+                mixed.runner_transport(host, 25)
+
+    def test_real_and_estimated_signals_cannot_be_substituted(self):
+        pss = [245000, 245000]
+        snapshot = dict(total_kib=1024000, available_kib=175000, memory_some_avg10_percent=None)
+        finding = dict(package=lab.PACKAGE, cpu_percent=[12, 17, 15], pss_kib=pss,
+                       pss_sources=["compact"]*2, reasons=["sustained_cpu", "large_pss_under_pressure"],
+                       decision="confirm_unused_app", requires_baseline=True, expected_effect="stop_optional_work",
+                       next_plan="cleanup-plan", rollback="rollback", risks=["app_unavailable", "delayed_notifications"])
+        result = dict(api_level=34, live_writes=False, speedup_measured=False, hardware_qualified=False,
+                      requires_owner_approval=True, recovery=[], home_resolution="verified", symptom="multitasking",
+                      measurement_tasks=["cold", "work", "switch"], resource_snapshots=[snapshot]*2,
+                      keep_functions=["home"], memory_signal="observed", recommendation=finding,
+                      next_step="record_baseline",
+                      steps=["record_baseline", "cleanup-plan", "owner_approval", "cleanup", "trial-report",
+                             "rollback", "rollback-check"],
+                      recovery_check=dict(original_readable=True, home_resolved=True, journal_roundtrip=True,
+                                          device_writes=False, rollback_verified=False))
+        self.assertTrue(mixed.joint_evidence(result, 34, 1000))
+        for change in (dict(recommendation=dict(finding, package="other")), dict(recommendation=dict(finding, pss_kib=[1, 200000])),
+                       dict(live_writes=True), dict(plan_id="bad"), dict(speedup_measured=True), dict(recovery_check=None),
+                       dict(resource_snapshots=[snapshot, dict(snapshot, available_kib=300000)]),
+                       dict(recommendation=dict(finding, cpu_percent=[10, 0, 40])),
+                       dict(recommendation=dict(finding, reasons=["sustained_cpu"])), dict(memory_signal="unavailable")):
+            with self.assertRaises(ValueError):
+                mixed.joint_evidence(dict(result, **change), 34, 1000)
+        proxy = dict(snapshot, available_kib=None, free_plus_file_kib=190000)
+        legacy = dict(result, api_level=25, memory_signal="estimated_low", resource_snapshots=[proxy]*2,
+                      recommendation=dict(finding, reasons=["sustained_cpu", "large_pss_low_file_headroom"]))
+        self.assertTrue(mixed.joint_evidence(legacy, 25, 1000))
+        self.assertFalse(mixed.joint_evidence(dict(result, recommendation=None, recovery_check=None,
+                                                   next_step="review_joint_pressure"), 34, 1000))
+        for bad in (dict(legacy, api_level=34), dict(legacy, resource_snapshots=[snapshot]*2)):
+            with self.assertRaises(ValueError):
+                mixed.joint_evidence(bad, bad["api_level"], 1000)
+
+    def test_mixed_verdict_requires_all_three_and_both_resource_windows(self):
+        def row(ms, enabled):
+            load = phase() if enabled else phase(651, 0)
+            return {"apps": {"files": dict(load, cold_ms=[2*ms]*5, screen_ms=[ms+50]*5)},
+                    "switches": {"files": dict(load, switch_ms=[ms]*5)}}
+        cycles = [[row(230, True), row(100, False), row(230, True)],
+                  [row(230, True), row(105, False), row(230, True)]]
+        good = mixed.assess(cycles, "files", 1000)
+        self.assertTrue(good["joint_target_20"])
+        self.assertFalse(good["input_readiness_verified"] or good["hardware_qualified"])
+        cycles[1][1]["switches"]["files"]["switch_ms"][0] = 224
+        partial = mixed.assess(cycles, "files", 1000)
+        self.assertFalse(partial["joint_target_20"])
+        self.assertTrue(partial["metrics"]["cold_ms"]["target_20_percent"])
+        cycles[1][1]["switches"]["files"]["switch_ms"][0] = 105
+        cycles[0][-1]["switches"]["files"]["available_mib"] = [550]*5
+        self.assertFalse(mixed.assess(cycles, "files", 1000)["joint_target_20"])
+        with self.assertRaises(ValueError):
+            mixed.assess(cycles[:1], "files", 1000)
+
+    def test_reordering_complete_tracks_in_another_cycle_does_not_count_as_repetition(self):
+        def row(n, index):
+            shared = phase(600, 0) if index == 1 else phase()
+            values = [([100 + 10*i]*5 if index == 1 else [300 + 5*i]*5) for i in range(3)]
+            a, b, c = values[n:] + values[:n]
+            return {"apps": {"settings": dict(shared, cold_ms=a, screen_ms=b)},
+                    "switches": {"settings": dict(shared, switch_ms=c)}}
+        cycles = [[row(n, index) for index in range(3)] for n in range(2)]
+        self.assertFalse(mixed.assess(cycles, "settings", 1000)["joint_target_20"])
+
+    def test_live_cli_contract_including_guidance_receipts_and_unchecked_owner_functions(self):
+        from androbolic import resource_scan
+        from test_cleanup import cli, PACKAGE
+        from test_pressure_advice import ObservedAndroid
+
+        # No Android transport. Exercise the same parser, decisions, receipts and
+        # report paths as the runner, against a synthetic ADB implementation.
+        for api in (25, 34):
+            android = ObservedAndroid()
+            android.api = str(api)
+            android.extra_enabled_apps = ("com.android.documentsui", "com.android.settings")
+            android.available = 154000
+            guest = object.__new__(mixed.JointTrial)
+            guest.api, guest.total, guest.mb = api, 976, 420
+            guest.source = "free_plus_file_pages" if api == 25 else "mem_available"
+            guest.protections = tuple(arg for app in android.extra_enabled_apps for arg in ("--keep-package", app))
+            guest.guard = guest.heartbeat = lambda: None
+            guest.read = lambda *a: None
+            guest.available = lambda: 700
+            guest.await_exit = lambda _: None
+            guest.check_state = lambda off: self.assertEqual(android.state, 3 if off else 0)
+
+            def worker(*, stream):
+                self.assertTrue(stream)
+                android.pos = 0
+                android.foreground = ["com.android.settings"] * 12
+                android.cpu, android.status = ["0.00"]*10, [0]*10
+                android.io, android.power = ["0.00"]*10, [False]*10
+
+            def adb(*args, **kw):
+                if args[3:] == ("cat", "/proc/meminfo"):
+                    data = "MemTotal: 1000000 kB\n"
+                    value = 600000 if android.state == 3 else 90000
+                    if api == 25:
+                        return data + f"MemFree: {value} kB\nActive(file): 42000 kB\nInactive(file): 31000 kB"
+                    return data + f"MemAvailable: {value} kB"
+                if args[3:] == ("cat", "/proc/pressure/memory"):
+                    return ""
+                if args[3:5] == ("pm", "list") and "-e" in args:
+                    return "\n".join(sorted(set(android.adb(*args, **kw).splitlines())))
+                return android.adb(*args, **kw)
+
+            def observe(tasks, name):
+                off = name == "disabled"
+                guest.check_state(off)
+                load = phase(650, 0) if off else phase()
+                times = [90 if off else 210]*4 + [(90 if off else 210)+len(android.writes)]
+                return {"apps": {"files": dict(load, cold_ms=[2*n for n in times], screen_ms=times)},
+                        "switches": {"files": dict(load, switch_ms=[n+10 for n in times])}}
+
+            guest.measure = observe
+            guest.start_worker = worker
+            with TemporaryDirectory() as root, patch.object(lab, "PACKAGE", PACKAGE), (
+                patch.object(resource_scan.time, "sleep")
+            ), redirect_stdout(io.StringIO()):
+                guest.host = SimpleNamespace(cli=lambda *a: cli(adb, Path(root), *a))
+                choice = guest.host.cli("discover", "--wait", "0")["devices"][0]["id"]
+                parts = [guest.cycle(choice, ["files"], Path(root), n) for n in (1, 2)]
+                self.assertTrue(all(result[2] for result in parts))
+                self.assertEqual(android.writes, ["disable-user", "default-state"]*2)
+                series = guest.host.cli("trial-series", "--cycle", *parts[0][0], "--cycle", *parts[1][0])
+                self.assertEqual(series["verdict"], "inconclusive")
+                self.assertIsNone(guest.host.cli("trial-history", root)["preferred_variant"])
+
+    def test_an_error_after_disable_restores_before_exiting_and_stops_worker(self):
+        events = []
+        guest = object.__new__(mixed.JointTrial)
+        guest.api, guest.total, guest.mb = 25, 1000, 460
+        guest.available = lambda: 700
+        guest.guard = lambda: None
+        guest.check_state = lambda off: events.append(("state", off))
+        guest.start_worker = lambda **kw: events.append("load")
+        guest.diagnose = lambda choice: (("home",), True)
+        guest.protections = ()
+        guest.read = lambda *args: events.append(args[1])
+        guest.await_exit = lambda _: events.append("exited")
+        def take(tasks, name):
+            if name == "disabled":
+                raise ValueError("measurement interrupted")
+            return {"apps": {"files": dict(phase(), cold_ms=[500]*5, screen_ms=[350]*5)},
+                    "switches": {"files": dict(phase(), switch_ms=[170]*5)}}
+        guest.measure = take
+
+        def cli(key, *args):
+            events.append(key)
+            if key == "cleanup-plan":
+                self.assertIn("--trial", args)
+                return dict(action="disable-user", previous_state="default", plan_id="a")
+            if key == "cleanup":
+                self.assertEqual(args[-2:], ("--confirm", "a"))
+                return dict(status="disabled", receipt="r")
+            if key == "rollback":
+                self.assertEqual(args, ("choice", "r"))
+                return dict(status="restored", restored_state="default")
+            if key != "trial-record":
+                raise AssertionError(key)
+
+        guest.host = SimpleNamespace(cli=cli)
+        with self.assertRaisesRegex(ValueError, "measurement interrupted"):
+            guest.cycle("choice", ["files"], Path("local"), 1)
+        self.assertLess(events.index("cleanup"), events.index("rollback"))
+        self.assertLess(events.index("rollback"), events.index("force-stop"))
+        self.assertEqual(events[-1], ("state", False))

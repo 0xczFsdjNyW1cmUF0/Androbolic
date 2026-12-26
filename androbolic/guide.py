@@ -36,6 +36,14 @@ def _manual(adb, target, args, result):
     return result
 
 
+def _estimated_low(scan):
+    rows = scan["resource_snapshots"]
+    return (scan["api_level"] in (24, 25) and len(rows) == 2
+            and rows[0]["total_kib"] == rows[1]["total_kib"]
+            and all(item.get("free_plus_file_kib") and 5 * item["free_plus_file_kib"] <= item["total_kib"]
+                    for item in rows))
+
+
 def _options(scan, symptom):
     if symptom in ("heat", "storage", "streaming") or scan["system"]["defer"]:
         return []
@@ -44,12 +52,23 @@ def _options(scan, symptom):
         command = finding["next_plan"]
         if not command:
             continue
-        if symptom == "memory" and (command != "cleanup-plan" or "large_pss_under_pressure" not in finding["reasons"]):
+        if symptom in ("memory", "multitasking") and command != "cleanup-plan":
             continue
+        if symptom == "multitasking" and "sustained_cpu" not in finding["reasons"]:
+            continue
+        if symptom in ("memory", "multitasking") and "large_pss_under_pressure" not in finding["reasons"]:
+            sizes = finding["pss_kib"]
+            if (symptom != "multitasking" or not _estimated_low(scan) or len(sizes) != 2
+                    or any(v is None or v * 10 < scan["resource_snapshots"][0]["total_kib"] for v in sizes)):
+                continue
+            finding = {**finding, "reasons": [*finding["reasons"], "large_pss_low_file_headroom"]}
         keys = ("next_plan", "package", "decision", "reasons", "cpu_percent", "pss_kib", "pss_sources")
         choices.append({**{k: finding[k] for k in keys}, "rollback": "rollback", "requires_baseline": True})
     candidate = scan["system"]["system_trial"]
-    if candidate and symptom != "memory":
+    if symptom == "multitasking":
+        # Favor persistent contention, not a short spike that skews the average.
+        choices.sort(key=lambda r: (-min(r["cpu_percent"]), -min(r["pss_kib"]), r["package"]))
+    elif candidate and symptom != "memory":
         choices.append({**candidate, "reasons": ["cpu_wait_both_samples", "writable_powersave_policy"]})
     return choices
 
@@ -88,6 +107,8 @@ def _history(device, directory, folder, functions, baseline, options, result):
     if previous["device_build"] != trial.device_build(device):
         raise CheckupError("Choose trials from the selected device and build.")
     trial_series.verify_environment(device, previous["protocol"])
+    if result["symptom"] == "multitasking" and "work_ms" not in previous:
+        return "record_joint_baseline"
     history = {"decision": public["decision"], "matched_variant": None, "task": public["task"],
                "mode": public["mode"], "threshold": public["threshold"], "cycles": len(public["timeline"])}
     result["history"] = history
@@ -110,7 +131,7 @@ def _history(device, directory, folder, functions, baseline, options, result):
         if observation.drift([*intervals, baseline["interval"]]):
             return "review_conditions"
     if trial_history.reference_drift(public["timeline"], baseline["protocol"]["timing_error_ms"],
-                                     fresh=trial.stats(baseline)):
+                                     fresh=baseline):
         return "reference_drift"
     for choice in options:
         plan = _prepare(device, choice, result["keep_packages"], functions, cleanup.digest(baseline))
@@ -140,12 +161,17 @@ def _measure(device, directory, args, result):
     baseline = trial.baseline_for(device, args.trial, starting_in=directory) if args.trial else None
     functions = sorted({*advice["keep_functions"], *args.keep_function, *(baseline["checks"] if baseline else ())})
     result.update(keep_functions=functions, device_type=advice["device_type"], purpose=advice["purpose"])
+    if args.symptom == "multitasking":
+        result["measurement_tasks"] = ["cold", "work", "switch"]
+        if baseline and "work_ms" not in baseline:
+            return "record_joint_baseline"
     if baseline:
         if not baseline.get("protocol") or trial.compare_boot(baseline, {"boot_marker": trial.boot_marker(device)}) != "same_boot":
             raise CheckupError("Use a baseline with declared conditions from the current boot.")
         if any(baseline["checks"].get(name) != "works" for name in functions):
             return "check_required_functions"
-    scan = resource_scan.scan(device, directory, args.keep_package, functions, args.unused_package, system=True)
+    scan = resource_scan.scan(device, directory, args.keep_package, functions, args.unused_package, system=True,
+                              legacy_estimate=args.symptom == "multitasking" and device.api in (24, 25))
     # A transport can disappear between the scan and the package-specific recovery reads.
     batch.listed_target(device.adb, (device.serial, device.transport))
     total = scan["resource_snapshots"][0]["total_kib"]
@@ -156,6 +182,12 @@ def _measure(device, directory, args, result):
                   workload=reuse.plan({"api_level": device.api}, args.purpose, args.device_type, observations)["workload"],
                   scan_status=scan["status"], observed_apps=len(scan["findings"]),
                   incomplete_memory_apps=scan["incomplete_memory_apps"])
+    if args.symptom == "multitasking":
+        pattern = scan["system"]["patterns"]["memory"]
+        result["memory_signal"] = {"both": "observed", "unknown": "unavailable",
+                                   "one": "transient", "neither": "not_observed"}[pattern]
+        if _estimated_low(scan):
+            result["memory_signal"] = "estimated_low"
     if scan["system"]["defer"] or args.symptom == "heat":
         return "repeat_when_stable"
     if baseline and not _compatible(baseline, result):
@@ -168,6 +200,8 @@ def _measure(device, directory, args, result):
     if args.history:
         return _history(device, directory, args.history, functions, baseline, options, result)
     if not options:
+        if args.symptom == "multitasking":
+            return "review_joint_pressure"
         return "review_memory" if args.symptom == "memory" else "review_observations"
     choice = options[0]
     plan = None

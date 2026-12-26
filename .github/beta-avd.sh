@@ -70,6 +70,7 @@ if [[ "$ACCEPTANCE_MODE" == pressure ]]; then
   [[ "$ANDROID_API" == 25 || "$ANDROID_API" == 34 ]]
   ram=1536
   if [[ "$ANDROID_API" == 34 ]]; then ram=2048; fi
+  if [[ "${MULTITASK_TRIAL:-no}" == yes && "$ANDROID_API" == 25 ]]; then ram=1024; fi
   cores=1
   # The separate memory-only rehearsal has no CPU competitor. Give the
   # Android 14 system services another core during boot and throughout both cycles.
@@ -125,8 +126,9 @@ if [[ "${OPEN_ADB_TRIAL:-no}" == yes ]]; then verify_open_server; fi
 
 if [[ "$ACCEPTANCE_MODE" == pressure ]]; then
   [[ "$avd" == androbolic-pressure-ci ]]
-  if [[ "${RC_TRIAL:-no}" == yes ]]; then
-    [[ "${GITHUB_ACTIONS:-}" == true && "$ANDROID_API" == 34 ]]
+  if [[ "${RC_TRIAL:-no}" == yes || "${MULTITASK_TRIAL:-no}" == yes ]]; then
+    [[ "${GITHUB_ACTIONS:-}" == true ]]
+    if [[ "${RC_TRIAL:-no}" == yes ]]; then [[ "$ANDROID_API" == 34 ]]; fi
     adb devices -l | PYTHONPATH=.github python3 -B -c 'import sys, rc_avd; rc_avd.single_transport(sys.stdin.read())'
   fi
   [[ "$(adb -s "$serial" shell -n getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]

@@ -47,7 +47,7 @@ def _supports_current(history, latest, scopes, device, before, after, report):
     winner = history["preferred_variant"]
     if winner is None:
         return False
-    timing = report["timing"]
+    current_timings = trial_history.timings(report)
     # A phone may have been unplugged between two otherwise stable sessions.
     # Reuse the same context checks as the offline comparison without changing its output.
     current = {**report, "issues": []}
@@ -63,13 +63,15 @@ def _supports_current(history, latest, scopes, device, before, after, report):
     rules = before["protocol"]
     margin = 2 * rules["timing_error_ms"]
     for row in history["timeline"]:
-        for phase in ("before", "restored"):
-            old, new = row["timing"][phase], timing["before"]
-            if (old["min_ms"] > new["max_ms"] + margin or new["min_ms"] > old["max_ms"] + margin
-                    or trial_series.gain_issues(old["min_ms"], timing["after"]["max_ms"], rules)[1]):
+        prior = trial_history.timings(row)
+        for key, timing in current_timings.items():
+            for phase in ("before", "restored"):
+                old, new = prior[key][phase], timing["before"]
+                if (old["min_ms"] > new["max_ms"] + margin or new["min_ms"] > old["max_ms"] + margin
+                        or trial_series.gain_issues(old["min_ms"], timing["after"]["max_ms"], rules)[1]):
+                    return False
+            if row["variant"] != winner and prior[key]["after"]["min_ms"] <= timing["after"]["max_ms"] + margin:
                 return False
-        if row["variant"] != winner and row["timing"]["after"]["min_ms"] <= timing["after"]["max_ms"] + margin:
-            return False
     return True
 
 
@@ -85,7 +87,7 @@ def review(device, directory, before, after, folder, *, profile_checks=()):
                "active_state_verified": True, "supporting_cycles": 0, "history_authenticated": False,
                "timing": report["timing"], "functional_checks": report["functional_checks"],
                "threshold": report["threshold"], "criterion": report["criterion"], "keep_receipt": True}
-    for key in ("system", "intervals", "resource_snapshots"):
+    for key in ("activities", "system", "intervals", "resource_snapshots"):
         if key in report:
             outcome[key] = report[key]
     if report["next_step"] == "measure_after_rollback":

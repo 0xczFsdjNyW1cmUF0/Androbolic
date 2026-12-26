@@ -15,16 +15,18 @@ public final class Pressure extends Activity {
         String run = getIntent().getStringExtra("run");
         int mb = getIntent().getIntExtra("mb", -1);
         boolean cpu = getIntent().getBooleanExtra("cpu", false);
+        boolean stream = getIntent().getBooleanExtra("stream", false);
         if ((Build.HARDWARE.startsWith("ranchu") || Build.HARDWARE.startsWith("goldfish"))
                 && run != null && run.matches("[0-9a-f]{32}") && mb >= 0
-                && mb <= (!cpu && Build.VERSION.SDK_INT == 34 ? 1024 : 768)) {
+                && (!stream || cpu && mb >= 64 && (Build.VERSION.SDK_INT == 25 || Build.VERSION.SDK_INT == 34))
+                && mb <= ((!cpu || stream) && Build.VERSION.SDK_INT == 34 ? 1024 : 768)) {
             if (Build.VERSION.SDK_INT == 34 && getIntent().getBooleanExtra("note_op", false)) {
                 // Establish an explicit history entry for this package only, without setting a mode.
                 getSystemService(AppOpsManager.class).noteOpNoThrow("android:run_any_in_background",
                         android.os.Process.myUid(), getPackageName(), null, "Disposable AVD rehearsal");
             }
             startService(new Intent(this, Load.class).putExtra("run", run)
-                    .putExtra("mb", mb).putExtra("cpu", cpu));
+                    .putExtra("mb", mb).putExtra("cpu", cpu).putExtra("stream", stream));
         }
         finish();
     }
@@ -54,10 +56,48 @@ public final class Pressure extends Activity {
             return START_NOT_STICKY;
         }
 
+        // Each thread walks a disjoint stripe of the allocation. A reported round means
+        // every byte has been read again, including a potentially shorter last chunk.
+        private final class Reader extends Thread {
+            private final int lane;
+            private final long deadline;
+            private volatile long rounds;
+
+            Reader(int lane, long deadline) {
+                this.lane = lane;
+                this.deadline = deadline;
+            }
+
+            @Override public void run() {
+                byte[] block = new byte[65536];
+                CRC32 crc = new CRC32();
+                try {
+                    while (active && SystemClock.elapsedRealtime() < deadline) {
+                        for (int i = lane; i < chunks.size(); i += 4) {
+                            MemoryFile pages = chunks.get(i);
+                            for (int offset = 0; offset < pages.length(); offset += block.length) {
+                                if (!active || SystemClock.elapsedRealtime() >= deadline) return;
+                                if (pages.readBytes(block, offset, 0, block.length) != block.length)
+                                    throw new IOException("Incomplete read");
+                                crc.update(block);
+                            }
+                        }
+                        check = crc.getValue();
+                        ++rounds;
+                    }
+                } catch (IOException e) {
+                    active = false;
+                    Log.e("LabLoad", "Read failed");
+                }
+            }
+        }
+
         private void runLoad(Intent intent) {
             String run = intent.getStringExtra("run");
             int mb = intent.getIntExtra("mb", 0);
             long deadline = SystemClock.elapsedRealtime() + 600000;
+            boolean stream = intent.getBooleanExtra("stream", false);
+            Reader[] readers = new Reader[stream ? 4 : 0];
             try {
                 byte[] block = new byte[65536];
                 Random random = new Random(45);
@@ -70,7 +110,13 @@ public final class Pressure extends Activity {
                         pages.writeBytes(block, 0, i * block.length, block.length);
                     }
                 }
-                if (intent.getBooleanExtra("cpu", false)) {
+                if (stream) {
+                    if (!active || chunks.size() < readers.length) return;
+                    for (int i = 0; i < readers.length; ++i) {
+                        readers[i] = new Reader(i, deadline);
+                        readers[i].start();
+                    }
+                } else if (intent.getBooleanExtra("cpu", false)) {
                     for (int i = 0; i < 4; ++i) new Thread(() -> {
                         CRC32 crc = new CRC32();
                         while (active && SystemClock.elapsedRealtime() < deadline) {
@@ -80,15 +126,33 @@ public final class Pressure extends Activity {
                     }).start();
                 }
                 while (active && SystemClock.elapsedRealtime() < deadline) {
-                    Log.i("LabLoad", run + " " + android.os.Process.myPid() + " " + mb + " "
-                            + SystemClock.elapsedRealtime() + " " + android.os.Process.getElapsedCpuTime());
+                    StringBuilder progress = new StringBuilder();
+                    boolean ready = true;
+                    for (Reader reader : readers) {
+                        long rounds = reader.rounds;
+                        if (rounds == 0) ready = false;
+                        progress.append(' ').append(rounds);
+                    }
+                    if (ready) {
+                        Log.i("LabLoad", run + " " + android.os.Process.myPid() + " " + mb + " "
+                                + SystemClock.elapsedRealtime() + " " + android.os.Process.getElapsedCpuTime()
+                                + (stream ? " stream" + progress : ""));
+                    }
                     SystemClock.sleep(750);
                 }
             } catch (IOException e) {
                 Log.e("LabLoad", "Allocation failed");
             } finally {
                 active = false;
+                boolean interrupted = false;
+                for (Reader reader : readers) {
+                    while (reader != null && reader.isAlive()) {
+                        try { reader.join(); }
+                        catch (InterruptedException e) { interrupted = true; }
+                    }
+                }
                 for (MemoryFile pages : chunks) pages.close();
+                if (interrupted) Thread.currentThread().interrupt();
                 stopSelf();
             }
         }
