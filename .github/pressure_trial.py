@@ -479,6 +479,19 @@ class Trial:
         verify_screens(ids, pair, self.screens.setdefault(task, pair))
         return times
 
+    def _nougat_seed(self, package, component, initial):
+        # am -W may omit TotalTime on Nougat. No timing is used for preparation.
+        # Launch exactly once, then require a fresh PID, resumed task and focused window.
+        result = self.host.shell("am", "start", "--user", "0", "-S", *initial)
+        lines = result.stdout.strip().splitlines()
+        if (result.returncode or result.stderr.strip() or len(lines) != 2 or lines[0] != "Stopping: " + package
+                or not lines[1].startswith("Starting: Intent {") or not lines[1].endswith(" }")):
+            raise ValueError("unverified task preparation")
+        targets = re.findall(r"\bcmp=([\w.]+)/([\w.$]+)", lines[1])
+        if (len(targets) != 1 or targets[0][0] != package
+                or canonical(package, targets[0][1]) != canonical(package, component)):
+            raise ValueError("unexpected task seed")
+
     def _switch(self, task, seed, *, recreated=False, setup=False):
         package, initial, _ = self.tasks[task]
         if task == "settings":
@@ -487,34 +500,39 @@ class Trial:
         args = ("-S",) if seed else ("--activity-reorder-to-front",)
         self.guard()
         previous = self.pid(package) if seed else None
-        output = self.read("am", "start", "-W", "--user", "0", *args, *initial)
-        if seed:
-            _, launched = measurement(output, package, setup=setup)
-            if canonical(package, launched) != canonical(package, component):
-                raise ValueError("unexpected task seed")
-            duration = None
+        untimed = seed and setup and self.api == 25
+        duration = None
+        if untimed:
+            self._nougat_seed(package, component, initial)
         else:
-            duration = switch_wait(output, package, component, recreated=recreated)
-        identity = self.visible(package, component)
+            output = self.read("am", "start", "-W", "--user", "0", *args, *initial)
+            if seed:
+                _, launched = measurement(output, package, setup=setup)
+                if canonical(package, launched) != canonical(package, component):
+                    raise ValueError("unexpected task seed")
+            else:
+                duration = switch_wait(output, package, component, recreated=recreated)
+        identity = self.visible(package, component, preparing=untimed)
         if identity[0] == previous:
             raise ValueError("unverified task seed retained the old process")
         return identity, duration
 
-    def visible(self, package, component):
+    def visible(self, package, component, *, preparing=False):
         time.sleep(.45)
-        for attempt in range(5):
+        attempts = 30 if preparing else 5
+        for attempt in range(attempts):
             try:
                 activities = self.read("dumpsys", "activity", "activities")
                 token, number = resumed(activities, package, component, identity=True)
                 windows = (self.read("dumpsys", "window", "displays") if self.api == 34
                            else self.read("dumpsys", "window"))
-                if (self.api != 25 or re.search(r"^[ \t]*mCurrentFocus\b", windows, re.M)
+                if (preparing or self.api != 25 or re.search(r"^[ \t]*mCurrentFocus\b", windows, re.M)
                         or "DUMP TIMEOUT" in windows or "Permission Denial" in windows
                         or "ANR time:" in windows):
                     focus(windows, package, component)
                 break
             except ValueError:
-                if attempt == 4:
+                if attempt + 1 == attempts:
                     raise
                 time.sleep(.3)
         pid = self.pid(package)

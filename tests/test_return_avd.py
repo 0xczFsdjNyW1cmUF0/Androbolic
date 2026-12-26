@@ -65,7 +65,10 @@ class ReturnAvdTests(unittest.TestCase):
                     removed.append(ids.pop(FILES))
                     return ""
                 if args[:2] == ("am", "start"):
-                    self.assertEqual(args[2:5], ("-W", "--user", "0"))
+                    if api == 25 and "-S" in args:
+                        self.assertEqual(args[2:5], ("--user", "0", "-S"))
+                    else:
+                        self.assertEqual(args[2:5], ("-W", "--user", "0"))
                     settings = "-n" in args and args[-1] == SETTINGS + "/.Settings"
                     package = SETTINGS if settings or args[-1] == SETTINGS else FILES
                     seed = "-S" in args
@@ -79,6 +82,8 @@ class ReturnAvdTests(unittest.TestCase):
                     active = package + "/" + screen
                     if seed:
                         ids[package] = str(int(ids.get(package, "100" if settings else "200"))+1)
+                        if api == 25:
+                            return f"Stopping: {package}\nStarting: Intent {{ cmp={active} }}"
                     state = ("WARM" if seed and settings or not (seed or switch) else
                              "COLD" if seed or package not in ids else "HOT")
                     if package not in ids:
@@ -97,12 +102,53 @@ class ReturnAvdTests(unittest.TestCase):
                 return "mCurrentFocus=Window{f1 u0 " + active + "}"
 
             guest.read = read
+            guest.host = SimpleNamespace(shell=lambda *args: SimpleNamespace(
+                stdout=read(*args), stderr="", returncode=0))
             for forced in (False, True):
                 pair = guest.visit(forced)
                 self.assertEqual((pair["return_ms"], pair["work_ms"], pair["settings_ms"], pair["display_ms"]),
                                  (154, 123, 154, 123))
             self.assertEqual(len(removed), 1)
             self.assertNotEqual(ids[FILES], removed[0])
+
+    def test_nougat_seed_waits_for_the_window_once_without_a_startup_timing(self):
+        guest = self.guest
+        guest.api, guest.tasks = 25, lab.tasks_for("package:" + FILES, 25)
+        seed = f"Stopping: {FILES}\nStarting: Intent {{ act=android.intent.action.MAIN cmp={FILES}/.FilesActivity }}"
+        commands = []
+        visible = f"mResumedActivity: ActivityRecord{{1f u0 {FILES}/.FilesActivity t32}}"
+        window = f"mCurrentFocus=Window{{f1 u0 {FILES}/.FilesActivity}}"
+
+        def start(*args):
+            commands.append(args)
+            return SimpleNamespace(stdout=seed, stderr="", returncode=0)
+
+        guest.host = SimpleNamespace(shell=start)
+        with patch.object(guest, "pid", side_effect=["44", "88"]), patch.object(
+                guest, "read", side_effect=[""]*6 + [visible, "", visible, window]):
+            self.assertEqual(lab.Trial._switch(guest, "files", True, setup=True), (PREVIOUS, None))
+        self.assertEqual(commands, [("am", "start", "--user", "0", "-S", *guest.tasks["files"][1])])
+        for bad in (seed.replace("Stopping:", "Unknown:"), seed + "\nError: not started",
+                    seed.replace(".FilesActivity", ".Other"), seed + "\n" + seed):
+            with patch.object(guest.host, "shell", return_value=SimpleNamespace(
+                    stdout=bad, stderr="", returncode=0)), patch.object(
+                        guest, "visible", return_value=("77", "cc", "123")) as check, self.assertRaises(ValueError):
+                lab.Trial._switch(guest, "files", True, setup=True)
+            check.assert_not_called()
+        with patch.object(guest, "visible", return_value=PREVIOUS), self.assertRaisesRegex(ValueError, "old process"):
+            lab.Trial._switch(guest, "files", True, setup=True)
+        with patch.object(guest, "read", return_value=""), self.assertRaises(ValueError):
+            lab.Trial._switch(guest, "files", True, setup=True)
+        self.assertEqual(len(commands), 3)  # Only poll the foreground. Never retry a launch.
+
+    def test_missing_nougat_work_time_still_stops_the_trial(self):
+        guest = self.guest
+        guest.api, guest.tasks = 25, lab.tasks_for("package:" + FILES, 25)
+        guest.read = lambda *args: f"Status: ok\nActivity: {FILES}/.Picker\nWaitTime: 306\nComplete"
+        with self.assertRaisesRegex(ValueError, "TotalTime"):
+            guest.first_action("files", PREVIOUS)
+        with self.assertRaisesRegex(ValueError, "TotalTime"):
+            lab.Trial._switch(guest, "files", True)
 
     def test_api34_preflight_never_repeats_a_failed_background_removal(self):
         guest = self.guest
