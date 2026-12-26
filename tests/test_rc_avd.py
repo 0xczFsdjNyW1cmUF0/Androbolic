@@ -1,5 +1,5 @@
 """Guardrails for the optional, single-guest release rehearsal."""
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -169,6 +169,86 @@ class ReleaseEmulatorTests(unittest.TestCase):
         self.assertEqual(events, [(701, False), "stop", (size, False), "stop"])
         self.assertTrue(875 <= size <= 965)
 
+    def test_api34_reclaim_trace_keeps_a_safe_load_even_when_cache_use_varies(self):
+        # Actual MiB readings from the two-vCPU API 34 guest, including an early spike.
+        observed = iter([1072, 519, 491, 510, 1308, 363, 465, 456, 1434, 538, 476, 470, 1431])
+        sizes = []
+        guest = SimpleNamespace(total=2475, available=lambda: next(observed),
+                                heartbeat=lambda: None, start_worker=lambda cpu: sizes.append(guest.mb))
+        with patch.object(rc, "stop_worker"), patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
+            size = rc.calibrate(guest)
+        self.assertEqual(size, 941)
+        self.assertEqual(sizes, [777, 941])
+        self.assertLessEqual(max(sizes), 990)
+        self.assertFalse(rc.comparable(dict(available_mib=[538, 476, 470, 475, 490], cpu_percent=0),
+                                       guest.total, loaded=True))
+
+    def test_absent_evidence_cannot_be_passed_off_as_a_recommendation(self):
+        empty = dict(findings=[], live_writes=False, speedup_measured=False)
+        guest = SimpleNamespace(total=2475, heartbeat=lambda: None, scan_result=lambda *args: empty)
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(rc.scan_memory(guest, "selected", unused=True))
+        for field in ("live_writes", "speedup_measured"):
+            guest.scan_result = lambda *args: {**empty, field: True}
+            with self.assertRaises(ValueError):
+                rc.scan_memory(guest, "selected", unused=False)
+        wrong = dict(package=rc.PACKAGE, next_plan="cleanup-plan", reasons=["sustained_cpu"])
+        guest.scan_result = lambda *args: dict(empty, findings=[wrong], resource_snapshots=[])
+        with self.assertRaises(ValueError):
+            rc.scan_memory(guest, "selected", unused=False)
+
+    def test_full_rehearsal_keeps_rollback_independent_of_missing_memory_evidence(self):
+        for evidence in ([True, True, True], [False, True, True], [True, False, True], [True, True, False]):
+            with self.subTest(evidence=evidence):
+                self._rehearse(evidence)
+
+    def _rehearse(self, evidence):
+        from test_cleanup import Android, cli
+        device = Android()
+        device.api = "34"
+        guest = object.__new__(rc.Rehearsal)
+        guest.api, guest.total, guest.source = 34, 2475, "mem_available"
+        guest.guard = lambda: None
+        guest.available = lambda: 1410
+        guest.pid = lambda package: None
+        guest.start_worker = lambda cpu: self.assertFalse(cpu)
+        guest.check_state = lambda disabled: self.assertEqual(device.state == 3, disabled)
+        guest.scan = lambda *args: None
+
+        def adb(*args, **kwargs):
+            if args[-2:] == ("cat", "/proc/meminfo"):
+                return "MemTotal: 2534400 kB\nMemAvailable: %d kB" % (1400000 if device.state == 3 else 400000)
+            return device.adb(*args, **kwargs)
+
+        def phase(tasks, name, loaded):
+            self.assertEqual(device.state == 3, not loaded)
+            base = (1000 if loaded else 600) + len(device.writes)
+            return {"files": dict(cold_ms=list(range(base, base + 5)), cpu_percent=0,
+                                  available_mib=[390 if loaded else 1400] * 5)}
+        guest.phase = phase
+
+        def reboot(guest):
+            device.boot = "12345678-0000-0000-0000-000000000022"
+            device.transport = "9"
+            return guest.host.cli("discover", "--wait", "0")["devices"][0]["id"]
+
+        output = io.StringIO()
+        with TemporaryDirectory() as folder, redirect_stdout(output):
+            lab = Path(folder)
+            guest.host = SimpleNamespace(cli=lambda *args: cli(adb, lab, *args), package_state=lambda: device.state)
+            choice = guest.host.cli("discover", "--wait", "0")["devices"][0]["id"]
+            outcome = nullcontext() if all(evidence) else self.assertRaisesRegex(ValueError, "memory evidence")
+            with patch("test_cleanup.PACKAGE", rc.PACKAGE), patch.object(rc, "ready_tasks", return_value=["files"]), \
+                    patch.object(rc, "stop_worker"), patch.object(rc, "calibrate", return_value=950), \
+                    patch.object(rc, "scan_memory", side_effect=evidence), patch.object(rc, "restart", reboot), \
+                    patch.dict(rc.os.environ, RC_MEMORY_ONLY="yes"), outcome:
+                rc.run(guest, choice, lab)
+        self.assertEqual(device.writes, ["disable-user", "default-state"] * 2)
+        self.assertEqual(device.state, 0)
+        self.assertIn("RC_SERIES", output.getvalue())
+        self.assertIn("different_boot", output.getvalue())
+        self.assertNotIn("receipt", output.getvalue())
+
     def test_calibration_stops_the_worker_and_never_uses_an_unverified_load(self):
         guest = SimpleNamespace(total=2475, available=lambda: 1200, heartbeat=lambda: None,
                                 start_worker=lambda cpu: None)
@@ -187,6 +267,10 @@ class ReleaseEmulatorTests(unittest.TestCase):
 
     def test_measured_memory_uses_the_actual_phase_readings(self):
         for loaded, readings, expected in [(True, [320, 340, 311, 358, 361], True),
+                                           (True, [495] * 5, False),  # rounded MiB straddle 20%
+                                           (False, [495] * 5, False),
+                                           (True, [494] * 5, True),
+                                           (False, [496] * 5, True),
                                            (True, [520, 530, 560, 555, 570], False),
                                            (False, [1200] * 5, True), (False, [300] * 5, False)]:
             row = dict(available_mib=readings, cpu_percent=0.1)

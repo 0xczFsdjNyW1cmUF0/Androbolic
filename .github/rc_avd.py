@@ -102,6 +102,7 @@ def calibrate(guest):
     """Measure reclaimed page cache before fixing one allocation for both cycles."""
     total = guest.total
     size = memory_load(total, guest.available() - 48)
+    candidate = None
     for _ in range(3):
         guest.mb = size
         readings = []
@@ -121,22 +122,32 @@ def calibrate(guest):
             time.sleep(1)
             idle = guest.available()
         print("RC_CALIBRATION", size, readings, idle)
-        if (min(readings) >= total // 10 and max(readings) * 100 <= total * 18
+        # Select a tested allocation, not a pressure verdict. The scanner uses its
+        # own two snapshots and each timing phase checks all five observations.
+        middle = sorted(readings)[1]
+        if (min(readings) >= total // 10 and idle - middle >= total // 10
                 and idle - size >= max(200, total // 10)):
-            return size
+            candidate = size
+            if (max(readings) + 1) * 5 <= total:
+                return size
         # Aim for 14%, leaving margin to either side. Never add pages to a live worker.
-        target = size + sorted(readings)[1] - total * 14 // 100
+        target = size + middle - total * 14 // 100
         updated = min(target, memory_load(total, idle - 48))
         if updated == size or updated * 10 < total:
             break
         size = updated
-    raise ValueError("could not calibrate sustained memory pressure within the fixture budget")
+    if candidate is None:
+        raise ValueError("no verified memory load within the fixture budget")
+    return candidate
 
 
 def comparable(row, total, *, loaded):
     values = row["available_mib"]
+    # Both readings were rounded down to MiB. Never confirm a phase if its
+    # real KiB value could lie on the other side of the pressure threshold.
     return (len(values) == 5 and 0 <= row["cpu_percent"] < 10
-            and all(0 < value <= total and (5 * value <= total) == loaded for value in values))
+            and all(0 < value <= total and (5 * (value + 1) <= total if loaded else 5 * value > total)
+                    for value in values))
 
 
 def require_headroom(guest):
@@ -169,10 +180,15 @@ def scan_memory(guest, choice, unused):
     for attempt in range(2):
         result = guest.scan_result(choice, "memory-unused" if unused else "memory-review", *flags)
         guest.heartbeat()
+        if result["live_writes"] is not False or result["speedup_measured"] is not False:
+            raise ValueError("unexpected claim or write in read-only scan")
         if memory_evidence(result, guest.total, unused=unused):
-            return
-        if attempt or any(r["package"] == PACKAGE for r in result["findings"]):
+            return True
+        if any(r["package"] == PACKAGE for r in result["findings"]):
             raise ValueError("memory-only pressure or review policy not verified")
+        if attempt:
+            print("RC memory evidence inconclusive. No fixture recommendation verified.")
+            return False
         print("RC memory preflight had no sustained finding. Resampling once before any change.")
 
 
@@ -319,10 +335,13 @@ def cycle(guest, choice, task, lab, number):
     require_headroom(guest)
     try:
         guest.start_worker(cpu=False)
+        review_ok = True
         if number == 1:
-            scan_memory(guest, choice, unused=False)
+            review_ok = scan_memory(guest, choice, unused=False)
             guest.scan(choice, "required", "--keep-package", PACKAGE)
-        scan_memory(guest, choice, unused=True)
+        unused_ok = scan_memory(guest, choice, unused=True)
+        # This separate rollback test is pre-authorised for our disposable fixture
+        # only. A missing finding is never counted as a scanner recommendation.
         record("before", paths[0], "--scenario", "Cold start of " + task + " on a disposable emulator",
                "--mode", "cold", "--resources", "--min-gain-ms", "100", "--timing-error-ms", "10",
                "--conditions", f"API 34, fixed AVD, same {task} task, memory-only worker {guest.mb} MiB in references")
@@ -343,7 +362,7 @@ def cycle(guest, choice, task, lab, number):
         print("RC_SNAPSHOTS", number, comparable_phases, json.dumps(report["resource_snapshots"]))
     finally:
         stop_worker(guest)
-    return paths
+    return paths, review_ok and unused_ok
 
 
 def run(guest, choice, lab):
@@ -362,7 +381,8 @@ def run(guest, choice, lab):
         appops(guest, choice)
     guest.mb = calibrate(guest)
     print("RC_LAB", guest.api, guest.total, guest.mb, task)
-    first, second = [cycle(guest, choice, task, lab, n) for n in (1, 2)]
+    first, first_ok = cycle(guest, choice, task, lab, 1)
+    second, second_ok = cycle(guest, choice, task, lab, 2)
     result = guest.host.cli("trial-series", "--cycle", *first, "--cycle", *second)
     if (result["verdict"] not in ("inconclusive", "regression") or len(result["cycles"]) != 2
             or result["live_writes"] or result["hardware_qualified"]
@@ -376,3 +396,5 @@ def run(guest, choice, lab):
         raise ValueError("unexpected pending receipt after restart")
     if not memory_only:
         check_appop(guest, "allow", restored=True)
+    if not (first_ok and second_ok):
+        raise ValueError("incomplete memory evidence for the fixture in one or more scans")
