@@ -229,7 +229,7 @@ def capture(device, directory, phase, task, output, timings=None, *,
             "checks": record["checks"]}
 
 
-def recheck(device, directory, before, restored, checks):
+def recheck(device, directory, before, restored, checks, *, profile_checks=()):
     """Re-read restored state without repeating any action or assuming a reboot."""
     validate(before, "before")
     validate(restored, "restored")
@@ -240,10 +240,10 @@ def recheck(device, directory, before, restored, checks):
             or any(restored[k] != before[k] for k in ("device_build", "task", "mode", "collection", "scenario"))):
         raise CheckupError("The recovery measurement does not match this device and baseline.")
     return check_restore(device, directory, restored["receipt"], checks, group=restored.get("operation") == "group",
-                         before=before, restored=restored)
+                         before=before, restored=restored, profile_checks=profile_checks)
 
 
-def check_restore(device, directory, receipt, checks, *, group=False, before=None, restored=None):
+def check_restore(device, directory, receipt, checks, *, group=False, before=None, restored=None, profile_checks=()):
     """Verify the latest closed receipt. No timing data is needed after a failed trial."""
     if not re.fullmatch(r"[a-f0-9]{32}", receipt) or (group and device.user != "0"):
         raise CheckupError("Use the original receipt and the same foreground user. Groups require user 0.")
@@ -266,7 +266,7 @@ def check_restore(device, directory, receipt, checks, *, group=False, before=Non
     if (same.identity != device.identity or marker != boot_marker(same)
             or checkpoint != verified_state(same)):
         raise CheckupError("The device or restoration state changed while rechecking.")
-    functions = {"home", *required}
+    functions = {"home", *required, *profile_checks}
     if timed:
         functions.update(before["checks"], restored["checks"])
     statuses = {**dict.fromkeys(sorted(functions), "unchecked"), **answers}
@@ -444,7 +444,7 @@ def optimization_review(timing, checks):
     return "benefit_observed_in_one_trial"
 
 
-def report(before, after, *, control=None, restored=None, include_device_profile=False):
+def report(before, after, *, control=None, restored=None, include_device_profile=False, profile_checks=()):
     records = {"before": before, "after": after}
     if control is not None:
         records["control"] = control
@@ -488,16 +488,19 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     if restored is not None:
         timing["rollback_comparison"] = compare_restored_timing(
             a, timing["restored"], compare_boot(records[reference], restored))
-    names = sorted(set().union(*(record["checks"] for record in records.values())))
+    names = sorted(set(profile_checks).union(*(record["checks"] for record in records.values())))
     checks = {name: {phase: record["checks"].get(name, "unchecked") for phase, record in records.items()}
               for name in names}
-    result_after = {row["after"] for row in checks.values()}
+    # A profile review covers the full cycle, including baseline and reboot control.
+    # Keep the original post-change recommendation for reports without that request.
+    results = {value for row in checks.values() for phase, value in row.items()
+               if profile_checks or phase in ("after", "restored")}
     recommendation = "review_result"
     if "fails" in {row.get("restored") for row in checks.values()}:
         recommendation = "review_failed_functions_after_restore"
-    elif "fails" in result_after:
+    elif "fails" in results:
         recommendation = "review_failed_functions"
-    elif "unchecked" in result_after | {row.get("restored") for row in checks.values()}:
+    elif "unchecked" in results:
         recommendation = "check_required_functions"
     effects = {}
     for field in ("storage_available_kib", "ad_events"):

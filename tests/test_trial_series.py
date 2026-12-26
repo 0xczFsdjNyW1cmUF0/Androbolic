@@ -78,8 +78,8 @@ class SeriesTests(unittest.TestCase):
         record("restored", 1001 + self.number, *flags)
         return paths
 
-    def series(self, *cycles):
-        args = [item for paths in cycles for item in ("--cycle", *paths)]
+    def series(self, *cycles, profile=()):
+        args = list(profile) + [item for paths in cycles for item in ("--cycle", *paths)]
         with patch.object(start, "ensure_adb", side_effect=AssertionError("network or device")), (
             patch.object(start, "cleanup_state_dir", side_effect=AssertionError("journal"))
         ):
@@ -111,6 +111,64 @@ class SeriesTests(unittest.TestCase):
         self.assertIn("below_threshold", result["cycles"][1]["issues"])
         summary = self.command("trial-report", second[0], second[1], "--restored", second[2])
         self.assertEqual(summary["criterion"]["lower_bound_ms"], 99)
+
+    def test_profile_requires_each_function_in_every_phase_without_replacing_owner_checks(self):
+        first, second = self.cycle(control=True), self.cycle(control=True)
+        originals = [p.read_bytes() for p in first + second]
+        self.assertEqual(self.series(first, second)["verdict"], "repeated_in_records")
+        flags = ("--device-type", "tv", "--purpose", "music")
+        result = self.series(first, second, profile=flags)
+        self.assertEqual(result["verdict"], "inconclusive")
+        for row in result["cycles"]:
+            self.assertIn("checks_incomplete", row["issues"])
+            for name in ("remote-buttons", "hdmi-input", "media", "casting", "bluetooth-audio"):
+                self.assertEqual(row["functional_checks"][name],
+                                 dict.fromkeys(("before", "control", "after", "restored"), "unchecked"))
+            self.assertEqual(row["functional_checks"]["notifications"]["before"], "works")
+        report = self.command("trial-report", first[0], first[2], "--control", first[1],
+                              "--restored", first[3], *flags)
+        self.assertEqual(report["functional_checks"], result["cycles"][0]["functional_checks"])
+        self.assertEqual(report["recommendation"], "check_required_functions")
+        self.assertEqual(originals, [p.read_bytes() for p in first + second])
+
+    def test_profile_cannot_hide_a_difference_between_recorded_checks(self):
+        first, second = self.cycle(), self.cycle()
+        flags = ("--device-type", "reader")
+        path = second[1]
+        value = trial.load_record(path)
+        value["checks"]["remote-buttons"] = "fails"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            self.series(first, second, profile=flags)
+        value = trial.load_record(first[1])
+        value["checks"]["remote-buttons"] = "works"
+        first[1].write_text(json.dumps(value), encoding="utf-8")
+        self.assertEqual(self.series(first, second, profile=flags)["verdict"], "function_failed")
+
+    def test_profile_reports_missing_or_failed_controls_even_when_later_checks_pass(self):
+        before, control, after, restored = self.cycle(control=True)
+        args = ("trial-report", before, after, "--control", control, "--restored", restored)
+        profile = ("--device-type", "reader")
+        for path in after, restored:
+            data = trial.load_record(path)
+            data["checks"]["remote-buttons"] = "works"
+            path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.command(*args)["recommendation"], "review_result")
+        self.assertEqual(self.command(*args, *profile)["recommendation"], "check_required_functions")
+        data = trial.load_record(control)
+        data["checks"]["remote-buttons"] = "fails"
+        control.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.command(*args, *profile)["recommendation"], "review_failed_functions")
+
+    def test_profile_on_recheck_adds_fresh_checks_only(self):
+        before, _, restored = self.cycle()
+        writes = list(self.android.writes)
+        result = self.command("trial-recheck", self.choice, before, restored, "--device-type", "head-unit",
+                              "--check-function", "home=works", "--check-function", "notifications=works")
+        self.assertEqual(result["result"], "check_required_functions")
+        self.assertEqual(result["functional_checks"]["steering-controls"], "unchecked")
+        self.assertEqual(result["functional_checks"]["navigation"], "unchecked")
+        self.assertEqual(self.android.writes, writes)
 
     def test_failing_or_incomplete_checks_and_uncontrolled_phases_are_visible(self):
         first, second = self.cycle(), self.cycle(unchecked=True)

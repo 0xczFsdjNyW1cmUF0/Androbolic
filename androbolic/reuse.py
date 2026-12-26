@@ -43,6 +43,13 @@ def arguments(parser):
     parser.add_argument("--device-type", choices=DEVICE_CHECKS, help="owner-selected device class")
 
 
+def review_checks(*, device_type=None, purpose=None):
+    """Augment an owner review with explicitly requested functions, without probing a device."""
+    if device_type is None and purpose is None:
+        return ()
+    return tuple(plan({}, purpose, device_type)["keep_functions"])
+
+
 def _number(text, pattern, maximum):
     values = re.findall(pattern, text, re.M)
     if len(values) == 1 and int(values[0]) <= maximum:

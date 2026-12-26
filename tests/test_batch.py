@@ -36,6 +36,25 @@ class AndroidBatchTests(unittest.TestCase):
         self.assertIn("art_service", plans[34]["feature_ids"])
         self.assertIn("android_16_job_quotas", plans[36]["checks"])
 
+    def test_reuse_and_recovery_profiles_preserve_the_same_checks_across_generations(self):
+        from itertools import product
+        from androbolic import cleanup, reuse
+
+        self.assertFalse(reuse.review_checks())
+        matrix = self.module().load_matrix()
+        for device_type, purpose in product(reuse.DEVICE_CHECKS, reuse.WORKLOADS):
+            expected = {"home", *reuse.DEVICE_CHECKS[device_type], *reuse.WORKLOADS[purpose][0]}
+            self.assertLessEqual(expected, set(cleanup.OWNER_FUNCTIONS))
+            self.assertEqual(set(reuse.review_checks(device_type=device_type, purpose=purpose)), expected)
+            for api in matrix:
+                with self.subTest(api=api, device_type=device_type, purpose=purpose):
+                    plan = reuse.plan({"api_level": api}, purpose, device_type)
+                    self.assertEqual(set(plan["keep_functions"]), expected)
+                    self.assertFalse(plan["live_writes"] or plan["speedup_measured"])
+                    actions = {r["action"] for r in plan["recommendations"]}
+                    self.assertEqual("cleanup-plan" in actions, 24 <= api <= 36)
+                    self.assertEqual("manual_review" in actions, not 24 <= api <= 36)
+
     def test_real_writes_are_unavailable_even_with_asserted_capabilities(self):
         tool = self.module()
         check = {"verified_profile": True, "known_roles": True, "transactional_rollback": True}

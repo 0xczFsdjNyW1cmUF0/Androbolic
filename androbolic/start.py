@@ -615,6 +615,8 @@ def main():
     report.add_argument("--restored", type=Path, help="optional measurement after rollback")
     report.add_argument("--include-device-profile", action="store_true",
                         help="include the recorded model, Android API and build in the report")
+    for review in (report, series, recheck, verify):
+        reuse.arguments(review)
     commands.add_parser("demo", help="show a synthetic cleanup, functional failure and rollback without ADB")
     for action in ("plan", "run", "status", "rollback"):
         avd = commands.add_parser("avd-" + action, help="legacy launch experiment on a disposable emulator")
@@ -635,6 +637,8 @@ def main():
     ):
         parser.error(f"Use a positive --minimum-mib and --limit between 1 and {MAX_LIMIT}.")
     try:
+        if args.command in ("trial-report", "trial-series", "trial-recheck", "rollback-check"):
+            profile_checks = reuse.review_checks(device_type=args.device_type, purpose=args.purpose)
         if args.command == "demo":
             print(json.dumps(trial.demo(), indent=2))
             return
@@ -646,14 +650,14 @@ def main():
         if args.command == "trial-series":
             from . import trial_series
 
-            print(json.dumps(trial_series.report(args.cycle), indent=2))
+            print(json.dumps(trial_series.report(args.cycle, profile_checks=profile_checks), indent=2))
             return
         if args.command == "trial-report":
             print(json.dumps(trial.report(
                 trial.load_record(args.before), trial.load_record(args.after),
                 control=trial.load_record(args.control) if args.control else None,
                 restored=trial.load_record(args.restored) if args.restored else None,
-                include_device_profile=args.include_device_profile,
+                include_device_profile=args.include_device_profile, profile_checks=profile_checks,
             ), indent=2))
             return
         if args.command == "setup-adb":
@@ -814,10 +818,12 @@ def main():
             elif args.command == "archive-receipt":
                 result = cleanup.archive_receipt(device, directory, args.receipt)
             elif args.command == "rollback-check":
-                result = trial.check_restore(device, directory, args.receipt, args.check_function, group=args.group)
+                result = trial.check_restore(device, directory, args.receipt, args.check_function, group=args.group,
+                                             profile_checks=profile_checks)
             elif args.command == "trial-recheck":
                 result = trial.recheck(device, directory, trial.load_record(args.before),
-                                       trial.load_record(args.restored), args.check_function)
+                                       trial.load_record(args.restored), args.check_function,
+                                       profile_checks=profile_checks)
             elif args.command == "trial-record":
                 baseline = trial.baseline_for(device, args.baseline) if args.baseline else None
                 result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,

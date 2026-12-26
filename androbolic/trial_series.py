@@ -106,7 +106,7 @@ def criterion(records, timing, checks):
     return {"lower_bound_ms": lower, "issues": issues}
 
 
-def report(cycles):
+def report(cycles, *, profile_checks=()):
     from . import trial
 
     if not 2 <= len(cycles) <= 30:
@@ -116,19 +116,23 @@ def report(cycles):
     for paths in cycles:
         if len(paths) not in (3, 4):
             raise CheckupError("Each --cycle needs BEFORE [CONTROL] AFTER RESTORED in recording order.")
-        before, *controls, after, restored = [trial.load_record(path) for path in paths]
-        summary = trial.report(before, after, control=controls[0] if controls else None, restored=restored)
+        records = [trial.load_record(path) for path in paths]
+        before, *controls, after, restored = records
+        summary = trial.report(before, after, control=controls[0] if controls else None, restored=restored,
+                               profile_checks=profile_checks)
         if before["synthetic"] or "protocol" not in before:
             raise CheckupError("Use measured trials with thresholds and conditions declared before the change.")
+        # A requested review profile can add unanswered checks, never mask differences in the original records.
+        recorded_checks = set().union(*(record["checks"] for record in records))
         key = (before["device_build"], before["task"], before["mode"], before["collection"], before["scenario"],
                before["protocol"], "resource_snapshot" in before, bool(controls), after["change_scope"],
-               after.get("operation"), sorted(summary["functional_checks"]))
+               after.get("operation"), recorded_checks)
         if not rows:
             expected = key
             rules = before["protocol"]
         elif key != expected:
             raise CheckupError("Trials must match the device, task, method, change, conditions and checks.")
-        readings = tuple(tuple(item["samples_ms"]) for item in [before, *controls, after, restored])
+        readings = tuple(tuple(item["samples_ms"]) for item in records)
         if after["receipt"] in receipts or readings in samples or before["recorded_at_ns"] <= previous_end:
             raise CheckupError("Use independent, non-overlapping trials in chronological order.")
         receipts.add(after["receipt"])

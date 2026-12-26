@@ -82,6 +82,20 @@ class ReceiptCheckTests(unittest.TestCase):
         self.assertTrue(self.command("rollback-check", self.choice, receipt)["state_verified"])
         self.assertEqual(list(self.directory.glob("*.trial.json")), [before])
 
+    def test_untimed_profile_preserves_the_original_functions_and_checks_the_workload(self):
+        receipt = self.apply()
+        self.command("rollback", self.choice, receipt)
+        writes = list(self.android.writes)
+        args = ("rollback-check", self.choice, receipt, "--device-type", "reader", "--purpose", "dashboard",
+                "--check-function", "home=works", "--check-function", "notifications=works")
+        result = self.command(*args)
+        self.assertEqual(result["result"], "check_required_functions")
+        self.assertEqual(result["functional_checks"], {"home": "works", "notifications": "works",
+                                                       "remote-buttons": "unchecked", "network": "unchecked"})
+        result = self.command(*args, "--check-function", "remote-buttons=works", "--check-function", "network=works")
+        self.assertEqual(result["result"], "state_and_checks_passed")
+        self.assertEqual(self.android.writes, writes)
+
     def test_background_mode_drift_never_gets_overwritten(self):
         self.android = BackgroundAndroid()
         self.select()
