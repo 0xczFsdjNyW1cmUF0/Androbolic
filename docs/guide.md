@@ -6,7 +6,7 @@ Start with one everyday action and a clear end point, such as opening a page unt
 
 ## Select the device and protect required functions
 
-Open the RC1 directory. Substitute `py -3` for `python3` on Windows. Use a device you own or administer and [connect it locally](setup.md). Replace `ID` with the selection from the latest list and `REQUIRED.PACKAGE` with a required app. Repeat that flag for every protected app.
+Open the Androbolic directory. Substitute `py -3` for `python3` on Windows. Use a device you own or administer and [connect it locally](setup.md). Replace `ID` with the selection from the latest list and `REQUIRED.PACKAGE` with a required app. Repeat that flag for every protected app.
 
 ~~~text
 python3 start.py --version

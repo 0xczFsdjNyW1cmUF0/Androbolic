@@ -2,7 +2,9 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
-## In development after RC1
+## 0.1.0-beta.11
+
+Beta testing continues after the internal RC1 build. The [Android 14 trials](docs/app-return-trial.ru.md) verified two rollbacks after controlled process removal. They did not establish a consistent speedup. Android 7.1 stopped before the package change.
 
 - [Combined diagnostics](docs/guide.md#launch-in-app-work-and-switching-under-low-memory) check sustained CPU use and an optional app's memory share during low memory.
 - [Three-activity measurements](docs/repeatable-trials.md#three-activities-in-one-trial) bind launch, work and switching to one reversible trial. Earlier single-activity reports remain readable separately.
@@ -10,7 +12,7 @@
 
 ## 0.1.0-rc.1
 
-Candidate for testing from the development branch. Preserve the journal, backups, previous sources and NDK for pending quarantine operations before upgrading.
+Internal test build. Preserve the journal, backups, previous sources and NDK for pending quarantine operations before upgrading.
 
 [Beta builds 7–10](docs/milestones.md) have distinct source commits and checks. RC1 covers recovery from old journals. The emulator harness measures launch, the next screen and switching between existing tasks separately.
 

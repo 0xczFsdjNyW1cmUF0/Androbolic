@@ -44,7 +44,7 @@
 
 ## Команды в терминале
 
-Архив `main` ниже относится к публичной версии. Для проверки RC1 используйте папку распакованного кандидата или ветку `codex/androbolic-rc-readiness`. Команда `py -3 start.py --version` в Windows должна показать `Androbolic 0.1.0-rc.1`. После поиска и диагностики перейдите к [подбору пробы](guide.ru.md).
+Инструкция относится к бете в `main`. В Windows команда `py -3 start.py --version` должна показать `Androbolic 0.1.0-beta.11`. После поиска и диагностики перейдите к [подбору пробы](guide.ru.md).
 
 1. [Скачайте проект в ZIP](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/archive/refs/heads/main.zip) и распакуйте архив или клонируйте репозиторий через Git.
 2. Откройте терминал в распакованной папке `Androbolic-main` или в папке клона. Нужен [Python 3.9 или новее](https://www.python.org/downloads/). В Windows используйте `py -3` или `python`, в macOS и Linux — `python3`.

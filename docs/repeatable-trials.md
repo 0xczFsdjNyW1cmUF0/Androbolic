@@ -2,7 +2,7 @@
 
 [← Measurements](maintenance.md#measure-one-task) · [Русский](repeatable-trials.ru.md)
 
-Use RC1. The published beta.6 still reads ordinary single trials. These extra commands apply to supported operations on API 24–36 with foreground user 0. Keep timing files, receipts and the recovery database on this computer, outside the checkout. Use `py -3` on Windows in place of `python3`.
+Use beta.11 for the full procedure. The beta.6 release supports single trials. The commands below apply to supported operations on API 24–36 with foreground user 0. Keep timing files, receipts and the recovery database on this computer, outside the checkout. Use `py -3` on Windows in place of `python3`.
 
 ## Decide what would count
 
@@ -12,7 +12,7 @@ Set the smallest useful gain and a conservative uncertainty **per reading** befo
 
 ## Three activities in one trial
 
-The development branch after RC1 can compare launch, work and switching together. This can catch a faster start that makes returning to an app slower. [Identify the competing workload](guide.md#launch-in-app-work-and-switching-under-low-memory) first.
+You can compare launch, work and switching together. This can catch a faster start that makes returning to an app slower. [Identify the competing workload](guide.md#launch-in-app-work-and-switching-under-low-memory) first.
 
 1. Define the app pair, content, process state and observable end points. Time a cold start to the chosen response, one repeatable in-app action and a return from another app to the existing screen. Record a reload if the screen restarts. Do not count it as a hot return or discard slow attempts.
 2. Use `trial-record ID before app-start` with `--mode cold`. As in the example below, declare the scenario, conditions, uncertainty and absolute threshold. A relative threshold via `--min-gain-percent` is also required. All three activities share the same criteria. Allow for the accuracy needed to time the shortest one.
