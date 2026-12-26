@@ -10,6 +10,7 @@ Each development build has its own version and commit. From the selected checkou
 | 0.1.0-beta.8 | [e3d5a93](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/e3d5a937da32fe29988c1f27df42863647f3580a) | Compare system observations over equal intervals. |
 | 0.1.0-beta.9 | [f4c4c2d](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/f4c4c2d86fc6ef174b2ed0a3bb9557b35717980b) | Plan a lighter task and distinguish a guest observation from a physical build. |
 | 0.1.0-beta.10 | [41ad327](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/41ad327b7d5f116d2c81fe9e39ea061921820e1e) | Rehearse recovery, interrupt a synthetic write and reconnect. |
+| 0.1.0-beta.11 | [2d124ee](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/2d124ee13133e58f2281ed4b0675f5660b559b0c) | [Compare a resident return and a restored task](repeatable-trials.md#return-after-process-loss-and-first-action). Check the first action and rollback in both cases. |
 
 ## Beta 7
 
@@ -41,7 +42,7 @@ After a disconnect, select the same device from fresh discovery. Confirm an unce
 
 ## RC1 verification
 
-Use the exact source SHA and archive digest. Run the full host suites on Windows with Git sh, Linux and macOS. Check the version, installation, licensing, source contents and the links and commands in both languages. Upgrade a journal with a pending single change or group from each earlier beta in the table and from the two previous public betas. Reconnect in a new process and recheck the rollback. Keep the synthetic results separate from the [physical protocol](hardware-acceptance.md).
+Use the exact source SHA and archive digest. Run the full host suites on Windows with Git sh, Linux and macOS. Check the version, installation, licensing, source contents and the links and commands in both languages. Upgrade a journal with a pending single change or group from beta.5 through beta.10. Reconnect in a new process and recheck the rollback. Keep the synthetic results separate from the [physical protocol](hardware-acceptance.md).
 
 The optional `rc-candidate` workflow shares the open ADB installation and emulator startup. API 25 uses a CPU and memory competitor. API 34 checks memory pressure separately, then the background restriction. The latter is a policy and recovery test. A process may stay alive. Keep all measurements, including incomplete phases.
 
@@ -108,3 +109,7 @@ Times in milliseconds show baseline, disabled and restored phases with the load 
 [Android 7.1](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167/job/160593723594) repeated the shorter Files cold launches with CPU contention. Conservative timing gains were 697 and 391 ms. The memory estimate met the pressure criterion in cycle one. In cycle two the two reference phases had 387 and 386 MiB available against a maximum of 378.5 MiB. The result cannot establish an improvement under simultaneous CPU and memory pressure in both cycles on this revision. The test restarted the competing app after each rollback.
 
 Settings reached its next screen faster in both cycles. The second conservative gain was 12.2%, below 15%. Switching apps showed no repeatable gain. The two guests restored all four package changes and the separate AppOps change. Owner function checks remain open.
+
+## Beta 11
+
+Beta testing resumed after the internal RC1 build. The [combined workload](guide.md#launch-in-app-work-and-switching-under-low-memory) and [reload checks](guide.md#if-the-app-reloads-on-return) cover separate questions. In the [Android 14 return experiment](app-return-trial.ru.md), both rollbacks succeeded. The timings did not establish a consistent gain. Android 7.1 stopped before changing the package. These results belong to the commits identified in each report.

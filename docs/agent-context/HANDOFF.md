@@ -1,8 +1,14 @@
 # Androbolic handoff
 
+## 0.1.0-beta.11 on main
+
+Source [2d124ee](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/2d124ee13133e58f2281ed4b0675f5660b559b0c) assigns the next beta number after builds 7–10 and the internal RC1 checkpoint. Only `VERSION` and documentation changed from `8c9ea55`. The most recent tagged release is [beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6). No RC has been published.
+
+The local source archive matched all 185 Git files. `python -B start.py --version` printed `Androbolic 0.1.0-beta.11`. On Windows, `python -B -m unittest discover -s tests -v` passed 673 tests with three Linux-only skips. All 24 simulated journal upgrades from beta.5 through beta.10 restored the original state and passed a separate read-only recheck. Keep earlier [emulator evidence](../app-return-trial.ru.md) tied to its source commits. No new Actions runs, SDK downloads or physical tests for this merge.
+
 ## App returns after process loss
 
-The development branch still reports RC1. [Reload guidance](../guide.md#if-the-app-reloads-on-return) protects both apps, ranks optional competitors by sustained memory use and separates visible process changes from Android low-memory exit records. [Version 3 trials](../repeatable-trials.md#return-after-process-loss-and-first-action) keep the first action and return in each process state distinct. Never mix controlled removal with owner observations. A controlled result cannot justify retaining an intervention. See the [measurements and method](../app-return-trial.ru.md).
+[Reload guidance](../guide.md#if-the-app-reloads-on-return) protects both apps, ranks optional competitors by sustained memory use and separates visible process changes from Android low-memory exit records. [Version 3 trials](../repeatable-trials.md#return-after-process-loss-and-first-action) keep the first action and return in each process state distinct. Never mix controlled removal with owner observations. A controlled result cannot justify retaining an intervention. See the [measurements and method](../app-return-trial.ru.md).
 
 The manual `pressure-return` target reuses the named KVM guests, fixture and rollback journal. A resident Settings switch and Display screen precede each Files return and picker. Only Files may undergo controlled background process removal. Require the same activity record and task on both paths. The old PID must disappear before the controlled return. No retry of a failed removal. No timing exclusion after warm-up.
 
@@ -18,7 +24,7 @@ Windows passed 673 tests at `60a282f` with three Linux-only skips. An offline CL
 
 ## Mixed CPU and memory load after RC1
 
-The branch still reports RC1. The new [multitasking guide](../guide.md#launch-in-app-work-and-switching-under-low-memory) and [three-task measurements](../repeatable-trials.md#three-activities-in-one-trial) are development changes. Review all three tasks on one baseline and receipt. Require affirmative owner checks, a fresh plan and approval. Never infer input readiness, function checks or hardware performance from these timings.
+The [multitasking guide](../guide.md#launch-in-app-work-and-switching-under-low-memory) and [three-task measurements](../repeatable-trials.md#three-activities-in-one-trial) use one baseline and one receipt for all three tasks. Require affirmative owner checks, a fresh plan and approval. Never infer input readiness, function checks or hardware performance from these timings.
 
 [API 25 at ea974df](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51953557939/job/160630605911) found the competitor twice using the legacy file page estimate. Files cold launch cleared both 20% tests with 895 and 613 ms minimum gains after timing uncertainty. Other actions did not. [API 34 on the same commit](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51953557939/job/160630606276) measured a separately authorised test package after the joint recommendation was correctly withheld. Each guest verified two rollbacks with replay. Linux passed 641 tests. Windows passed 638 with three Linux-only skips.
 
@@ -28,9 +34,9 @@ The branch still reports RC1. The new [multitasking guide](../guide.md#launch-in
 
 [Results and criteria](../pressure-trial.ru.md#что-изменилось-после-отключения-службы) · [420 timing observations](../multitasking-samples.csv). Keep jobs separate. There was no stable gain across launch, work and switching together. The optional frame duration was available only on API 25. No physical device was tested. The isolated Windows WHPX guest did not reach Android boot. Use the existing KVM evidence for this workload.
 
-## RC1 verification
+## Historical RC1 verification
 
-This branch has four individually versioned [development builds](../milestones.md) after the [public beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6). No intermediate public tags. Inputs for the independent review include the recovery journal, observations, old receipt handling and disposable-guest harness.
+RC1 followed four individually versioned [development builds](../milestones.md) after the [public beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6). No intermediate public tags. Inputs for the independent review included the recovery journal, observations, old receipt handling and disposable-guest harness.
 
 | Local source | Archive checks on Windows | Coverage |
 | --- | --- | --- |
@@ -55,7 +61,7 @@ At [b86b87f](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/b86b87fa4cf609
 
 Reproduce an incomplete compact table and an unrelated PID in `test_resource_scan`. Require two verifiable samples. Under pressure, the API 30–36 fallback reads a bounded number of local summaries without calling the app. A direct, independently checked guest reading must never replace a missing scan. Check future `-c -S` changes on both layouts with `rc-candidate` (API 25 and 34, Linux and macOS 15 Intel). Use `rc-candidate-34` only for changes specific to the newer scanner. A single RSS pass on API 30+ is incomplete. Cross-check full identities, component sums, explicit SwapPss and pressure. Treat a missing value as unknown.
 
-### Verified source and current boundaries
+### Verified RC1 source and limits
 
 Use [8cfcd5e](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/8cfcd5e8d2dccf108cb5126f56c6bca34a7a140a) for the code and [this run](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167) for its results. The local source-only ZIP has SHA-256 `9ef60031f6a5c5a2193dffca86b27949342a4367c80dd84d5fb36b77ac375de5`. The GitHub archive has its own directory prefix, all 174 file contents match. Windows 11 with Git sh passed 612 tests, three Linux-only skips. The isolated Python 3.9 runtime passed 115 targeted tests. [Linux](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167/job/160593723309) passed 615, [macOS 15 Intel](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167/job/160593723628) passed 610 with five platform-specific skips. All 24 simulated beta.5–beta.10 journal upgrades restored and rechecked the correct state after changing the transport. Keep package identity, original activation state and approval checks intact.
 
@@ -63,11 +69,11 @@ Use [8cfcd5e](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/8cfcd5e8d2dcc
 
 [API 25](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51941772167/job/160593723594) confirmed the guide identified CPU contention in both cycles. Compact PSS was available at both boundaries. Files median cold launch times were 2127 / 867 / 2171 and 1782 / 841 / 2248 ms, with 697 and 391 ms lower bounds on timing gains. In cycle two the available memory estimate was above the test limit of 378.5 MiB in both reference phases. Do not label this revision as having passed both combined-pressure cycles. Four package changes and one package-scoped AppOps change were reversed across both guests. No owner checks or device qualification. Keep the tests and the negative results together.
 
-Keep the exact RC source, digest and test evidence together. The [branch workflow](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/workflows/beta-avd.yml?query=branch%3Acodex%2Fandrobolic-rc-readiness) also offers `rc-candidate` with both API 25 and API 34. This checkpoint does not publish an RC, change main or authorise a physical device.
+Keep the exact RC1 source, digest and test evidence together. The `rc-candidate` workflow covers both API 25 and API 34. Further runs are on hold.
 
 ## Published beta.6
 
-[Beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6) shipped from `e1388fe` after [PR #16](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/pull/16). The release and main have the tree of `8ed3821`. Changes after the release live on `codex/androbolic-rc-readiness`. VERSION identifies each development milestone. Compare the exact Git commit before testing.
+[Beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6) shipped from `e1388fe` after [PR #16](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/pull/16). The release tree matches `8ed3821`. Verify the exact Git commit before comparing its results with a newer checkout.
 
 2026-12-26 CET. Verified all 144 files in the published ZIP against the merge tree, its [SHA-256](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/download/v0.1.0-beta.6/Androbolic-0.1.0-beta.6.zip.sha256), 326 local links, demo and lab from a fresh public clone. Windows with Git sh ran 436 tests on the identical extracted candidate tree (three Linux-only skips). [API 25 and 34](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51862681947) verified both foreground sources, required app protection, approved cleanup, replayed load, Home recovery and fixture removal. Only API 25 showed separated cold launch times in this cycle. No physical devices tested.
 
@@ -109,4 +115,4 @@ The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubu
 
 Keep API 25 process-loss testing open. The next valid run needs two full cycles and both verified rollbacks on one guest. The owner paused further Actions runs and SDK downloads. Do not treat the earlier cold-start benchmark, the incomplete series or controlled process removal as proof of natural low-memory recovery, input readiness or stable acceleration.
 
-Use [the physical protocol](../hardware-acceptance.md) only after the owner authorises hardware testing. Verify the exact candidate on an older phone or tablet, TV or box and a parked aftermarket head unit. Check each declared profile and workflow separately, including required functions, reconnection, rollback and power cycling. Physical qualification and broad performance claims remain open. No release candidate has been published.
+Use [the physical protocol](../hardware-acceptance.md) only after the owner authorises hardware testing. Verify the exact candidate on an older phone or tablet, TV or box and a parked aftermarket head unit. Check each declared profile and workflow separately, including required functions, reconnection, rollback and power cycling. Physical qualification and broad performance claims remain open.
