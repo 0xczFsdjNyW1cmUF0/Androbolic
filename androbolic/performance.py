@@ -3,7 +3,6 @@
 import re
 
 from .adb_tools import CheckupError
-from .checkup import memory_numbers
 from .features import SYMPTOMS, storage_details
 
 
@@ -174,30 +173,21 @@ def _online_cpus(output):
 
 
 def _memory(output):
-    try:
-        numbers = memory_numbers(output)
-    except ValueError:
-        numbers = {}
-    total = numbers.get("MemTotal") or None
-    available = numbers.get("MemAvailable")
-    if total is None or available is None or available > total:
-        available = None
-    return {"total_kib": total, "available_kib": available}
-
-
-def resource_snapshot(shell):
-    """Optional end-of-record observations, separate from the task timer."""
-    text = _read(shell, "cat", "/proc/meminfo")
     values = {}
     for field in ("MemTotal", "MemAvailable"):
-        rows = [s for s in text.splitlines() if s.startswith(field + ":")]
+        rows = [s for s in output.splitlines() if s.startswith(field + ":")]
         match = re.fullmatch(field + r":[ \t]+([0-9]{1,20})[ \t]+kB", rows[0]) if len(rows) == 1 else None
         values[field] = int(match[1]) if match else None
     total = values["MemTotal"] or None
     available = values["MemAvailable"]
     if not total or (available is not None and available > total):
         available = None
-    result = {"total_kib": total, "available_kib": available}
+    return {"total_kib": total, "available_kib": available}
+
+
+def resource_snapshot(shell):
+    """Optional end-of-record observations, separate from the task timer."""
+    result = _memory(_read(shell, "cat", "/proc/meminfo"))
     for name in ("cpu", "memory"):
         psi = _psi(_read(shell, "cat", "/proc/pressure/" + name), name)
         result[name + "_some_avg10_percent"] = psi["some_avg10_percent"]
@@ -300,6 +290,8 @@ def _signals(evidence):
 
 def diagnose(shell, api, symptom=None):
     """Read kernel and Android signals through a shell bound to the selected transport."""
+    from .decisions import assess
+
     if type(api) is not int or not 1 <= api <= 999:
         raise CheckupError("A valid Android API level is required for performance diagnosis.")
     if symptom is not None and symptom not in SYMPTOMS:
@@ -317,6 +309,7 @@ def diagnose(shell, api, symptom=None):
     return {
         "schema_version": 1,
         "kind": "android_performance_diagnosis",
+        "assessment": assess(evidence, api, symptom),
         "api_level": api,
         "live_writes": False,
         "evidence": evidence,

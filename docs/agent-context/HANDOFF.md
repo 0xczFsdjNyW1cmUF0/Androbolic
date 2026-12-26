@@ -2,11 +2,15 @@
 
 ## Published beta.6
 
-[Beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6) shipped from `e1388fe` after [PR #16](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/pull/16). The release and main have the tree of `8ed3821`. Changes after the release live on `codex/androbolic-rc-readiness`. VERSION stays at the last public version. Compare the exact Git commit before testing.
+[Beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6) shipped from `e1388fe` after [PR #16](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/pull/16). The release and main have the tree of `8ed3821`. Changes after the release live on `codex/androbolic-rc-readiness`. VERSION identifies each development milestone. Compare the exact Git commit before testing.
 
 2026-12-26 CET. Verified all 144 files in the published ZIP against the merge tree, its [SHA-256](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/download/v0.1.0-beta.6/Androbolic-0.1.0-beta.6.zip.sha256), 326 local links, demo and lab from a fresh public clone. Windows with Git sh ran 436 tests on the identical extracted candidate tree (three Linux-only skips). [API 25 and 34](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51862681947) verified both foreground sources, required app protection, approved cleanup, replayed load, Home recovery and fixture removal. Only API 25 showed separated cold launch times in this cycle. No physical devices tested.
 
 ## Work toward a release candidate
+
+Beta.7 adds comparative history, live read-only decisions and diagnostic priorities.
+The damaged-record and conflicting-memory cases reproduced locally. Review system costs next.
+See the [milestones](../milestones.ru.md) for reproduction steps.
 
 - Follow the [roadmap](../landscape.md) and [repeatable trial procedure](../repeatable-trials.md). `trial-series` compares 2–30 complete, independent cycles with the same supported operation and predeclared conditions, threshold and timing uncertainty. A passing result is limited to the records supplied. Keep negative outcomes visible.
 - `trial-recheck` compares the latest restored journal state to the current device and saved measurements. `rollback-check` needs only a receipt and the correct foreground profile. The latter cannot infer a reboot. Owner answers always start unchecked. A matching Home resolver does not prove that Home works. Profile flags on both checks and both reports add missing functions without granting permission to change anything.

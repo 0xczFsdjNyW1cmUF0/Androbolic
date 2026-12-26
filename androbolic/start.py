@@ -611,6 +611,12 @@ def main():
     for check in (recheck, verify):
         check.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
                            help="fresh functional check after reconnect, repeat for each function")
+    decision = commands.add_parser("trial-decision", help="review a verified active trial against past reversals")
+    decision.add_argument("choice", help="the ID returned by discover")
+    decision.add_argument("before", type=Path)
+    decision.add_argument("after", type=Path)
+    decision.add_argument("--history", required=True, type=Path, help="directory of past related *.trial.json files")
+    reuse.arguments(decision)
     report = commands.add_parser("trial-report", help="compare saved measurements without a connected device")
     report.add_argument("before", type=Path)
     report.add_argument("after", type=Path)
@@ -677,6 +683,14 @@ def main():
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
         if args.command == "inspect":
             result = inspect_choice(adb, choice, purpose=args.purpose, device_type=args.device_type)
+        elif args.command == "trial-decision":
+            from . import decisions
+
+            target = connect_choice(adb, choice, ready_only=True)
+            device = cleanup.Device(adb, target)
+            result = decisions.review(device, directory, trial.load_record(args.before), trial.load_record(args.after),
+                                      args.history, profile_checks=reuse.review_checks(device_type=args.device_type,
+                                                                                     purpose=args.purpose))
         elif args.command.startswith("avd-"):
             from .avd_benchmark import run as benchmark
 

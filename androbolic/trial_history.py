@@ -118,7 +118,7 @@ def review(folder, *, profile_checks=()):
               "task": before["task"], "mode": before["mode"], "collection": before["collection"],
               "threshold": trial_series.threshold(rules), "preferred_variant": winner,
               "decision": decision, "variants": variants, "timeline": timeline}
-    return public, before, scopes
+    return public, sessions[-1], scopes
 
 
 def report(folder, *, profile_checks=()):
