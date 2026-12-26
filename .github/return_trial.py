@@ -147,8 +147,7 @@ class ReturnTrial(mixed.JointTrial):
 
     def ready_tasks(self):
         # Only Home readiness can be retried. Never repeat a failed process removal.
-        if self.api == 34:
-            rc.ready_home(self)
+        rc.ready_home(self)
         return self.preflight()
 
     def preflight(self):
@@ -160,8 +159,7 @@ class ReturnTrial(mixed.JointTrial):
     def measure(self, tasks, name):
         loaded = name != "disabled"
         self.check_state(not loaded)
-        if self.api == 34:
-            rc.ready_home(self)
+        rc.ready_home(self)
         rows = {mode: {} for mode in MODES}
         start = self.heartbeat() if loaded else None
         for pair in range(6):

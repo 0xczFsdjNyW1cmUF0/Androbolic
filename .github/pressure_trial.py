@@ -528,8 +528,12 @@ class Trial:
             try:
                 activities = self.read("dumpsys", "activity", "activities")
                 token, number = resumed(activities, package, component, identity=True)
-                windows = (self.read("dumpsys", "window", "displays") if self.api == 34
-                           else self.read("dumpsys", "window"))
+                if preparing:
+                    windows = self.read("dumpsys", "window", "windows")
+                elif self.api == 34:
+                    windows = self.read("dumpsys", "window", "displays")
+                else:
+                    windows = self.read("dumpsys", "window")
                 if (preparing or self.api != 25 or re.search(r"^[ \t]*mCurrentFocus\b", windows, re.M)
                         or "DUMP TIMEOUT" in windows or "Permission Denial" in windows
                         or "ANR time:" in windows):

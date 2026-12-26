@@ -182,6 +182,56 @@ class ReturnAvdTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "TotalTime"):
             lab.Trial._switch(guest, "files", True)
 
+    def test_nougat_waits_for_stable_home_before_preflight_and_never_relaunches_a_visit(self):
+        guest = self.guest
+        guest.api, guest.home = 25, "com.example.home/.Launcher"
+        calls = []
+        window = "mCurrentFocus=Window{f1 u0 com.example.home/.Launcher}"
+        views = iter((window, "mCurrentFocus=null", window, window))
+
+        def read(*args):
+            calls.append(args)
+            if args[:2] == ("dumpsys", "window"):
+                self.assertEqual(args, ("dumpsys", "window", "windows"))
+                return next(views)
+            self.assertIn(args, [("input", "keyevent", key) for key in ("224", "3")])
+
+        def visit(removed):
+            self.assertEqual(sum(call[0] == "dumpsys" for call in calls), 4)
+            calls.append(("visit", removed))
+            if removed:
+                raise ValueError("unverified return")
+
+        guest.read, guest.visit = read, visit
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, "unverified return"):
+            guest.ready_tasks()
+        self.assertEqual([x for x in calls if x[0] == "visit"], [("visit", False), ("visit", True)])
+        guest.read = lambda *args: "mCurrentFocus=null"
+        with patch.object(guest, "visit") as attempted, redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                ValueError, "no stable foreground Home"):
+            guest.ready_tasks()
+        attempted.assert_not_called()
+
+    def test_nougat_untimed_setup_confirms_focus_from_live_windows(self):
+        guest = self.guest
+        guest.api = 25
+        active = f"mResumedActivity: ActivityRecord{{1f u0 {FILES}/.FilesActivity t32}}"
+        window = f"mCurrentFocus=Window{{f1 u0 {FILES}/.FilesActivity}}"
+
+        def read(*args):
+            if args == ("dumpsys", "activity", "activities"):
+                return active
+            if args == ("dumpsys", "window", "windows"):
+                return window
+            return ""
+
+        guest.read = read
+        self.assertEqual(guest.visible(FILES, ".FilesActivity", preparing=True), PREVIOUS)
+        for window in ("mCurrentFocus=null", "mCurrentFocus=Window{f1 u0 com.other/.Other}",
+                       "mCurrentFocus=Window{f1 u0 Application Not Responding}", "DUMP TIMEOUT"):
+            with self.assertRaises(ValueError):
+                guest.visible(FILES, ".FilesActivity", preparing=True)
+
     def test_api34_preflight_never_repeats_a_failed_background_removal(self):
         guest = self.guest
         guest.host = SimpleNamespace(package_state=lambda: 0)
@@ -275,8 +325,9 @@ class ReturnAvdTests(unittest.TestCase):
                         settings_ms=180, display_ms=230, available_mib=165, settings_available_mib=165)
 
         guest.visit = observe
-        with redirect_stdout(io.StringIO()):
+        with patch.object(rt.rc, "ready_home") as ready, redirect_stdout(io.StringIO()):
             groups = guest.measure(["files"], "before")
+        ready.assert_called_once_with(guest)
         self.assertEqual(visits, [False, True, True, False]*3)
         self.assertEqual(groups["resident"]["return_ms"], [4, 5, 8, 9, 12])
         self.assertEqual(groups["reloaded"]["return_ms"], [3, 6, 7, 10, 1200])

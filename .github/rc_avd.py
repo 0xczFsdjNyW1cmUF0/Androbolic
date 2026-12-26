@@ -286,7 +286,9 @@ def ready_home(guest):
             guest.read("input", "keyevent", "224")  # WAKEUP has no effect on an awake screen.
             guest.read("input", "keyevent", "3")    # HOME on the credential-free disposable image.
         time.sleep(2)
-        text = guest.read("dumpsys", "window", "displays")
+        # On Nougat mCurrentFocus is printed in the windows section.
+        section = "windows" if getattr(guest, "api", 34) == 25 else "displays"
+        text = guest.read("dumpsys", "window", section)
         rows = re.findall(r"^[ \t]*mCurrentFocus=([^\r\n]+)", text, re.M)
         try:
             focus(text, package, component)
