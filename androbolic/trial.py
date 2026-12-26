@@ -110,14 +110,19 @@ def _checkpoint(device, directory, phase, trial_id, group_receipt, *, verify_pla
     if group_receipt is None:
         receipt, functions, plan = cleanup.trial_checkpoint(device, directory, phase, trial_id)
         scope = trial_series.change_scope(plan) if plan else None
-        homes = {plan["home"]} if plan else set()
+        plans = [plan] if plan else []
+        homes = set()
     else:
         from .device_batch import DeviceBatch
 
         batch = DeviceBatch(device, directory, None)
         receipt, functions = batch.measurement_checkpoint(group_receipt, phase, trial_id)
         scope = trial_series.group_scope(batch, functions)
-        homes = {step["before"]["plan"]["home"] for step in batch.steps.values() if "plan" in step["before"]}
+        plans = [s["before"]["plan"] for s in batch.steps.values() if "plan" in s["before"]]
+        homes = {batch.original_home} if batch.original_home else set()
+    if verify_plan_home and any("package" in item and not item.get("installation") for item in plans):
+        raise CheckupError("The receipt has no installation identity for this app.")
+    homes.update(item.get("home") for item in plans)
     if verify_plan_home and homes != {debloat.launcher(device.shell)}:
         raise CheckupError("The original Home resolution cannot be confirmed from this receipt.")
     return receipt, functions, scope
@@ -234,24 +239,36 @@ def recheck(device, directory, before, restored, checks):
             or restored["baseline_digest"] != trial_id or restored["recorded_at_ns"] <= before["recorded_at_ns"]
             or any(restored[k] != before[k] for k in ("device_build", "task", "mode", "collection", "scenario"))):
         raise CheckupError("The recovery measurement does not match this device and baseline.")
+    return check_restore(device, directory, restored["receipt"], checks, group=restored.get("operation") == "group",
+                         before=before, restored=restored)
+
+
+def check_restore(device, directory, receipt, checks, *, group=False, before=None, restored=None):
+    """Verify the latest closed receipt. No timing data is needed after a failed trial."""
+    if not re.fullmatch(r"[a-f0-9]{32}", receipt) or (group and device.user != "0"):
+        raise CheckupError("Use the original receipt and the same foreground user. Groups require user 0.")
     answers = _answers(checks)
-    group = restored["receipt"] if restored.get("operation") == "group" else None
+    timed = before is not None
+    trial_id = cleanup.digest(before) if timed else None
+    rules = before.get("protocol") if timed else None
     marker = boot_marker(device)
 
     def verified_state(current):
-        trial_series.verify_environment(current, before.get("protocol"))
-        return _checkpoint(current, directory, "restored", trial_id, group,
-                           verify_plan_home="protocol" not in before)
+        trial_series.verify_environment(current, rules)
+        return _checkpoint(current, directory, "restored" if timed else "recheck", trial_id,
+                           receipt if group else None, verify_plan_home=rules is None)
 
     checkpoint = verified_state(device)
-    receipt, required, scope = checkpoint
-    if receipt != restored["receipt"] or ("protocol" in before and scope != restored["change_scope"]):
+    recorded_receipt, required, scope = checkpoint
+    if receipt != recorded_receipt or (rules and scope != restored["change_scope"]):
         raise CheckupError("The recorded change does not match the latest restored receipt.")
-    same = cleanup.Device(device.adb, (device.serial, device.transport))
+    same = cleanup.Device(device.adb, (device.serial, device.transport), user=device.user)
     if (same.identity != device.identity or marker != boot_marker(same)
             or checkpoint != verified_state(same)):
         raise CheckupError("The device or restoration state changed while rechecking.")
-    functions = {"home", *required, *before["checks"], *restored["checks"]}
+    functions = {"home", *required}
+    if timed:
+        functions.update(before["checks"], restored["checks"])
     statuses = {**dict.fromkeys(sorted(functions), "unchecked"), **answers}
     result = "state_and_checks_passed"
     if "fails" in statuses.values():
@@ -259,7 +276,7 @@ def recheck(device, directory, before, restored, checks):
     elif "unchecked" in statuses.values():
         result = "check_required_functions"
     return {"state_verified": True, "home_resolution": "matches", "live_writes": False, "result": result,
-            "boot_comparability": compare_boot(restored, {"boot_marker": marker}),
+            "boot_comparability": compare_boot(restored, {"boot_marker": marker}) if timed else "unknown",
             "functional_checks": statuses}
 
 

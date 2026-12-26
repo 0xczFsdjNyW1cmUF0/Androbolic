@@ -155,8 +155,9 @@ class DeviceBatch:
 
     def measurement_checkpoint(self, receipt, phase, baseline):
         def prepare(db, steps, checks):
-            cleanup.require_latest_change(db, self.identity, receipt)
+            cleanup.require_latest_change(db, self.identity, receipt, require_marker=phase == "recheck")
             self.bind(steps)
+            self.original_home = checks.get("home")
             self.kept = set(checks["packages"])
             self._check_kept()
 
@@ -281,8 +282,19 @@ def run(device, directory, args):
         else:
             checks.update(step["before"]["plan"].get("keep_functions", ()))
     checks = dict.fromkeys(sorted(checks), "unchecked")
+    # Firmware-only steps carry an identity but no Home component. Pin Home
+    # to the approved plan as well, so reconnect checks need no profile file.
+    homes = {step["before"]["plan"]["home"] for step in steps if "plan" in step["before"]}
+    if not homes:
+        homes.add(debloat.launcher(device.shell))
+        journal.scope.append(next(iter(homes)))
+    if len(homes) != 1:
+        raise CheckupError("Home changed while planning the group.")
     if args.command == "group-apply":
-        measurement = (trial_id, {"functions": list(checks), "packages": sorted(group.kept)}) if trial_id else None
+        # Empty baseline means only a recovery check is possible. It cannot
+        # match the SHA-256 reference required for a timing measurement.
+        protection = {"functions": list(checks), "packages": sorted(group.kept), "home": next(iter(homes))}
+        measurement = (trial_id or "", protection)
         return {**journal.apply(steps, args.confirm, measurement=measurement),
                 "owner_checks": checks, "speedup_measured": False}
     plan = journal.plan(steps)

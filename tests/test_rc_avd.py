@@ -1,8 +1,10 @@
 """Guardrails for the optional, single-guest release rehearsal."""
 from contextlib import redirect_stdout
 import io
+import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -100,6 +102,51 @@ class ReleaseEmulatorTests(unittest.TestCase):
         uid = "Uid mode: " + rc.OP + ": ignore"
         with self.assertRaises(ValueError):
             rc.check_appop(guest, "allow", restored=True)
+
+    def test_wait_for_consistent_awake_home_before_unmeasured_preflight(self):
+        launcher = "mCurrentFocus=Window{f01 u0 com.example.home/.Launcher}"
+        other = launcher.replace("com.example.home", "com.android.systemui")
+        frames = iter([other + "\n" + other, other, launcher, "mCurrentFocus=null", launcher, launcher])
+        events = []
+        def read(*args):
+            events.append(args)
+            if args[0] == "dumpsys":
+                return next(frames)
+            self.assertIn(args, [("input", "keyevent", "224"), ("input", "keyevent", "3")])
+            return ""
+
+        guest = SimpleNamespace(guard=lambda: None, read=read, home="com.example.home/.Launcher")
+        with patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
+            rc.ready_home(guest)
+        self.assertEqual(events.count(("dumpsys", "window")), 6)
+        self.assertIn(("input", "keyevent", "224"), events)
+
+    def test_foreign_window_timeout_and_failed_guard_cannot_be_ignored(self):
+        guest = SimpleNamespace(guard=lambda: None, home="com.example.home/.Launcher")
+        for bad in ["mCurrentFocus=Window{f01 u10 com.example.home/.Launcher}",
+                    "mCurrentFocus=Window{f01 u0 com.example.home.other/.Launcher}",
+                    "mCurrentFocus=Window{f01 u0 com.example.home/.FirstRunWizard}",
+                    "mCurrentFocus=Window{f01 u0 com.example.home/.Launcher}\nDUMP TIMEOUT",
+                    "mCurrentFocus=Window{f01 u0 Application Error: private.app}"]:
+            guest.read = lambda *args: bad
+            output = io.StringIO()
+            with patch.object(rc.time, "sleep"), redirect_stdout(output), self.assertRaises(ValueError):
+                rc.ready_home(guest)
+            self.assertNotIn("private.app", output.getvalue())
+        guest.guard = lambda: (_ for _ in ()).throw(ValueError("wrong guest"))
+        guest.read = lambda *args: self.fail("input on an unverified target")
+        with self.assertRaisesRegex(ValueError, "wrong guest"):
+            rc.ready_home(guest)
+
+    def test_only_preflight_can_retry_before_timing(self):
+        guest = SimpleNamespace(preflight=unittest.mock.Mock(side_effect=[ValueError("not focused"), ["files"]]))
+        with patch.object(rc, "ready_home") as ready, redirect_stdout(io.StringIO()):
+            self.assertEqual(rc.ready_tasks(guest), ["files"])
+        self.assertEqual(ready.call_count, 2)
+        guest.preflight = unittest.mock.Mock(side_effect=ValueError("not focused"))
+        with patch.object(rc, "ready_home"), redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+            rc.ready_tasks(guest)
+        self.assertEqual(guest.preflight.call_count, 2)
 
     def test_memory_allocation_leaves_headroom_and_is_bounded(self):
         self.assertLessEqual(rc.memory_load(4096, 3000), 1024)
@@ -201,3 +248,19 @@ class ReleaseEmulatorTests(unittest.TestCase):
                       dict(functional_checks={"home": "works"}), dict(boot_comparability="unknown")]:
             with self.assertRaises(ValueError):
                 verify(**drift)
+
+    def test_receipt_only_recheck_cannot_infer_a_restart(self):
+        response = dict(state_verified=True, home_resolution="matches", boot_comparability="different_boot",
+                        result="check_required_functions", functional_checks={"home": "unchecked"}, live_writes=False)
+        with TemporaryDirectory() as folder:
+            data = Path(folder) / "restored.json"
+            data.write_text(json.dumps({"receipt": "private-receipt"}), encoding="utf-8")
+            cli = unittest.mock.Mock(return_value=response)
+            with self.assertRaises(ValueError):
+                rc.check_receipt(cli, "selected", data)
+            cli.assert_called_once_with("rollback-check", "selected", "private-receipt")
+            response["boot_comparability"] = "unknown"
+            output = io.StringIO()
+            with redirect_stdout(output):
+                rc.check_receipt(cli, "selected", data)
+            self.assertNotIn("private-receipt", output.getvalue())

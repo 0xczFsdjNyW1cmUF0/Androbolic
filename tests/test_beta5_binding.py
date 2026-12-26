@@ -67,6 +67,13 @@ class BindingTests(unittest.TestCase):
         t.android.user = 10
         self.assertEqual(t.call("rollback", r["receipt"], *args)["status"], "restored")
         self.assertEqual(t.android.state, 0)
+        checked = t.call("rollback-check", r["receipt"], *args)
+        self.assertEqual(checked["user"], "10")
+        self.assertTrue(checked["state_verified"])
+        t.android.user = 0
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            t.call("rollback-check", r["receipt"])
+        self.assertEqual(t.android.writes, ["disable-user", "default-state"])
 
     def test_utc_update_time_survives_timezone_but_not_new_install(self):
         t = self.t

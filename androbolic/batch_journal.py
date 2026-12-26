@@ -252,14 +252,16 @@ class BatchJournal:
                 (self._target(), receipt),
             ).fetchone()
             if row is None:
-                raise CheckupError("No matching measured group receipt for this device.")
+                raise CheckupError("No matching group receipt with recorded protections for this device.")
             status, raw_steps, recorded_baseline, raw_checks, verified = row
-            if recorded_baseline != baseline:
+            # A recovery check proves only the state now. A timed measurement also
+            # requires a bound baseline and a previously verified full application.
+            if phase != "recheck" and (not recorded_baseline or recorded_baseline != baseline):
                 raise CheckupError("The group receipt belongs to a different baseline.")
             expected = "applied" if phase == "after" else "restored"
-            if status != expected or not verified or (phase == "restored" and self._current(db)):
-                raise CheckupError(f"The measured group must be fully applied and now {expected}.")
-            if phase == "restored":
+            if status != expected or (phase != "recheck" and not verified) or (expected == "restored" and self._current(db)):
+                raise CheckupError(f"The group cannot be verified as {expected}.")
+            if expected == "restored":
                 latest = db.execute("SELECT receipt FROM runs WHERE target=? ORDER BY rowid DESC LIMIT 1",
                                     (self._target(),)).fetchone()
                 if latest != (receipt,):

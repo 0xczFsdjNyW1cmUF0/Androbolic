@@ -566,12 +566,16 @@ def main():
     rollback.add_argument("receipt", help="the active cleanup receipt")
     rollback.add_argument("--confirm-uncertain", action="store_true",
                           help="confirm no independent change after an interrupted operation")
+    verify = commands.add_parser("rollback-check", help="read back the most recent restored change without timings")
+    verify.add_argument("choice", help="the ID returned by discover")
+    verify.add_argument("receipt", help="the most recent restored receipt")
+    verify.add_argument("--group", action="store_true", help="check a restored group instead of a single change")
     archive = commands.add_parser("archive-receipt", help="close a stale local receipt after manual review")
     archive.add_argument("choice", help="the ID returned by discover")
     archive.add_argument("receipt", help="the active cleanup receipt")
     archive.add_argument("--confirm-reviewed", action="store_true", required=True,
                          help="confirm the owner checked the current app state and accepts closing this recovery record")
-    for action in (plan, clean, rollback, archive):
+    for action in (plan, clean, rollback, archive, verify):
         action.add_argument("--user", default="0", help="explicit foreground Android user for app cleanup")
     record = commands.add_parser("trial-record", help="save timings for one task on the selected Android")
     record.add_argument("choice", help="the ID returned by discover")
@@ -601,8 +605,9 @@ def main():
     recheck.add_argument("choice", help="the ID returned by discover")
     recheck.add_argument("before", type=Path)
     recheck.add_argument("restored", type=Path)
-    recheck.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
-                         help="fresh functional check after reconnect, repeat for each function")
+    for check in (recheck, verify):
+        check.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
+                           help="fresh functional check after reconnect, repeat for each function")
     report = commands.add_parser("trial-report", help="compare saved measurements without a connected device")
     report.add_argument("before", type=Path)
     report.add_argument("after", type=Path)
@@ -749,11 +754,11 @@ def main():
                     else:
                         result = evaluate_profile(args.profile, identity, args.package, args.keep_function)
         elif args.command in ("resource-scan", "cleanup-plan", "cleanup", "rollback", "trial-record", "trial-recheck",
-                              "archive-receipt",
+                              "archive-receipt", "rollback-check",
                               "tune-plan", "tune", "background-plan", "background", "governor-plan", "governor",
                               "dns-plan", "dns", "resource-plan", "resource", "freezer-plan", "freezer"):
             target = connect_choice(adb, choice, ready_only=args.command in (
-                "resource-scan", "trial-record", "trial-recheck", "archive-receipt", "tune-plan", "tune",
+                "resource-scan", "trial-record", "trial-recheck", "rollback-check", "archive-receipt", "tune-plan", "tune",
                 "background-plan", "background",
                 "governor-plan", "governor", "dns-plan", "dns", "resource-plan", "resource",
                 "freezer-plan", "freezer",
@@ -808,6 +813,8 @@ def main():
                                                        args.keep_function, trial_id)
             elif args.command == "archive-receipt":
                 result = cleanup.archive_receipt(device, directory, args.receipt)
+            elif args.command == "rollback-check":
+                result = trial.check_restore(device, directory, args.receipt, args.check_function, group=args.group)
             elif args.command == "trial-recheck":
                 result = trial.recheck(device, directory, trial.load_record(args.before),
                                        trial.load_record(args.restored), args.check_function)

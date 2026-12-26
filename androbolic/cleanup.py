@@ -432,8 +432,10 @@ def record_change(db, device_key, receipt):
     invalidate_approval(db, device_key)
 
 
-def require_latest_change(db, device_key, receipt):
+def require_latest_change(db, device_key, receipt, *, require_marker=False):
     row = db.execute("SELECT receipt FROM latest_change WHERE device=?", (device_key,)).fetchone()
+    if not row and require_marker:
+        raise CheckupError("The journal cannot identify the latest change for this device.")
     if row and row != (receipt,):
         raise CheckupError("A newer operation was started after this measurement trial.")
 
@@ -839,23 +841,24 @@ def trial_checkpoint(device, directory, phase, trial_id):
             if row or active_on(database, device.key):
                 raise CheckupError("Record the baseline before applying cleanup or a group.")
             return None, (), None
-        if phase == "restored":
+        restored = phase in ("restored", "recheck")
+        if restored:
             if row or active_on(database, device.key):
                 raise CheckupError("Finish rollback before measuring the restored state.")
             row = database.execute("SELECT receipt, plan FROM restored_cleanup WHERE device=?", (device.key,)).fetchone()
         if not row:
             raise CheckupError("There is no cleanup receipt for this measurement phase.")
         receipt, raw_plan = row
-        require_latest_change(database, device.key, receipt)
+        require_latest_change(database, device.key, receipt, require_marker=phase == "recheck")
         plan = json.loads(raw_plan)
-        if plan.get("trial_id") != trial_id:
+        if phase != "recheck" and plan.get("trial_id") != trial_id:
             raise CheckupError("The cleanup receipt belongs to a different baseline.")
         if phase == "after" and not plan.get("verified"):
             raise CheckupError("The applied cleanup has not been verified.")
         if plan["build"] != device.build or not change_matches(device, plan, applied=phase == "after"):
             raise CheckupError("The build or device state no longer matches the recovery receipt.")
         if ("package" in plan and "kind" not in plan
-                and (plan["package"] in inventory(device, "-e")) != (phase == "restored")):
+                and (plan["package"] in inventory(device, "-e")) != restored):
             raise CheckupError("Package Manager disagrees with the recorded app state.")
         if plan.get("keep_packages") and set(plan["keep_packages"]) - inventory(device, "-e"):
             raise CheckupError("A required app is no longer enabled. Check it before recording a measurement.")

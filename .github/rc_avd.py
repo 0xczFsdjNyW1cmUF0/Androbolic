@@ -2,10 +2,11 @@
 from contextlib import contextmanager
 import json
 import os
+from pathlib import Path
 import re
 import time
 
-from pressure_trial import PACKAGE, Trial, disabled, verify_snapshots
+from pressure_trial import PACKAGE, Trial, disabled, focus, verify_snapshots
 
 OP = "RUN_ANY_IN_BACKGROUND"
 
@@ -175,13 +176,21 @@ def scan_memory(guest, choice, unused):
         print("RC memory preflight had no sustained finding. Resampling once before any change.")
 
 
-def recheck(cli, choice, paths, boot):
-    result = cli("trial-recheck", choice, paths[0], paths[-1])
+def verify_recovery(result, boot):
     if (result["state_verified"] is not True or result["live_writes"] is not False
             or result["home_resolution"] != "matches" or result["boot_comparability"] != boot
             or result["result"] != "check_required_functions" or result["functional_checks"] != {"home": "unchecked"}):
         raise ValueError("recovery, restart or owner check status unverified")
     print("PASS RC read-only restoration recheck", boot, "Home resolver matched. Owner checks unchecked.")
+
+
+def recheck(cli, choice, paths, boot):
+    verify_recovery(cli("trial-recheck", choice, paths[0], paths[-1]), boot)
+
+
+def check_receipt(cli, choice, restored_path):
+    receipt = json.loads(Path(restored_path).read_text(encoding="utf-8"))["receipt"]
+    verify_recovery(cli("rollback-check", choice, receipt), "unknown")
 
 
 def single_transport(listing):
@@ -202,6 +211,46 @@ def runner_transport(host, api):
     return single_transport(host.invoke("adb", "devices", "-l").stdout)
 
 
+def ready_home(guest):
+    """Wait for two consistent foreground observations on the isolated launcher."""
+    package, _, component = guest.home.partition("/")
+    stable = 0
+    for attempt in range(25):
+        if attempt in (0, 6, 16):
+            guest.guard()
+            guest.read("input", "keyevent", "224")  # WAKEUP has no effect on an awake screen.
+            guest.read("input", "keyevent", "3")    # HOME on the credential-free disposable image.
+        time.sleep(2)
+        text = guest.read("dumpsys", "window")
+        rows = re.findall(r"^[ \t]*mCurrentFocus=([^\r\n]+)", text, re.M)
+        try:
+            focus(text, package, component)
+            if "DUMP TIMEOUT" in text:
+                raise ValueError("incomplete window dump")
+        except ValueError:
+            stable = 0
+            if attempt in (0, 6, 16, 24):
+                print("RC waiting for Home, focus count:", len(rows),
+                      "dialog:", any("Application " in row for row in rows),
+                      "keyguard:", any("Keyguard" in row or "LockScreen" in row for row in rows))
+        else:
+            stable += 1
+            if stable == 2:
+                return
+    raise ValueError("no stable foreground Home on the dedicated AVD")
+
+
+def ready_tasks(guest):
+    # An unmeasured launch can race first boot. Never discard or repeat a timing phase.
+    ready_home(guest)
+    try:
+        return guest.preflight()
+    except ValueError:
+        print("RC initial unmeasured preflight failed. Recheck Home and launch eligibility once.")
+        ready_home(guest)
+        return guest.preflight()
+
+
 class Rehearsal(Trial):
     def __init__(self, host, api, avd):
         self.transport = runner_transport(host, api)
@@ -211,6 +260,10 @@ class Rehearsal(Trial):
         if runner_transport(self.host, self.api) != self.transport:
             raise ValueError("disposable transport changed")
         super().guard()
+
+    def phase(self, tasks, name, loaded):
+        ready_home(self)
+        return super().phase(tasks, name, loaded)
 
 
 def restart(guest):
@@ -272,7 +325,7 @@ def cycle(guest, choice, task, lab, number):
         scan_memory(guest, choice, unused=True)
         record("before", paths[0], "--scenario", "Cold start of " + task + " on a disposable emulator",
                "--mode", "cold", "--resources", "--min-gain-ms", "100", "--timing-error-ms", "10",
-               "--conditions", f"API 34, one vCPU, same file task, memory-only worker {guest.mb} MiB in references")
+               "--conditions", f"API 34, fixed AVD, same {task} task, memory-only worker {guest.mb} MiB in references")
         follow = ("--baseline", paths[0])
         with disabled(cli, choice, guest.guard, ("--trial", paths[0], "--keep-function", "home")):
             record("after", paths[1], *follow)
@@ -286,6 +339,7 @@ def cycle(guest, choice, task, lab, number):
                 or report["optimization_review"] == "benefit_observed_in_one_trial"):
             raise ValueError("unverified function treated as a measured benefit")
         recheck(cli, choice, paths, "same_boot")
+        check_receipt(cli, choice, paths[-1])
         print("RC_SNAPSHOTS", number, comparable_phases, json.dumps(report["resource_snapshots"]))
     finally:
         stop_worker(guest)
@@ -300,7 +354,7 @@ def run(guest, choice, lab):
     if guest.original not in (0, 1) or guest.pid(PACKAGE):
         raise ValueError("unexpected initial fixture state")
     guest.check_state(False)
-    tasks = guest.preflight()
+    tasks = ready_tasks(guest)
     task = "files" if "files" in tasks else tasks[0]
     guest.scan(choice, "idle")
     memory_only = os.environ.get("RC_MEMORY_ONLY") == "yes"
@@ -317,6 +371,7 @@ def run(guest, choice, lab):
     print("RC_SERIES", json.dumps(result))
     choice = restart(guest)
     recheck(guest.host.cli, choice, second, "different_boot")
+    check_receipt(guest.host.cli, choice, second[-1])
     if "active_receipt" in guest.host.cli("cleanup-plan", choice):
         raise ValueError("unexpected pending receipt after restart")
     if not memory_only:

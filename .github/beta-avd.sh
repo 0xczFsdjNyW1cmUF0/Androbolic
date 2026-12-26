@@ -70,8 +70,12 @@ if [[ "$ACCEPTANCE_MODE" == pressure ]]; then
   [[ "$ANDROID_API" == 25 || "$ANDROID_API" == 34 ]]
   ram=1536
   if [[ "$ANDROID_API" == 34 ]]; then ram=2048; fi
+  cores=1
+  # The separate memory-only rehearsal has no CPU competitor. Give the
+  # Android 14 system services another core during boot and throughout both cycles.
+  if [[ "${RC_MEMORY_ONLY:-no}" == yes ]]; then cores=2; fi
   sed -i -E '/^hw\.(cpu\.ncore|ramSize|lcd\.(width|height|density))=/d' "$ANDROID_AVD_HOME/$avd.avd/config.ini"
-  printf 'hw.cpu.ncore=1\nhw.ramSize=%s\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=320\n' "$ram" >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+  printf 'hw.cpu.ncore=%s\nhw.ramSize=%s\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=320\n' "$cores" "$ram" >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
 fi
 gpu=swiftshader_indirect
 if (( ANDROID_API == 10 )); then

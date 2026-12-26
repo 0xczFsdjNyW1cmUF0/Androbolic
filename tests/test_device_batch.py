@@ -316,6 +316,9 @@ class DeviceBatchTests(unittest.TestCase):
         self.assertEqual((applied["status"], self.android.state), ("applied", 3))
         profile.unlink()
         self.assertEqual(self.command("group-rollback", self.choice, applied["receipt"])["status"], "restored")
+        status = self.command("rollback-check", self.choice, applied["receipt"], "--group")
+        self.assertTrue(status["state_verified"])
+        self.assertEqual(status["functional_checks"]["home"], "unchecked")
         self.assertEqual(self.android.writes, ["disable-user", "default-state"])
 
     def test_explicit_archive_after_firmware_change_keeps_recovery_history(self):
