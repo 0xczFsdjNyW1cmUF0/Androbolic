@@ -30,7 +30,7 @@ def load_matrix():
     return matrix
 
 
-def build_batch(profile, matrix=None, *, purpose=None, device_type=None):
+def build_batch(profile, matrix=None, *, purpose=None, device_type=None, ram_mib=None):
     if matrix is None:
         matrix = load_matrix()
     rules = features.load_catalog()
@@ -51,7 +51,7 @@ def build_batch(profile, matrix=None, *, purpose=None, device_type=None):
         "schema_version": 1,
         "api_level": api,
         "android": version.get("android"),
-        "reuse": reuse.plan(profile, purpose, device_type),
+        "reuse": reuse.plan(profile, purpose, device_type, ram_mib=ram_mib),
         "mode": "read_only_with_simulation" if baseline else "read_only_only",
         "live_writes": False,
         "checks": version.get("checks", ["unverified_firmware_policy"]),
@@ -148,6 +148,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan", help="select a batch offline")
     reuse.arguments(plan)
+    plan.add_argument("--ram-mib", type=int, help="estimated memory for an offline workload plan")
     input_group = plan.add_mutually_exclusive_group()
     input_group.add_argument("--api-level", type=int)
     input_group.add_argument("--profile", type=Path)
@@ -160,7 +161,7 @@ def main():
     try:
         if args.command == "plan":
             profile = features.load_profile(args.profile) if args.profile else {"api_level": args.api_level}
-            result = build_batch(profile, purpose=args.purpose, device_type=args.device_type)
+            result = build_batch(profile, purpose=args.purpose, device_type=args.device_type, ram_mib=args.ram_mib)
         elif args.command == "inspect":
             executable = find_adb(cache_dir(), platform.system(), supported_only=True)
             if executable is None:

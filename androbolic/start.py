@@ -501,6 +501,8 @@ def main():
     group_rollback.add_argument("--confirm-uncertain", action="store_true")
     group_archive.add_argument("receipt")
     group_archive.add_argument("--confirm", required=True, metavar="RECEIPT")
+    catalog = commands.add_parser("firmware-catalog", help="show sourced emulator observations offline")
+    catalog.add_argument("--api-level", type=int, help="restrict to one API level without matching a device")
     firmware_review = commands.add_parser("firmware-review", help="match reviewed package evidence to this firmware")
     firmware_review.add_argument("choice", help="the ID returned by discover")
     firmware_review.add_argument("package")
@@ -608,6 +610,18 @@ def main():
     record.add_argument("--timing-error-ms", type=int, help="uncertainty per reading, set with --min-gain-ms")
     record.add_argument("--conditions", help="private baseline conditions for the timed comparison")
     record.add_argument("--same-conditions", action="store_true", help="confirm matching conditions in this phase")
+    manual = commands.add_parser("workload-check", help="review an owner-timed manual workload change offline")
+    manual.add_argument("--purpose", required=True, choices=reuse.WORKLOADS)
+    manual.add_argument("--device-type", required=True, choices=reuse.DEVICE_CHECKS)
+    for phase in ("before", "after", "restored"):
+        manual.add_argument("--" + phase + "-ms", type=int, nargs="+", required=True)
+    manual.add_argument("--min-gain-ms", type=int, required=True)
+    manual.add_argument("--timing-error-ms", type=int, required=True)
+    manual.add_argument("--min-gain-percent", type=int)
+    manual.add_argument("--same-conditions", action="store_true")
+    manual.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
+    manual.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
+                        help="report works only if verified throughout the entire manual comparison")
     series = commands.add_parser("trial-series", help="review repeated timed changes and rollback offline")
     series.add_argument("--cycle", type=Path, action="append", nargs="+", required=True, metavar="FILE",
                         help="BEFORE [CONTROL] AFTER RESTORED, repeat in chronological order")
@@ -664,6 +678,16 @@ def main():
             from .lab import run
 
             print(json.dumps(run(args.scenario), indent=2))
+            return
+        if args.command == "firmware-catalog":
+            from .firmware_catalog import catalogue
+
+            print(json.dumps(catalogue(args.api_level), indent=2))
+            return
+        if args.command == "workload-check":
+            from . import workload
+
+            print(json.dumps(workload.compare(args), indent=2))
             return
         if args.command == "trial-history":
             from . import trial_history

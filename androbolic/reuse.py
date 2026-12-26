@@ -2,14 +2,16 @@
 
 import re
 
+from . import firmware_catalog, workload
 from .adb_tools import CheckupError
 from .debloat import INVENTORY_LINE
-from .performance import _read
+from .performance import _online_cpus, _read
 
 
 DEVICE_CHECKS = {
     "unknown": (), "phone": ("calls", "notifications", "alarm"),
     "tablet": ("media", "network"), "tv": ("remote-buttons", "hdmi-input", "media", "casting"),
+    "box": ("remote-buttons", "hdmi-output", "media", "casting", "network"),
     "head-unit": ("media", "bluetooth-audio", "camera", "navigation", "steering-controls"),
     "reader": ("remote-buttons",), "watch": ("notifications", "alarm"),
     "player": ("media", "bluetooth-audio"), "navigator": ("navigation",),
@@ -31,6 +33,10 @@ WORKLOADS = {
                   "Compare a single panel with the full layout. Check updates, alarms and touch controls."),
     "playback": (("media",), "Time playback of the same local video until the first frame.",
                  "Compare two resolutions of the same clip and check frame drops and audio sync."),
+    "reference": ((), "Time a lookup until the same result can be read offline.",
+                  "Try a local text index. Verify the same matches and keep the original collection."),
+    "resume": ((), "Time returning to a saved document until it accepts input.",
+               "Use Home to leave the app open and resume it. Record any reload separately."),
     "kiosk": (("network",), "Time one repeatable, non-production task in the approved application.",
               "Preserve device management and verify peripherals and offline recovery with the administrator."),
 }
@@ -56,6 +62,28 @@ def _number(text, pattern, maximum):
         return int(values[0])
 
 
+def _storage(read):
+    from .observation import data_disk
+
+    direct = data_disk(read("cat", "/proc/mounts"))
+    known = {"mmcblk0": "mmc_block", "mmcblk1": "mmc_block", "sda": "sd_block", "vda": "virtio",
+             "nvme0n1": "nvme"}
+    # Probe only fixed paths. Neither a partition path nor a scheduler from Android is a shell operand.
+    kind = known.get(direct)
+    if kind == "mmc_block":
+        attr = ("/sys/block/mmcblk0/device/type" if direct == "mmcblk0" else "/sys/block/mmcblk1/device/type")
+        kind = {"MMC": "mmc", "SD": "sd_card"}.get(read("cat", attr), kind)
+    schedulers = {}
+    for disk in known:
+        if disk != direct and (schedulers or disk not in ("mmcblk0", "sda", "vda")):
+            continue
+        row = read("cat", f"/sys/block/{disk}/queue/scheduler")
+        names = re.findall(r"\[([a-z0-9-]{1,24})\]", row)
+        if len(names) == 1 and names[0] in ("none", "noop", "deadline", "mq-deadline", "bfq", "cfq", "kyber"):
+            schedulers[disk] = names[0]
+    return kind, schedulers.get(direct), next(iter(schedulers.values()), None)
+
+
 def observe(shell, api):
     def read(*args):
         return _read(shell, *args)
@@ -68,23 +96,22 @@ def observe(shell, api):
     abi = prop("ro.product.cpu.abi")
     if abi not in ABIS:
         abi = prop("ro.product.cpu.abilist").split(",")[0]
-    arch = re.search(r"^Processor\s*:\s*ARMv([5678])\b", read("cat", "/proc/cpuinfo"), re.M)
-    scheduler = None
-    for disk in ("mmcblk0", "sda", "vda"):
-        row = read("cat", f"/sys/block/{disk}/queue/scheduler")
-        names = re.findall(r"\[([a-z0-9-]{1,24})\]", row)
-        if len(names) == 1 and names[0] in ("none", "noop", "deadline", "mq-deadline", "bfq", "cfq", "kyber"):
-            scheduler = names[0]
-            break
+    processors = re.findall(r"^Processor[ \t]*:[ \t]*(.*)$", read("cat", "/proc/cpuinfo"), re.M)
+    arch = re.match(r"ARMv([5678])(?:TEJ|TE|[lb])?\b", processors[0]) if len(set(processors)) == 1 else None
+    online = _online_cpus(read("cat", "/sys/devices/system/cpu/online"))
+    disk, data_scheduler, scheduler = _storage(read)
     processes = read("ps").splitlines()
     process_count = None
     if (len(processes) > 1 and processes[0].split()[:3] == ["USER", "PID", "PPID"]
             and all(re.match(r"^\s*\S+\s+\d+\s+\d+\s+", line) for line in processes[1:])):
         process_count = len(processes) - 1
-    runtime = prop("persist.sys.dalvik.vm.lib.2") or prop("persist.sys.dalvik.vm.lib")
+    runtimes = {prop("persist.sys.dalvik.vm.lib.2"), prop("persist.sys.dalvik.vm.lib")} - {""}
+    runtime = next(iter(runtimes)) if len(runtimes) == 1 else None
     mem = read("cat", "/proc/meminfo")
     free = _number(mem, r"^MemFree:[ \t]+([0-9]{1,14}) kB[ \t]*$", 2**48)
-    total = _number(mem, r"^MemTotal:[ \t]+([0-9]{1,14}) kB[ \t]*$", 2**48)
+    total = None
+    if sum(line.lstrip().startswith("MemTotal:") for line in mem.splitlines()) == 1:
+        total = _number(mem, r"^MemTotal:[ \t]+([0-9]{1,14}) kB[ \t]*$", 2**48) or None
     gpu = re.fullmatch(r"([0-9]{1,16})\s+([0-9]{1,16})", read("cat", "/sys/class/kgsl/kgsl-3d0/gpubusy"))
     busy = None
     if gpu and 0 <= int(gpu[1]) <= int(gpu[2]) and int(gpu[2]):
@@ -105,15 +132,18 @@ def observe(shell, api):
     return {
         "form_factors": types, "abi": abi if abi in ABIS else None,
         "cpu_arch": "armv" + arch[1] if arch else None,
+        "online_cpus": online if online is not None and 1 <= online <= 4096 else None,
+        "data_disk": disk, "data_scheduler": data_scheduler,
         "io_scheduler": scheduler, "process_count": process_count,
         "runtime": {"libdvm.so": "dalvik", "libart.so": "art", "libartd.so": "art"}.get(runtime),
         "free_ram_kib": free if total and free is not None and free <= total else None,
+        "total_ram_kib": total,
         "gpu_busy_percent": busy, "package_count": count, "window_animation_scale": animation,
         "battery_temperature_c": temperature / 10 if temperature is not None and temperature >= -500 else None,
     }
 
 
-def plan(profile, purpose=None, device_type=None, observations=None):
+def plan(profile, purpose=None, device_type=None, observations=None, *, ram_mib=None):
     purpose = purpose or "everyday"
     if purpose not in WORKLOADS or device_type is not None and device_type not in DEVICE_CHECKS:
         raise CheckupError("Choose a known device class and reuse task.")
@@ -166,6 +196,8 @@ def plan(profile, purpose=None, device_type=None, observations=None):
     return {
         "live_writes": False, "speedup_measured": False, "device_type": selected, "purpose": purpose,
         "keep_functions": sorted(preserve), "task": task, "experiment": experiment,
+        "workload": workload.plan(api, purpose, selected, observed, ram_mib),
+        "emulator_observations": firmware_catalog.catalogue(api)["observations"] if api else [],
         "observations": observed, "recommendations": recommendations,
         "unknown": ["app_dependencies", "device_functions", "hardware_performance", "firmware_safety"],
         "trial": ["before", "after", "restored"],

@@ -8,11 +8,11 @@
 
 ## Work toward a release candidate
 
-Beta.7 archive e26b1ed passed its 73 focused Windows checks. Beta.8 adds system
-and interval comparisons, a launch plan and guarded pressure advice. Reproduced a
-cross-session power mismatch and missing-scope failure before fixing both. Next,
-extend legacy device profiles and keep AVD evidence separate from OEM builds.
-The damaged-record and conflicting-memory cases reproduced locally. Review system costs next.
+Beta.7 e26b1ed and beta.8 e3d5a93 passed 73 and 138 focused Windows checks from
+their archives. All four observation review findings were reproduced and fixed.
+Beta.9 adds profiles and sourced emulator observations. The planning matrix includes
+37 API levels, 12 classes, 10 workloads and three RAM bands. No physical builds
+are shipped in the catalogue. Continue with single-step guidance and recovery.
 See the [milestones](../milestones.ru.md) for reproduction steps.
 
 - Follow the [roadmap](../landscape.md) and [repeatable trial procedure](../repeatable-trials.md). `trial-series` compares 2–30 complete, independent cycles with the same supported operation and predeclared conditions, threshold and timing uncertainty. A passing result is limited to the records supplied. Keep negative outcomes visible.
