@@ -153,6 +153,55 @@ class DeviceBatch:
                 return None
         return "stale_steps" if stale else None
 
+    def _legacy_protections(self, steps):
+        """Untimed beta 5/6 groups duplicated all owner protections in each app step."""
+        error = "Cannot prove the original protections from these group steps."
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 16:
+            raise CheckupError(error)
+        animations = {v: k for k, v in cleanup.ANIMATION_SETTINGS.items()}
+        actions, targets, apps, background = [], set(), set(), set()
+        sample = None
+        for step in steps:
+            key = step.get("id") if isinstance(step, dict) else None
+            if (not isinstance(key, str) or key in targets or step.get("status") != "restored"
+                    or not isinstance(step.get("before"), dict)):
+                raise CheckupError(error)
+            targets.add(key)
+            kind, _, target = key.partition(":")
+            if kind == "animation" and target in animations:
+                actions.append({"kind": kind, "action": animations[target]})
+            elif (kind in ("package", "background") and target not in apps
+                  and debloat.PACKAGE_LINE.fullmatch("package:" + target)):
+                sample = step["before"].get("plan")
+                apps.add(target)
+                if kind == "background":
+                    background.add(target)
+                actions.append({"kind": "package", "package": target})
+            else:
+                raise CheckupError(error)
+        if not isinstance(sample, dict):
+            raise CheckupError(error)
+        kept, functions = sample.get("keep_packages", []), sample.get("keep_functions", [])
+        if (not isinstance(kept, list) or not isinstance(functions, list)
+                or not all(isinstance(item, str) for item in kept + functions)):
+            raise CheckupError(error)
+        # Rebuild both sides without a trial or profile. Any different owner check,
+        # installation, Home, missing field or timed step invalidates this fallback.
+        fresh = self.prepare(actions, keep_packages=kept, keep_functions=functions, trial_id=None, base=None)
+        # AOSP may prune an explicit allow after restoring AppOps. Rebuild the
+        # app identity using the enabled package, then require the exact saved
+        # restriction and let the normal recovery reader verify its UID and mode.
+        for step in fresh:
+            plan = step["before"]["plan"]
+            if plan.get("package") in background:
+                step["id"] = "background:" + plan["package"]
+                restored = {**plan, "kind": "background", "enabled": plan["previous"],
+                            "uid": int(plan["installation"][0]), "previous": "allow", "value": "ignore"}
+                step["before"]["plan"] = step["after"]["plan"] = restored
+        if cleanup.digest(steps) != cleanup.digest([{**step, "status": "restored"} for step in fresh]):
+            raise CheckupError(error)
+        return {"functions": functions, "packages": kept, "home": sample["home"]}
+
     def measurement_checkpoint(self, receipt, phase, baseline):
         def prepare(db, steps, checks):
             cleanup.require_latest_change(db, self.identity, receipt, require_marker=phase == "recheck")
@@ -161,7 +210,8 @@ class DeviceBatch:
             self.kept = set(checks["packages"])
             self._check_kept()
 
-        return self.journal.measurement_checkpoint(receipt, phase, baseline, prepare)
+        return self.journal.measurement_checkpoint(receipt, phase, baseline, prepare,
+                                                   legacy_checks=self._legacy_protections)
 
     def _check_kept(self):
         if self.kept and self.kept - cleanup.inventory(self.device, "-e"):

@@ -127,6 +127,93 @@ class ReceiptCheckTests(unittest.TestCase):
         self.apply()
         self.rejected(receipt, "--group")
 
+    def test_legacy_background_group_accepts_pruned_default_only_on_verified_restoration(self):
+        self.android = BackgroundAndroid()
+        self.select()
+        target = self.directory / "changes.json"
+        target.write_text(json.dumps([{"kind": "background", "package": PACKAGE}]), encoding="utf-8")
+        args = (self.choice, target, "--keep-function", "notifications")
+        plan = self.command("group-plan", *args)
+        receipt = self.command("group-apply", *args, "--confirm", plan["plan_id"])["receipt"]
+        with cleanup.journal(self.directory) as db, db:
+            db.execute("DELETE FROM group_measurements WHERE receipt=?", (receipt,))
+        self.command("group-rollback", self.choice, receipt)
+        adb = self.android.adb
+        def pruned(*args, **kwargs):
+            if args[-2:] == (PACKAGE, "RUN_ANY_IN_BACKGROUND"):
+                return "No operations.\nDefault mode: allow"
+            return adb(*args, **kwargs)
+        with patch.object(self.android, "adb", pruned):
+            checked = self.command("rollback-check", self.choice, receipt, "--group")
+            self.assertTrue(checked["state_verified"])
+            self.assertEqual(checked["functional_checks"]["notifications"], "unchecked")
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.command("group-plan", *args)
+        self.android.mode = "ignore"
+        self.rejected(receipt, "--group")
+        self.assertEqual(self.android.appops_writes, ["ignore", "allow"])
+
+    def _old_group(self):
+        required = "org.example.required"
+        self.android.extra_enabled_apps = (required,)
+        receipt = self.apply(group=True, options=("--keep-package", required))
+        with cleanup.journal(self.directory) as db, db:
+            db.execute("DELETE FROM group_measurements WHERE receipt=?", (receipt,))
+        self.command("group-rollback", self.choice, receipt)
+        return receipt
+
+    def test_untimed_legacy_group_can_prove_protections_from_matching_package_steps(self):
+        receipt = self._old_group()
+        writes = list(self.android.writes)
+        report = self.command("rollback-check", self.choice, receipt, "--group")
+        self.assertTrue(report["state_verified"])
+        self.assertEqual(report["functional_checks"], {"home": "unchecked", "notifications": "unchecked"})
+        self.assertFalse(report["live_writes"])
+        for attr, value in (("app_uid", "12325"), ("home_resolves", False), ("scale", "0.5"),
+                            ("extra_enabled_apps", ())):
+            with self.subTest(attr=attr), patch.object(self.android, attr, value):
+                self.rejected(receipt, "--group")
+        with cleanup.journal(self.directory) as db, db:
+            self.assertIsNone(db.execute("SELECT * FROM group_measurements").fetchone())
+            db.execute("DELETE FROM latest_change")
+        self.rejected(receipt, "--group")
+        self.assertEqual(self.android.writes, writes)
+
+    def test_legacy_recheck_refuses_missing_or_conflicting_protections_and_timed_steps(self):
+        receipt = self._old_group()
+        with cleanup.journal(self.directory) as db:
+            raw = db.execute("SELECT steps FROM runs WHERE receipt=?", (receipt,)).fetchone()[0]
+        for flaw in ("no_package", "missing_installation", "home", "lost_plan", "changed_checks",
+                     "timed", "partial", "duplicate", "absent_step", "malformed"):
+            rows = json.loads(raw)
+            if flaw == "no_package":
+                rows.pop()
+            elif flaw == "missing_installation":
+                for side in ("before", "after"):
+                    del rows[1][side]["plan"]["installation"]
+            elif flaw == "home":
+                for side in ("before", "after"):
+                    rows[0][side]["plan"]["home"] = "another/.Home"
+            elif flaw == "lost_plan":
+                del rows[0]["before"]["plan"]
+            elif flaw == "changed_checks":
+                rows[1]["after"]["plan"]["keep_packages"] = []
+            elif flaw == "timed":
+                for side in ("before", "after"):
+                    rows[1][side]["plan"]["trial_id"] = "a"*64
+            elif flaw == "partial":
+                rows[1]["status"] = "skipped"
+            elif flaw == "duplicate":
+                rows.append(rows[1])
+            elif flaw == "absent_step":
+                rows = []
+            elif flaw == "malformed":
+                rows[1]["before"]["plan"]["keep_packages"] = "org.example.required"
+            with cleanup.journal(self.directory) as db, db:
+                db.execute("UPDATE runs SET steps=? WHERE receipt=?", (json.dumps(rows), receipt))
+            with self.subTest(flaw=flaw):
+                self.rejected(receipt, "--group")
+
     def test_receipt_without_installation_evidence_or_latest_marker_does_not_pass(self):
         receipt = self.apply()
         self.command("rollback", self.choice, receipt)

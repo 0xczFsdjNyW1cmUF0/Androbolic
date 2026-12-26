@@ -310,12 +310,12 @@ class BatchJournal:
                 self._check_measurement(db, receipt, measurement, 1)
         return self._result(receipt, status, saved, blocked["id"] if blocked else None)
 
-    def measurement_checkpoint(self, receipt, phase, baseline, prepare):
+    def measurement_checkpoint(self, receipt, phase, baseline, prepare, *, legacy_checks=None):
         with self._transaction() as db:
             row = db.execute(
                 "SELECT runs.status, runs.steps, group_measurements.baseline, "
                 "group_measurements.checks, group_measurements.verified "
-                "FROM runs JOIN group_measurements USING (receipt) WHERE runs.target=? AND runs.receipt=?",
+                "FROM runs LEFT JOIN group_measurements USING (receipt) WHERE runs.target=? AND runs.receipt=?",
                 (self._target(), receipt),
             ).fetchone()
             if row is None:
@@ -335,7 +335,13 @@ class BatchJournal:
                     raise CheckupError("A newer group was started after this rollback.")
             if self.exclusive:
                 self.exclusive(db)
-            steps, checks = json.loads(raw_steps), json.loads(raw_checks)
+            steps = json.loads(raw_steps)
+            if raw_checks is None:
+                if phase != "recheck" or legacy_checks is None or recorded_baseline is not None or verified is not None:
+                    raise CheckupError("The original group protections are unavailable.")
+                checks = legacy_checks(steps)
+            else:
+                checks = json.loads(raw_checks)
             prepare(db, steps, checks)
             if self._first_drift(steps, None, "after" if phase == "after" else "before"):
                 raise CheckupError("The build or device state no longer matches the group receipt.")
