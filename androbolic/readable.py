@@ -70,12 +70,67 @@ _RU = {
 
 
 _EN = {
+    "hdmi-input": "HDMI input", "hdmi-output": "HDMI output",
+    "workload-check": "Compare these tasks manually with workload-check. No changes to Android.",
+    "offer_rollback_now": "A required function failed. Stop changes and offer rollback now.",
+    "offer_rollback": "Benefit unconfirmed. Offer rollback to the owner.",
+    "check_active_change": "Check the unfinished operation and its recovery first.",
     "reduce_background_cpu": "Expected effect — reduce background CPU work.",
     "stop_optional_work": "Expected effect — stop work by the optional app.",
     "respond_to_cpu_demand": "Expected effect — respond sooner to CPU demand.",
     "power_and_heat": "higher power use and temperature",
     "consider_keeping_with_owner": "Discuss keeping the change with the owner. Save the receipt.",
 }
+
+
+_TASKS_RU = {
+    "everyday": ("Переключайтесь между двумя приложениями до отклика на ввод.",
+                 "Сохраните и закройте один ненужный документ. Повторите и отметьте перезагрузки.",
+                 "Откройте документ на прежнем месте и повторите переключение."),
+    "music": ("Замерьте время до первого звука привычной записи.",
+              "Включите локальную копию на той же громкости. Проверьте звук при выключенном экране.",
+              "Вернитесь к исходному источнику, проверьте управление и переключение звука."),
+    "reading": ("Откройте страницу с иллюстрациями и замерьте перелистывание.",
+                "Возьмите текстовую копию той же главы. Проверьте кнопки и сохранение позиции.",
+                "Откройте оригинал на прежнем месте и снова перелистните страницу."),
+    "photo-frame": ("Замерьте время до полного появления следующего снимка.",
+                    "Возьмите отдельные копии по размеру экрана в том же порядке и с тем же интервалом.",
+                    "Выберите исходные фотографии. Проверьте качество и интервал."),
+    "navigation": ("На стоянке замерьте расчёт одного маршрута между двумя точками.",
+                   "На стоянке повторите с имеющейся офлайн-картой и проверьте голосовые подсказки.",
+                   "На стоянке верните исходную карту и параметры маршрута. Проверьте указания."),
+    "dashboard": ("Обновите все панели и замерьте время до отклика на ввод.",
+                  "Просмотрите одну панель отдельно, сохраните оповещения и обновления.",
+                  "Верните исходное расположение и проверьте все источники и оповещения."),
+    "playback": ("Замерьте время до первого кадра местного видео.",
+                 "Попробуйте копию меньшего разрешения. Проверьте пропуски кадров и синхронность звука.",
+                 "Запустите оригинал. Проверьте звук и управление с пульта."),
+    "reference": ("Найдите пять выбранных слов в локальном словаре.",
+                  "Повторите поиск по меньшему текстовому индексу. Сверьте результаты.",
+                  "Верните исходный словарь и повторите пять запросов."),
+    "resume": ("Сохраните документ. Откройте обычным способом и замерьте время до первого ввода.",
+               "Выйдите через Home и вернитесь к задаче из недавних приложений. Отметьте перезагрузки.",
+               "Откройте как обычно. Проверьте сохранённое место и ввод."),
+    "kiosk": ("С администратором замерьте операцию на тестовых данных.",
+              "Попробуйте меньший тестовый набор. Сохраните управление и доступ к периферии.",
+              "Верните тестовые данные. С администратором проверьте восстановление без сети."),
+}
+
+_RAM_RU = {
+    "up_to_256": "Начните с одного небольшого файла. Проверьте перезапуск после выхода через Home.",
+    "up_to_512": "Перейдите в одно другое приложение и обратно. Проверьте сохранение позиции.",
+    "up_to_1024": "Переключайтесь между двумя приложениями. Проверьте перезагрузки и фоновый звук.",
+    "above_1024": "Оцените дефицит памяти в привычной задаче до ограничения фоновой работы.",
+    "unknown": "Объём неизвестен. Повторите одну задачу и отметьте перезагрузки.",
+}
+
+
+def _manual_steps(result, ru):
+    work = result["workload"]
+    labels = ("До", "Проба", "Вернуть") if ru else ("Before", "Trial", "Restore")
+    steps = _TASKS_RU[result["purpose"]] if ru else (work["baseline"], work["alternative"], work["restore"])
+    memory = "ОЗУ — " + _RAM_RU[work["memory_band_mib"]] if ru else "RAM — " + work["memory_test"]
+    return [memory, *(f"{name} — {step}" for name, step in zip(labels, steps))]
 
 
 def _readings(row, phases, ru):
@@ -128,6 +183,9 @@ def render(result, language):
         ms = " → ".join(str(values[p]["median_ms"]) if p in values else "—" for p in phases)
         lines.append(ms + (" мс" if ru else " ms"))
         lines.extend(_readings(row, phases, ru))
+        lower = row.get("criterion", row).get("lower_bound_ms")
+        if lower is not None:
+            lines.append(f"Нижняя граница выигрыша — {lower} мс" if ru else f"Lower bound on gain — {lower} ms")
         issues = row.get("criterion", row).get("issues", row.get("environment_issues", ()))
         if issues:
             lines.append(names(issues))
@@ -141,6 +199,12 @@ def render(result, language):
         lines.append("Только на стоянке." if ru else "Park before working on a vehicle.")
     if "keep_functions" in result:
         lines.append(("Сохранить и проверить — " if ru else "Keep and test — ") + names(result["keep_functions"]))
+    if result.get("next_step") == "workload-check" and result.get("workload", {}).get("manual_only"):
+        lines.extend(_manual_steps(result, ru))
+    if isinstance(result.get("resource_snapshots"), list):
+        sample = {"resource_snapshots": dict(enumerate(result["resource_snapshots"])),
+                  "system": {"snapshots": dict(enumerate(result.get("system", {}).get("snapshots", [])))}}
+        lines.extend(_readings(sample, range(len(result["resource_snapshots"])), ru))
     if result.get("keep_packages"):
         lines.append("Повторите каждый --keep-package при создании плана и применении." if ru else
                      "Repeat every --keep-package option when planning and applying the change.")
@@ -150,6 +214,11 @@ def render(result, language):
         item = result["recommendation"]
         target = item.get("package") or f'{item["policy"]} {item["previous"]} → {item["value"]}'
         lines.extend([names(item["reasons"]), f'{target} · {item["next_plan"]} · {item["rollback"]}'])
+        for key, title, scale in (("cpu_percent", "CPU, %", 1), ("pss_kib", "PSS, МиБ" if ru else "PSS, MiB", 1024)):
+            samples = item.get(key) or []
+            if any(value is not None for value in samples):
+                values = ["?" if value is None else str(round(value / scale, 1)) for value in samples]
+                lines.append(title + " — " + " → ".join(values))
         if "expected_effect" in item:
             lines.append(label(item["expected_effect"]))
             lines.append(("Риски — " if ru else "Risks — ") + names(item["risks"]))
@@ -166,6 +235,14 @@ def render(result, language):
                      + str(result["supporting_cycles"]))
     if result.get("system", {}).get("defer"):
         lines.append(names(result["system"]["defer"]))
+    limits = result.get("threshold")
+    if limits:
+        unit = " мс" if ru else " ms"
+        minimum = str(limits["min_gain_ms"]) + unit
+        if "min_gain_percent" in limits:
+            minimum += (" и " if ru else " and ") + str(limits["min_gain_percent"]) + "%"
+        lines.append(("Минимальный выигрыш — " if ru else "Minimum gain — ") + minimum)
+        lines.append(("Погрешность — ±" if ru else "Timing uncertainty — ±") + str(limits["timing_error_ms"]) + unit)
     if "timing" in result or "timeline" in result or "cycles" in result:
         lines.append("Медианы до → после → после возврата" if ru else "Medians before → after → restored")
     if "timing" in result:
@@ -191,7 +268,7 @@ def render(result, language):
     if result.get("rollback_verified") is False:
         lines.append("Возврат по данным владельца. Состояние устройства не проверено." if ru else
                      "Owner-reported restoration. Device state was not verified.")
-    if result.get("requires_owner_approval"):
+    if result.get("requires_owner_approval") and result.get("recommendation"):
         lines.append("Ускорение не подтверждено. Для изменения нужен новый план и подтверждение владельца." if ru else
                      "Speedup unconfirmed. Changes require a fresh plan and the owner's approval.")
     return "\n".join(lines)

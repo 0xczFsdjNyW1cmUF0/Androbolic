@@ -53,6 +53,9 @@ class ReadableTests(unittest.TestCase):
         choice = cli(device.adb, self.directory, "discover", "--wait", "0")["devices"][0]["id"]
         text = self.text("guide", choice, "--device-type", "phone", "--purpose", "music", device=device)
         self.assertIn("background-plan", text)
+        self.assertIn("CPU, %", text)
+        self.assertIn("Доступно ОЗУ", text)
+        self.assertIn("→", text)
         self.assertIn(PACKAGE, text)
         self.assertIn("уведомления", text.lower())
         self.assertIn("измер", text.lower())
@@ -74,10 +77,48 @@ class ReadableTests(unittest.TestCase):
         self.assertIn("--keep-package", text)
         self.assertNotIn(PACKAGE, text)
 
+    def test_every_limited_workload_has_readable_before_change_and_restore_in_both_languages(self):
+        from androbolic import reuse, readable
+        for purpose in reuse.WORKLOADS:
+            for ram in (256, 512, 1024, 2048, None):
+                result = reuse.plan({"api_level": 10}, purpose, "box", ram_mib=ram)
+                result.update(next_step="workload-check", requires_owner_approval=True, api_level=10)
+                for lang, labels in (("ru", ("До — ", "Проба — ", "Вернуть — ", "ОЗУ", "выход HDMI")),
+                                     ("en", ("Before — ", "Trial — ", "Restore — ", "RAM", "HDMI output"))):
+                    with self.subTest(purpose=purpose, ram=ram, lang=lang):
+                        text = readable.render(result, lang)
+                        for label in labels:
+                            self.assertIn(label, text)
+                        if lang == "en":
+                            self.assertIn(result["workload"]["alternative"], text)
+                        else:
+                            self.assertNotIn(result["workload"]["alternative"], text)
+                        self.assertNotIn("cleanup-plan", text)
+                        self.assertIn("workload-check", text)
+                        if purpose == "navigation":
+                            self.assertIn("стоянке" if lang == "ru" else "Park", text)
+
+    def test_report_and_history_show_actual_threshold_uncertainty_and_conservative_gain(self):
+        from androbolic import trial, trial_series
+        paths = self.cycle(delay=550)
+        limits = trial_series.threshold(trial.load_record(paths[0])["protocol"])
+        for row in (cli(None, self.directory, "trial-report", *paths[:2], "--restored", paths[2]),
+                    cli(None, self.directory, "trial-history", self.directory)):
+            self.assertEqual(row["threshold"], limits)
+            for lang in ("ru", "en"):
+                from androbolic.readable import render
+                text = render(row, lang)
+                self.assertIn("±"+str(limits["timing_error_ms"]), text)
+                self.assertIn("Минимальный выигрыш" if lang == "ru" else "Minimum gain", text)
+                self.assertIn("Нижняя граница" if lang == "ru" else "Lower bound", text)
+
     def test_manual_review_includes_unchecked_function_and_no_claim_of_verified_rollback(self):
         text = self.text("workload-check", "--purpose", "reading", "--device-type", "reader",
                          "--before-ms", *[500]*5, "--after-ms", *[200]*5, "--restored-ms", *[500]*5,
-                         "--min-gain-ms", 25, "--timing-error-ms", 5, "--same-conditions")
+                         "--min-gain-ms", 25, "--min-gain-percent", 15, "--timing-error-ms", 5, "--same-conditions")
+        self.assertIn("15%", text)
+        self.assertIn("±5", text)
+        self.assertIn("290 мс", text)
         self.assertIn("Home", text)
         self.assertIn("не проверен", text.lower())
         self.assertIn("500 → 200 → 500", text)

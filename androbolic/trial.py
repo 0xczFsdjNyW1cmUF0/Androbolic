@@ -569,6 +569,7 @@ def report(before, after, *, control=None, restored=None, include_device_profile
                                                "avoid_regression"):
             summary["optimization_review"] = "benefit_not_established"
     if "protocol" in before:
+        summary["threshold"] = trial_series.threshold(before["protocol"])
         summary["criterion"] = trial_series.criterion(records, timing, checks, environment)
         issues = summary["criterion"]["issues"]
         summary["next_step"] = trial_series.next_step(records, timing, issues)

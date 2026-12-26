@@ -84,7 +84,7 @@ def review(device, directory, before, after, folder, *, profile_checks=()):
     outcome = {"next_step": report["next_step"], "live_writes": False, "hardware_qualified": False,
                "active_state_verified": True, "supporting_cycles": 0, "history_authenticated": False,
                "timing": report["timing"], "functional_checks": report["functional_checks"],
-               "criterion": report["criterion"], "keep_receipt": True}
+               "threshold": report["threshold"], "criterion": report["criterion"], "keep_receipt": True}
     for key in ("system", "intervals", "resource_snapshots"):
         if key in report:
             outcome[key] = report[key]
