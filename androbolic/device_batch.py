@@ -320,7 +320,10 @@ def run(device, directory, args):
         return journal.rollback(args.receipt, confirm_uncertain=args.confirm_uncertain)
     if journal.active():
         raise CheckupError("Resolve the active group receipt first. Use group-status to find it.")
-    trial_id = cleanup.digest(trial.baseline_for(device, args.trial, starting_in=directory)) if args.trial else None
+    trial_id = None
+    if args.trial:
+        baseline = trial.baseline_for(device, args.trial, starting_in=directory, keep_packages=args.keep_package)
+        trial_id = cleanup.digest(baseline)
     actions = load_manifest(args.manifest)
     journal.scope.extend((actions, sorted(set(args.keep_package)), sorted(set(args.keep_function)), trial_id))
     steps = group.prepare(actions, keep_packages=args.keep_package, keep_functions=args.keep_function,

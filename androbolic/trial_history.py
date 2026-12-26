@@ -120,7 +120,7 @@ def review(folder, *, profile_checks=()):
             if "work_ms" in before:
                 row["activities"] = {
                     name: {"timing": {item["phase"]: trial.stats(item, name + "_ms") for item in ordered}}
-                    for name in ("work", "switch")}
+                    for name in trial_series.activities(before)}
         else:
             result = trial.report(**records, profile_checks=profile_checks)
             row.update(result["criterion"], timing=result["timing"])

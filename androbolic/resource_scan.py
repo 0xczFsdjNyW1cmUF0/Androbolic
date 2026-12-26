@@ -5,7 +5,7 @@ import re
 from statistics import median
 import time
 
-from . import background_trial, cleanup, performance, system_profile, trial
+from . import background_trial, cleanup, observation, performance, system_profile, trial
 from .adb_tools import CheckupError
 
 
@@ -390,7 +390,20 @@ def propose(device, app, uid, reasons, keep, functions, unused):
     return None, "review_only"
 
 
-def scan(device, directory, keep=(), functions=(), unused=(), *, system=False, legacy_estimate=False):
+def process_continuity(frames, uid):
+    """Compare visible (pid, start time) pairs. A UID may own several processes."""
+    identities = [set(frame.processes.get(uid, ())) for frame in frames]
+    if not identities or not identities[0]:
+        return "unknown"
+    if not identities[-1]:
+        return "no_longer_visible"
+    if not identities[0].intersection(identities[-1]):
+        return "different_processes"
+    return "common_process" if set.intersection(*identities) else "unknown"
+
+
+def scan(device, directory, keep=(), functions=(), unused=(), *, system=False, legacy_estimate=False,
+         watch_returns=False):
     device.require_supported()
     if device.user != "0" or set(keep) & set(unused):
         raise CheckupError("Use user 0 and keep required and unused apps separate.")
@@ -407,6 +420,12 @@ def scan(device, directory, keep=(), functions=(), unused=(), *, system=False, l
                   and not cleanup.protected_name(name)}
     if set(unused) - set(candidates):
         raise CheckupError("Unused app is missing, protected, disabled or does not have a dedicated UID.")
+    # Keep target observations separate from competitors. Losing sight of
+    # a process never establishes memory pressure or authorises a change.
+    targets = sorted(set(keep)) if watch_returns else []
+    tracked = {name: ownership[name] for name in targets if name in ownership
+               and 10000 <= ownership[name] < 20000 and counts[ownership[name]] == 1}
+    exits = {name: observation.app_exit_snapshot(device, name, uid) for name, uid in tracked.items()}
     frames, visible = [], set()
     states = []
     if system:
@@ -458,6 +477,16 @@ def scan(device, directory, keep=(), functions=(), unused=(), *, system=False, l
                              owner_checks=sorted(set(functions))))
     resources = [first[1], last[1]]
     context = {}
+    if watch_returns:
+        context["target_observations"] = []
+        for name in targets:
+            state, count = "unknown", None
+            if name in tracked:
+                uid = tracked[name]
+                state = process_continuity(frames, uid)
+                current = observation.app_exit_snapshot(device, name, uid)
+                count = observation.new_memory_reports(exits[name], current)
+            context["target_observations"].append(dict(package=name, processes=state, new_low_memory_reports=count))
     if system:
         context["system"] = system_profile.assess(device, resources, states,
                                                    investigate_cpu=bool(stable and not findings and not ineligible))

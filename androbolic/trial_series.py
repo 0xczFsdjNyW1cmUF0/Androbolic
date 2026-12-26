@@ -6,6 +6,21 @@ from . import cleanup, debloat, observation
 from .adb_tools import CheckupError
 
 
+RETURN_MODES = ("resident", "reloaded", "observed-pair", "controlled-pair")
+TRACKS = ("work_ms", "switch_ms", "reload_ms", "reload_work_ms")
+
+
+def activities(record):
+    """Extra measurements required by each record format, in comparison order."""
+    if record["schema_version"] == 2:
+        return ("work", "switch")
+    if record["schema_version"] == 3:
+        if record["mode"] in ("observed-pair", "controlled-pair"):
+            return ("work", "reload", "reload_work")
+        return ("work",)
+    return ()
+
+
 def _digest(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
 
@@ -37,6 +52,9 @@ def verify_environment(device, rules):
 
 
 def validate(record, phase):
+    needs_scope = record.get("schema_version") == 3 and phase == "before"
+    if needs_scope != ("return_scope" in record) or needs_scope and not _digest(record["return_scope"]):
+        raise CheckupError("Invalid app return protections.")
     if "protocol" in record:
         rules = record["protocol"]
         if (phase != "before" or not isinstance(rules, dict)
@@ -56,7 +74,7 @@ def validate(record, phase):
 def check_binding(before, record):
     planned = "protocol" in before
     if (before["schema_version"] != record["schema_version"]
-            or before["schema_version"] == 2 and len(before["samples_ms"]) != len(record["samples_ms"])):
+            or before["schema_version"] >= 2 and len(before["samples_ms"]) != len(record["samples_ms"])):
         raise CheckupError("Match all the measured tasks and counts to the original baseline.")
     if (planned != ("same_conditions" in record) or
             record["phase"] in ("after", "restored") and planned != ("change_scope" in record)):
@@ -152,8 +170,8 @@ def comparison_key(before, records):
     # A review profile can add unanswered checks, never mask differences in the original records.
     return (before["device_build"], before["task"], before["mode"], before["collection"], before["scenario"],
             before["protocol"], "resource_snapshot" in before, "system_snapshot" in before,
-            observation.protocol(before),
-            len(before["samples_ms"]) if before["schema_version"] == 2 else None,
+            observation.protocol(before), before.get("return_scope"),
+            len(before["samples_ms"]) if before["schema_version"] >= 2 else None,
             before.get("interval", {}).get("disk_scope"), before.get("interval", {}).get("disk_source"),
             set().union(*(record["checks"] for record in records)))
 
@@ -186,7 +204,7 @@ def verdict(rows):
 
 def sample_sets(records):
     """Reuse of a whole timing track cannot establish an independent repeat."""
-    keys = ("samples_ms", "work_ms", "switch_ms") if "work_ms" in records[0] else ("samples_ms",)
+    keys = ("samples_ms", *(name + "_ms" for name in activities(records[0])))
     return {tuple(tuple(item[key]) for item in records) for key in keys}
 
 

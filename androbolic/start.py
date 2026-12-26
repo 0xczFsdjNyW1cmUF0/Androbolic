@@ -572,7 +572,7 @@ def main():
     scan = commands.add_parser("resource-scan", help="measure background CPU and memory and suggest a reversible trial")
     guide = commands.add_parser("guide", help="check recovery and choose one evidence-based next step")
     reuse.arguments(guide)
-    guide.add_argument("--symptom", choices=(*SYMPTOMS, "multitasking"), default="app")
+    guide.add_argument("--symptom", choices=(*SYMPTOMS, "multitasking", "reload"), default="app")
     guide.add_argument("--history", type=Path, help="review a local folder of independent completed trials")
     guide.add_argument("--trial", type=Path, help="new baseline outside the history folder")
     for action in (scan, guide):
@@ -610,6 +610,8 @@ def main():
     record.add_argument("output", type=Path, help="new local measurement file")
     record.add_argument("--mode", choices=trial.MODES, help="timing mode; later phases inherit the baseline mode")
     record.add_argument("--scenario", help="private description of the specific task for the baseline")
+    record.add_argument("--keep-package", action="append", default=[], metavar="PACKAGE",
+                        help="protect both switch targets on a return baseline, one option per app")
     record.add_argument("--baseline", type=Path, help="original baseline measurement for later phases")
     record.add_argument("--group", metavar="RECEIPT", help="group receipt for the after or restored measurement")
     record.add_argument("--confirm-reboot", action="store_true",
@@ -617,6 +619,8 @@ def main():
     record.add_argument("--samples-ms", type=int, nargs="+", help="5–30 owner-measured times in milliseconds")
     record.add_argument("--work-ms", type=int, nargs="+", help="timings for a fixed action inside the app")
     record.add_argument("--switch-ms", type=int, nargs="+", help="timings for returning to the existing task with --work-ms")
+    record.add_argument("--reload-ms", type=int, nargs="+", help="return after process loss in a paired trial")
+    record.add_argument("--reload-work-ms", type=int, nargs="+", help="same first action after that return")
     record.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
                         help="report works, fails or unchecked; repeat for each function")
     record.add_argument("--ad-events", type=int, help="ad events the owner observed during the same task")
@@ -862,7 +866,11 @@ def main():
             trial_path = getattr(args, "trial", None)
             if device.user != "0" and trial_path:
                 raise CheckupError("Measurement trials require foreground user 0.")
-            trial_id = cleanup.digest(trial.baseline_for(device, trial_path, starting_in=directory)) if trial_path else None
+            trial_id = None
+            if trial_path:
+                initial = trial.baseline_for(device, trial_path, starting_in=directory,
+                                             keep_packages=getattr(args, "keep_package", ()))
+                trial_id = cleanup.digest(initial)
             if args.command == "resource-scan":
                 from . import resource_scan
                 result = resource_scan.scan(device, directory, args.keep_package, args.keep_function,
@@ -921,6 +929,8 @@ def main():
                                        mode=args.mode, checks=args.check_function, ad_events=args.ad_events,
                                        baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot,
                                        work_ms=args.work_ms, switch_ms=args.switch_ms,
+                                       reload_ms=args.reload_ms, reload_work_ms=args.reload_work_ms,
+                                       keep_packages=args.keep_package,
                                        group_receipt=args.group, resources=args.resources, system=args.system,
                                        observe_seconds=args.observe_seconds, watch_package=args.watch_package,
                                        min_gain_ms=args.min_gain_ms, timing_error_ms=args.timing_error_ms,

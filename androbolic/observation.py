@@ -188,7 +188,15 @@ def _exits(text, package, uid):
     return events
 
 
-def _new_memory_reports(before, after):
+def app_exit_snapshot(device, package, uid):
+    """Read the Android exit history only for an already verified unshared app UID."""
+    if not 30 <= device.api <= 36:
+        return None
+    data = performance._read(device.shell, "dumpsys", "activity", "exit-info", package)
+    return _exits(data, package, str(uid))
+
+
+def new_memory_reports(before, after):
     if before is None or after is None or not before.items() <= after.items():
         return None
     return sum(code == 3 and identity not in before for identity, code in after.items())
@@ -275,7 +283,7 @@ def measure(shell, seconds, *, device=None, package=None, expected=None):
               "swap_in_pages": _difference(vm, vm2, "pswpin"), "swap_out_pages": _difference(vm, vm2, "pswpout"),
               "major_faults": _difference(vm, vm2, "pgmajfault"),
               "zram_change_kib": swap2["zram_used_kib"] - swap["zram_used_kib"] if swap and swap2 else None,
-              "new_low_memory_reports": _new_memory_reports(exits, exits2),
+              "new_low_memory_reports": new_memory_reports(exits, exits2),
               "charge_used_uah": used, "start_level": first["battery_percent"], "end_level": last["battery_percent"],
               "start_deci_c": first["battery_temperature_deci_c"], "end_deci_c": last["battery_temperature_deci_c"],
               "start_power": first["external_power"], "end_power": last["external_power"]}

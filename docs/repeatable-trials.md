@@ -22,6 +22,28 @@ The development branch after RC1 can compare launch, work and switching together
 
 These records use version 2. Compare them separately from version 1 single-activity trials. Leave the recorded fields intact and preserve all files and receipts until recovery is confirmed.
 
+## Return after process loss and first action
+
+For this version 3 trial, choose two apps. For example, leave a book open, switch to notes, return to the book and turn one page. Keep the starting page, time away and readiness cue fixed. Measure the return to that cue separately from the first action after it. Use [reload diagnostics](guide.md#if-the-app-reloads-on-return) to investigate competition for memory.
+
+| `app-switch` mode | `--samples-ms` and `--work-ms` | `--reload-ms` and `--reload-work-ms` |
+| --- | --- | --- |
+| `resident` | Resident return and first action | Omit |
+| `reloaded` | Same task restored in a new process and first action | Omit |
+| `observed-pair` | Resident return and first action | Same task restored in a new process and the same action |
+| `controlled-pair` | Resident return and first action | Same task after controlled process removal on a disposable emulator and the same action |
+
+Replace these example numbers with **your own** measurements and `RESULT` with actual answers. Include every function from `guide`. Set thresholds and uncertainty in advance. A hand-operated stopwatch will rarely support the ±10 ms error in this example.
+
+~~~text
+python3 start.py trial-record ID before app-switch b1.trial.json --mode observed-pair --keep-package com.example.reader --keep-package com.example.notes --scenario "Return to book, turn page" --conditions "Same book and notes, 30 seconds in background" --min-gain-ms 10 --min-gain-percent 20 --timing-error-ms 10 --samples-ms 170 165 195 180 173 --work-ms 125 119 122 131 120 --reload-ms 941 823 912 859 907 --reload-work-ms 220 202 189 211 205 --check-function home=RESULT
+~~~
+
+- Repeat the same set of `--keep-package` options in `guide --trial`, `cleanup-plan` and the approved `cleanup`. Protect at least two distinct enabled apps. The baseline stores a digest of this set. For `after` and `restored`, supply `--baseline b1.trial.json`, the same number of fresh readings and the function checks. These measurements inherit the mode and protections. Only pass `--same-conditions` if true.
+- Record 5–30 samples per metric in every phase. Decide on the order in advance. If you cannot tell which kind of return occurred, or reloads stop after the change, document the difference and leave the paired trial incomplete. Never substitute zero or a resident return. Do not terminate apps on the owner's device to fill a series.
+- The CLI records observer input. It does not launch apps or verify the cause of process loss. The `controlled-pair` mode is diagnostic only and can never support keeping a change. Use separate folders for different modes and store the active cycle outside completed history.
+- Read `timing` for the primary return and `activities.work` for the first action. Paired reports also show `activities.reload` and `activities.reload_work`. Decisions account for every metric, repetition across two cycles, function checks and [verified rollback](#verify-recovery-again).
+
 ## Record the first cycle
 
 Use a fresh selection from `discover`. Inspect the device and review the [maintenance guide](maintenance.md). Substitute actual results for `RESULT` each time. Use `works`, `fails` or `unchecked` for Home and for every other protected function. Only the owner can verify that the functions work.

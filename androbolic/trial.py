@@ -15,7 +15,7 @@ from .adb_tools import CheckupError
 
 PHASES = ("before", "control", "after", "restored")
 TASKS = ("app-start", "app-switch", "home", "custom")
-MODES = ("cold", "warm", "manual")
+MODES = ("cold", "warm", "manual") + trial_series.RETURN_MODES
 CHECK_RESULTS = ("works", "fails", "unchecked")
 CONTROL_VERIFICATIONS = ("device_reported_boot_change", "owner_confirmed")
 PROFILE_PATTERNS = {"model": r"[a-zA-Z0-9_ .()+-]{1,80}", "build": r"[a-zA-Z0-9_./:+-]{1,200}"}
@@ -71,12 +71,22 @@ def change_marker(device, directory):
         return cleanup.change_marker(database, device.key)
 
 
-def baseline_for(device, path, *, starting_in=None):
+def return_scope(device, keep_packages):
+    packages = sorted(set(keep_packages))
+    if len(packages) < 2 or set(packages) - cleanup.inventory(device, "-e"):
+        raise CheckupError("Protect both enabled switch targets with separate --keep-package options.")
+    return cleanup.digest("app-switch", packages)
+
+
+def baseline_for(device, path, *, starting_in=None, keep_packages=()):
     baseline = load_record(path)
     validate(baseline, "before")
     if baseline["synthetic"] or baseline["device_build"] != device_build(device):
         raise CheckupError("The baseline belongs to a different physical device or Android build.")
     if starting_in is not None:
+        if (baseline["schema_version"] == 3
+                and baseline["return_scope"] != return_scope(device, keep_packages)):
+            raise CheckupError("Keep the same switch targets and protected apps as in the baseline.")
         trial_series.verify_environment(device, baseline.get("protocol"))
         marker = change_marker(device, starting_in)
         if marker != baseline.get("change_marker"):
@@ -142,18 +152,25 @@ def capture(device, directory, phase, task, output, timings=None, *,
             mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False,
             group_receipt=None, resources=False, min_gain_ms=None, timing_error_ms=None,
             conditions=None, same_conditions=False, min_gain_percent=None, system=False,
-            observe_seconds=None, watch_package=None, work_ms=None, switch_ms=None):
+            observe_seconds=None, watch_package=None, work_ms=None, switch_ms=None,
+            reload_ms=None, reload_work_ms=None, keep_packages=()):
     if group_receipt is not None and (phase not in ("after", "restored")
                                       or not re.fullmatch(r"[a-f0-9]{32}", group_receipt)):
         raise CheckupError("Use a valid --group receipt only for the after or restored measurement.")
     collection = "terminal_timer" if timings is None else "owner_entered"
-    joint = work_ms is not None or switch_ms is not None
-    if joint:
-        if timings is None or any(len(samples(values)) != len(timings) for values in (work_ms, switch_ms)):
-            raise CheckupError("Use equally sized launch, work and switch samples in every phase.")
-        system = True
-    if baseline is not None and (joint != ("work_ms" in baseline)
-                                 or joint and len(timings) != len(baseline["samples_ms"])):
+    mode = mode or (baseline["mode"] if baseline else "manual")
+    tracks = {key: values for key, values in zip(trial_series.TRACKS, (work_ms, switch_ms, reload_ms, reload_work_ms))
+              if values is not None}
+    version = 3 if mode in trial_series.RETURN_MODES else 2 if tracks else 1
+    if keep_packages and (version != 3 or phase != "before"):
+        raise CheckupError("Declare protected switch targets only on the app return baseline.")
+    protected = return_scope(device, keep_packages) if version == 3 and phase == "before" else None
+    names = trial_series.activities({"schema_version": version, "mode": mode})
+    if (set(tracks) != {name + "_ms" for name in names}
+            or names and (timings is None or any(len(samples(t)) != len(timings) for t in tracks.values()))):
+        raise CheckupError("Supply equal sample counts for every required task in this mode.")
+    if baseline is not None and (version != baseline["schema_version"]
+                                 or names and len(timings) != len(baseline["samples_ms"])):
         raise CheckupError("Use the same tasks and sample counts as the baseline.")
     reference_window = baseline.get("interval") if baseline else None
     if phase != "before":
@@ -163,12 +180,11 @@ def capture(device, directory, phase, task, output, timings=None, *,
             observe_seconds = reference_window["seconds"]
     if watch_package is not None and observe_seconds is None:
         raise CheckupError("Watching an app needs an observation interval.")
-    system = system or observe_seconds is not None
+    system = system or bool(names) or observe_seconds is not None
     resources = resources or system
     if phase == "before":
         if baseline is not None or not isinstance(scenario, str) or not valid_scenario(scenario):
             raise CheckupError("Describe the exact baseline task with --scenario.")
-        mode = mode or "manual"
         trial_id = None
         if same_conditions:
             raise CheckupError("Declare the baseline conditions first.")
@@ -176,7 +192,6 @@ def capture(device, directory, phase, task, output, timings=None, *,
     else:
         if baseline is None or scenario is not None:
             raise CheckupError("Give the original --baseline file for this measurement.")
-        mode = mode or baseline["mode"]
         if (task, mode, collection) != (baseline["task"], baseline["mode"], baseline["collection"]):
             raise CheckupError("Use the baseline task, timing mode and measurement method.")
         scenario = baseline["scenario"]
@@ -193,8 +208,10 @@ def capture(device, directory, phase, task, output, timings=None, *,
         if same_conditions and not rules:
             raise CheckupError("The baseline has no declared trial conditions.")
         trial_series.verify_environment(device, rules)
-    if joint and (task != "app-start" or mode != "cold" or not rules or "min_gain_percent" not in rules):
+    if version == 2 and (task != "app-start" or mode != "cold" or not rules or "min_gain_percent" not in rules):
         raise CheckupError("Joint trials need cold app-start, declared conditions and both gain thresholds.")
+    if version == 3 and (task != "app-switch" or not rules or "min_gain_percent" not in rules):
+        raise CheckupError("Return trials need app-switch, declared conditions and both gain thresholds.")
     answers = _answers(checks)
     if ad_events is not None and not 0 <= ad_events <= 100_000:
         raise CheckupError("Use a nonnegative ad count for the recorded task.")
@@ -255,9 +272,13 @@ def capture(device, directory, phase, task, output, timings=None, *,
     if phase == "before":
         record["device_profile"] = describe_device(same)
         record["change_marker"] = initial_change
-    if joint:
-        # Older readers must reject this record rather than judge the launch alone.
-        record.update(schema_version=2, work_ms=work_ms, switch_ms=switch_ms)
+    if protected:
+        if return_scope(same, keep_packages) != protected:
+            raise CheckupError("The protected apps changed while recording.")
+        record["return_scope"] = protected
+    if names:
+        # A reader unaware of these additional tasks must reject the entire record.
+        record.update(schema_version=version, **tracks)
         validate(record, phase)
     with open(output, "x", encoding="utf-8", opener=_private_file) as file:
         json.dump(record, file, indent=2)
@@ -372,7 +393,7 @@ def validate_resources(snapshot):
 def validate(record, phase):
     valid = (
         isinstance(record, dict) and type(record.get("schema_version")) is int
-        and record.get("schema_version") in (1, 2) and record.get("phase") == phase
+        and record.get("schema_version") in (1, 2, 3) and record.get("phase") == phase
         and type(record.get("synthetic")) is bool and record.get("task") in TASKS and record.get("mode") in MODES
         and isinstance(record.get("device_build"), str)
         and re.fullmatch(r"[a-f0-9]{64}", record["device_build"])
@@ -425,15 +446,19 @@ def validate(record, phase):
     if phase != "control" and control_verification is not None:
         raise CheckupError("Unexpected reboot evidence.")
     samples(record.get("samples_ms"))
-    if record["schema_version"] == 2:
-        if (record["task"] != "app-start" or record["mode"] != "cold" or record["collection"] != "owner_entered"
-                or record["synthetic"] or "system_snapshot" not in record
-                or phase == "before" and "min_gain_percent" not in record.get("protocol", {})
-                or phase != "before" and "same_conditions" not in record
-                or any(len(samples(record.get(key))) != len(record["samples_ms"]) for key in ("work_ms", "switch_ms"))):
-            raise CheckupError("Invalid joint app measurement.")
-    elif "work_ms" in record or "switch_ms" in record:
-        raise CheckupError("Additional tasks require the joint measurement format.")
+    version = record["schema_version"]
+    names = trial_series.activities(record)
+    expected = {name + "_ms" for name in names}
+    if ((version == 3) != (record["mode"] in trial_series.RETURN_MODES)
+            or expected != set(trial_series.TRACKS).intersection(record)):
+        raise CheckupError("Measurement format, mode and activity samples must agree.")
+    if names and (version == 2 and (record["task"], record["mode"]) != ("app-start", "cold")
+                  or version == 3 and record["task"] != "app-switch"
+                  or record["collection"] != "owner_entered" or record["synthetic"] or "system_snapshot" not in record
+                  or phase == "before" and "min_gain_percent" not in record.get("protocol", {})
+                  or phase != "before" and "same_conditions" not in record
+                  or any(len(samples(record[key])) != len(record["samples_ms"]) for key in expected)):
+        raise CheckupError("Invalid multi-activity measurement.")
 
 
 def stats(record, key="samples_ms"):
@@ -551,9 +576,9 @@ def _timing(records, key):
 
 
 def _activities(records, checks, environment, issues):
-    # All three tasks share the same receipt, environment, checks and threshold.
+    # Each activity shares the same receipt, environment, checks and threshold.
     results = {}
-    for name in ("work", "switch"):
+    for name in trial_series.activities(records["before"]):
         timing = _timing(records, name + "_ms")
         result = trial_series.criterion(records, timing, checks, environment)
         if "restored" not in records:
@@ -618,10 +643,12 @@ def report(before, after, *, control=None, restored=None, include_device_profile
         summary["threshold"] = trial_series.threshold(before["protocol"])
         summary["criterion"] = trial_series.criterion(records, timing, checks, environment)
         issues = summary["criterion"]["issues"]
-        if before["schema_version"] == 2:
+        if trial_series.activities(before):
             summary["activities"] = _activities(records, checks, environment, issues)
-            if len(trial_series.sample_sets(list(records.values()))) != 3:
+            if len(trial_series.sample_sets(list(records.values()))) != 1 + len(summary["activities"]):
                 issues.append("duplicate_activity_samples")
+            if before["mode"] == "controlled-pair":
+                issues.append("controlled_reload")
         summary["next_step"] = trial_series.next_step(records, timing, issues)
         if ((issues and summary.get("optimization_review") == "benefit_observed_in_one_trial")
                 or ("slower_observed" in issues and summary.get("optimization_review") == "avoid_regression")):

@@ -87,6 +87,8 @@ def review(device, directory, before, after, folder, *, profile_checks=()):
                "active_state_verified": True, "supporting_cycles": 0, "history_authenticated": False,
                "timing": report["timing"], "functional_checks": report["functional_checks"],
                "threshold": report["threshold"], "criterion": report["criterion"], "keep_receipt": True}
+    if before["schema_version"] == 3:
+        outcome["mode"] = before["mode"]
     for key in ("activities", "system", "intervals", "resource_snapshots"):
         if key in report:
             outcome[key] = report[key]

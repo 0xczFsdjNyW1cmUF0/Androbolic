@@ -44,17 +44,18 @@ def timing_targets(series):
     return result
 
 
-def switch_wait(output, package, component):
+def switch_wait(output, package, component, *, recreated=False):
     """am start -W wall time in the guest. The caller also checks foreground, task and PID."""
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     states = [line for line in lines if line.startswith("LaunchState:")]
     activities = [line for line in lines if line.startswith("Activity:")]
     waits = [line for line in lines if line.startswith("WaitTime:")]
     warning = "Warning: Activity not started, its current task has been brought to the front"
+    expected = "LaunchState: COLD" if recreated else "LaunchState: HOT"
     if (not lines or lines[-1] != "Complete" or lines.count("Complete") != 1
             or [line for line in lines if line.startswith("Status:")] != ["Status: ok"]
             or any("Error:" in line or "Warning:" in line and line.rstrip(".") != warning for line in lines)
-            or states not in ([], ["LaunchState: HOT"], ["LaunchState: UNKNOWN (0)"])
+            or states not in ([], [expected], ["LaunchState: UNKNOWN (0)"])
             or len(activities) > 1 or len(waits) != 1):
         raise ValueError("unverified task switch result")
     if activities:
@@ -90,7 +91,7 @@ def validate_window(row):
             raise ValueError("invalid short I/O observation")
 
 
-def measurement(output, package, inside=False):
+def measurement(output, package, inside=False, *, setup=False):
     lines = output.replace("\r", "").splitlines()
 
     def field(name):
@@ -104,7 +105,8 @@ def measurement(output, package, inside=False):
     value = field("TotalTime")
     if (field("Status") != "ok" or not activity or "Warning:" in output or "Error:" in output
             or (state and state not in (["LaunchState: WARM"], ["LaunchState: HOT"]) and inside)
-            or (state and not inside and state != ["LaunchState: COLD"])
+            or (state and not inside and state != ["LaunchState: COLD"]
+                and not (setup and state == ["LaunchState: WARM"]))
             or not re.fullmatch(r"[1-9]\d{0,5}", value) or int(value) > 600000):
         raise ValueError("Activity startup not verified")
     return int(value), activity[1]
@@ -477,7 +479,7 @@ class Trial:
         verify_screens(ids, pair, self.screens.setdefault(task, pair))
         return times
 
-    def _switch(self, task, seed):
+    def _switch(self, task, seed, *, recreated=False, setup=False):
         package, initial, _ = self.tasks[task]
         if task == "settings":
             initial = ("-n", "com.android.settings/.Settings")
@@ -487,12 +489,18 @@ class Trial:
         previous = self.pid(package) if seed else None
         output = self.read("am", "start", "-W", "--user", "0", *args, *initial)
         if seed:
-            _, launched = measurement(output, package)
+            _, launched = measurement(output, package, setup=setup)
             if canonical(package, launched) != canonical(package, component):
                 raise ValueError("unexpected task seed")
             duration = None
         else:
-            duration = switch_wait(output, package, component)
+            duration = switch_wait(output, package, component, recreated=recreated)
+        identity = self.visible(package, component)
+        if identity[0] == previous:
+            raise ValueError("unverified task seed retained the old process")
+        return identity, duration
+
+    def visible(self, package, component):
         time.sleep(.45)
         for attempt in range(5):
             try:
@@ -510,9 +518,9 @@ class Trial:
                     raise
                 time.sleep(.3)
         pid = self.pid(package)
-        if not pid or pid == previous:
-            raise ValueError("task process unavailable or seed retained the old process")
-        return (pid, token, number), duration
+        if not pid:
+            raise ValueError("task process unavailable")
+        return pid, token, number
 
     def switch_phase(self, name, loaded):
         """Prime two separate tasks, exclude one return each, then keep all five pairs."""

@@ -17,17 +17,19 @@ def runner_transport(host, api):
     return rc.single_transport(host.invoke("adb", "devices", "-l").stdout)
 
 
-def joint_evidence(result, api, total):
+def joint_evidence(result, api, total, *, symptom="multitasking"):
     """Distinguish a missing joint finding from an unsafe or contradictory recommendation."""
+    tasks = (["resident", "work", "reload", "reload_work"] if symptom == "reload" else ["cold", "work", "switch"])
+    review = "review_reload_pressure" if symptom == "reload" else "review_joint_pressure"
     if (result["api_level"] != api or result["live_writes"] is not False or result["speedup_measured"] is not False
             or result["hardware_qualified"] is not False or result["requires_owner_approval"] is not True
             or "plan_id" in result or result["recovery"] != [] or result["home_resolution"] != "verified"
-            or result["symptom"] != "multitasking" or result["measurement_tasks"] != ["cold", "work", "switch"]
+            or result["symptom"] != symptom or result["measurement_tasks"] != tasks
             or "home" not in result["keep_functions"]):
         raise ValueError("unexpected guided action or unverified protections")
     row = result["recommendation"]
     probe = result["recovery_check"]
-    if row is None and probe is None and result["next_step"] == "review_joint_pressure":
+    if row is None and probe is None and result["next_step"] == review:
         return False
     steps = ["record_baseline", "cleanup-plan", "owner_approval", "cleanup", "trial-report", "rollback",
              "rollback-check"]
@@ -150,6 +152,12 @@ def assess(cycles, task, total):
 
 
 class JointTrial(lab.Trial):
+    label = "MIXED"
+    symptom = "multitasking"
+    scenario = "Files launch, open picker and hot return from Settings"
+    task, mode = "app-start", "cold"
+    activities = {"work", "switch"}
+
     def __init__(self, host, api, avd):
         self.transport = runner_transport(host, api)
         super().__init__(host, api, avd)
@@ -165,11 +173,13 @@ class JointTrial(lab.Trial):
 
     def diagnose(self, choice):
         self.guard()
-        result = self.host.cli("guide", choice, "--device-type", "unknown", "--symptom", "multitasking",
+        result = self.host.cli("guide", choice, "--device-type", "unknown", "--symptom", self.symptom,
                                "--keep-function", "home", "--unused-package", lab.PACKAGE, *self.protections)
         self.check_state(False)
         self.heartbeat()
-        found = joint_evidence(result, self.api, self.total)
+        if result["keep_packages"] != sorted(self.protections[1::2]):
+            raise ValueError("switch targets not protected")
+        found = joint_evidence(result, self.api, self.total, symptom=self.symptom)
         functions = tuple(result["keep_functions"])
         if not set(functions) <= {"home", "calls", "notifications", "alarm", "network", "media"}:
             raise ValueError("unexpected fixture profile")
@@ -177,9 +187,15 @@ class JointTrial(lab.Trial):
         # lab experiment may still measure the known synthetic CPU competitor.
         row = result["recommendation"] if found else self.scan(
             choice, "unused", "--unused-package", lab.PACKAGE, "--keep-function", "home", *self.protections)
-        print("MIXED_GUIDE", self.api, json.dumps(dict(
+        print(self.label + "_GUIDE", self.api, json.dumps(dict(
             joint=found, signal=result["memory_signal"], readings=result["resource_snapshots"],
             cpu_percent=row["cpu_percent"], pss_kib=row["pss_kib"], sources=row["pss_sources"])))
+        if self.symptom == "reload":
+            observations = result["target_observations"]
+            if [r["package"] for r in observations] != result["keep_packages"]:
+                raise ValueError("unverified protected observations")
+            print("RETURN_OBSERVATIONS", self.api,
+                  json.dumps([[r["processes"], r["new_low_memory_reports"]] for r in observations]))
         return functions, found
 
     def _frame_history(self, package):
@@ -213,6 +229,14 @@ class JointTrial(lab.Trial):
         print("MIXED_DRAW_MS", self.api, name, json.dumps({k: v[1:] for k, v in self.draws.items()}))
         return {"apps": apps, "switches": switches}
 
+    def tracks(self, row):
+        target, switch = row["apps"]["files"], row["switches"]["files"]
+        return (target, switch), {"--samples-ms": target["cold_ms"], "--work-ms": target["screen_ms"],
+                                  "--switch-ms": switch["switch_ms"]}
+
+    def review_measurements(self, result):
+        return set(result["activities"]) == self.activities
+
     def cycle(self, choice, tasks, folder, number):
         cli = self.host.cli
         paths = [str(folder / f"joint-{number}-{phase}.trial.json") for phase in ("before", "after", "restored")]
@@ -229,20 +253,20 @@ class JointTrial(lab.Trial):
         def record(phase, index):
             row = self.measure(tasks, "disabled" if phase == "after" else phase)
             samples.append(row)
-            target, switch = row["apps"]["files"], row["switches"]["files"]
-            comparable.append(all(lab.phase_evidence(item, self.total, loaded=index != 1)
-                                  for item in (target, switch)))
+            windows, tracks = self.tracks(row)
+            comparable.append(all(lab.phase_evidence(item, self.total, loaded=index != 1) for item in windows))
             if index:
                 flags = ("--baseline", paths[0])
                 if all(comparable):
                     flags += ("--same-conditions",)
             else:
-                flags = ("--scenario", "Files launch, open picker and hot return from Settings", "--mode", "cold",
+                flags = ("--scenario", self.scenario, "--mode", self.mode,
                          "--min-gain-ms", "10", "--min-gain-percent", "20", "--timing-error-ms", "10",
                          "--conditions", f"API {self.api}, fixed AVD, four readers, {self.mb} MiB in references")
-            cli("trial-record", choice, phase, "app-start", paths[index], *flags, *checks,
-                "--samples-ms", *map(str, target["cold_ms"]), "--work-ms", *map(str, target["screen_ms"]),
-                "--switch-ms", *map(str, switch["switch_ms"]))
+                if self.symptom == "reload":
+                    flags += self.protections
+            values = [arg for option, series in tracks.items() for arg in (option, *map(str, series))]
+            cli("trial-record", choice, phase, self.task, paths[index], *flags, *checks, *values)
 
         rc.require_headroom(self, mixed=True)
         try:
@@ -255,7 +279,7 @@ class JointTrial(lab.Trial):
                 record("after", 1)
                 decision = cli("trial-decision", choice, paths[0], paths[1], "--history", str(folder))
                 rc.validate_decision(decision)
-                if set(decision["activities"]) != {"work", "switch"}:
+                if not self.review_measurements(decision):
                     raise ValueError("active review omitted a measured task")
             self.check_state(False)
             try:
@@ -271,16 +295,19 @@ class JointTrial(lab.Trial):
             lab.verify_snapshots(result["resource_snapshots"], self.total, self.source)
             if ("checks_incomplete" not in result["criterion"]["issues"]
                     or result["optimization_review"] == "benefit_observed_in_one_trial"
-                    or set(result["activities"]) != {"work", "switch"}):
+                    or not self.review_measurements(result)):
                 raise ValueError("missing checks lost or timing evidence changed")
             rc.verify_recovery(cli("trial-recheck", choice, paths[0], paths[2]), "same_boot", functions)
             verify_receipt(paths[2])
-            print("MIXED_ROLLBACK", self.api, number, json.dumps(dict(
+            print(self.label + "_ROLLBACK", self.api, number, json.dumps(dict(
                 state=True, home=True, replay=True, snapshots=result["resource_snapshots"],
                 comparable=result["system"]["conditions_comparable"], issues=result["criterion"]["issues"])))
             return paths, samples, found
         finally:
             rc.stop_worker(self)
+
+    def ready_tasks(self):
+        return rc.ready_tasks(self) if self.api == 34 else self.preflight()
 
     def run(self, choice, lab_dir):
         self.guard()
@@ -288,7 +315,7 @@ class JointTrial(lab.Trial):
         if self.original not in (0, 1) or self.pid(lab.PACKAGE):
             raise ValueError("unexpected initial fixture state")
         self.check_state(False)
-        tasks = rc.ready_tasks(self) if self.api == 34 else self.preflight()
+        tasks = self.ready_tasks()
         if "files" not in tasks:
             raise ValueError("the primary Files task was unavailable")
         self.scan(choice, "idle")
@@ -306,7 +333,7 @@ class JointTrial(lab.Trial):
                 protected_scan()
             finally:
                 rc.stop_worker(self)
-        print("MIXED_LAB", self.api, self.total, self.mb, self.source, tasks)
+        print(self.label + "_LAB", self.api, self.total, self.mb, self.source, tasks)
         first, a, found_a = self.cycle(choice, tasks, lab_dir, 1)
         second, b, found_b = self.cycle(choice, tasks, lab_dir, 2)
         cli = self.host.cli
@@ -319,8 +346,11 @@ class JointTrial(lab.Trial):
                 or any(current["activities"] != archived["activities"] or current["timing"] != archived["timing"]
                        for current, archived in zip(series["cycles"], history["timeline"]))):
             raise ValueError("series or history overstated the evidence")
-        print("MIXED_SERIES", self.api, series["verdict"], history["decision"], [found_a, found_b])
-        for task in tasks:
-            print("MIXED_RESULT", self.api, task, json.dumps(assess([a, b], task, self.total)))
-        self.switch_results()
+        print(self.label + "_SERIES", self.api, series["verdict"], history["decision"], [found_a, found_b])
+        self.results(tasks, [a, b])
         self.check_state(False)
+
+    def results(self, tasks, cycles):
+        for task in tasks:
+            print("MIXED_RESULT", self.api, task, json.dumps(assess(cycles, task, self.total)))
+        self.switch_results()

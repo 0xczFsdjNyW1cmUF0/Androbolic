@@ -56,6 +56,20 @@ On API 24–25 without `MemAvailable` or memory PSI, a separate estimate adds `M
 
 `guide` never applies the recommendation. Record [all three activities](repeatable-trials.md#three-activities-in-one-trial) and repeat the guide with `--trial` and the baseline file. Only perform the reviewed operation after a fresh plan and owner approval. Disabling the optional app also stops its notifications and sync. Preserve the receipt for [rollback](maintenance.md). The [emulator results in Russian](pressure-trial.ru.md) apply only to the tested workload.
 
+## If the app reloads on return
+
+On API 24–36 use `reload` to investigate repeated reloads while switching between apps such as a reader and notes. Protect both apps and every other required package. The first command only observes. In the second, replace `com.example.optional` with an app the owner confirms is unnecessary. Record a [return and first-action baseline](repeatable-trials.md#return-after-process-loss-and-first-action) in `observed-pair` or `reloaded` mode before the second command.
+
+~~~text
+python3 start.py guide ID --symptom reload --keep-package com.example.reader --keep-package com.example.notes --format en
+python3 start.py guide ID --symptom reload --keep-package com.example.reader --keep-package com.example.notes --unused-package com.example.optional --trial b1.trial.json --format en
+~~~
+
+- `target_observations` compares four process samples for each protected app, matching both PID and start time. A surviving process may be a helper. Missing entries may reflect incomplete data. Process turnover or a splash screen alone cannot identify the cause of an exit.
+- On API 30–36, `new_low_memory_reports` counts new [Android low-memory exit records](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_LOW_MEMORY) during this scan for a package with a dedicated UID. A reset or unrecognised history gives `?`. Zero means no new reports in the available history. It cannot rule out eviction. This count includes all processes of the package.
+- Both snapshots must show memory pressure and the background app's PSS must reach 10% of total RAM in each. The lower PSS reading ranks first, with minimum sustained CPU use breaking ties. This can identify a large app that is barely using CPU. The approximate API 24–25 fallback still requires sustained CPU use. Incomplete evidence gives no recommendation.
+- Disabling an app stops its work, including notifications and sync. The guide grants no approval. Repeat all protections and `--trial` when planning and applying an approved change. Keep the receipt, [roll back](maintenance.md) and check required functions. Recreate the original load to compare speed after rollback.
+
 ## Compare options from local history
 
 Record 5–30 readings per phase. Choose the minimum gain in milliseconds, uncertainty and conditions upfront. Add an optional relative target such as `--min-gain-percent 15` at baseline. Both targets must pass. Subtract the uncertainty from the fastest reference including restoration, and add it to the slowest changed reading. The percentage uses that adjusted reference without rounding.

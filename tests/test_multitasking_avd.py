@@ -13,6 +13,7 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / ".gith
     import pressure_trial as lab
     import rc_avd as rc
     import multitasking_trial as mixed
+    import return_trial as rt
 
 
 def phase(available=175, cpu=79):
@@ -288,12 +289,13 @@ class CombinedTests(unittest.TestCase):
 
         # No Android transport. Exercise the same parser, decisions, receipts and
         # report paths as the runner, against a synthetic ADB implementation.
-        for api in (25, 34):
+        for driver, api in ((mixed.JointTrial, 25), (mixed.JointTrial, 34),
+                            (rt.ReturnTrial, 25), (rt.ReturnTrial, 34)):
             android = ObservedAndroid()
             android.api = str(api)
             android.extra_enabled_apps = ("com.android.documentsui", "com.android.settings")
             android.available = 154000
-            guest = object.__new__(mixed.JointTrial)
+            guest = object.__new__(driver)
             guest.api, guest.total, guest.mb = api, 976, 420
             guest.source = "free_plus_file_pages" if api == 25 else "mem_available"
             guest.protections = tuple(arg for app in android.extra_enabled_apps for arg in ("--keep-package", app))
@@ -328,6 +330,9 @@ class CombinedTests(unittest.TestCase):
                 guest.check_state(off)
                 load = phase(650, 0) if off else phase()
                 times = [90 if off else 210]*4 + [(90 if off else 210)+len(android.writes)]
+                if driver is rt.ReturnTrial:
+                    return {name: dict(load, return_ms=[t+i for t in times], work_ms=[t+10+i for t in times])
+                            for i, name in enumerate(rt.MODES)}
                 return {"apps": {"files": dict(load, cold_ms=[2*n for n in times], screen_ms=times)},
                         "switches": {"files": dict(load, switch_ms=[n+10 for n in times])}}
 
@@ -352,7 +357,7 @@ class CombinedTests(unittest.TestCase):
                     with redirect_stdout(log), self.assertRaisesRegex(ValueError, "insufficient headroom"):
                         guest.cycle(choice, ["files"], Path(root), 3)
                     self.assertIn("PASS RC read-only restoration recheck unknown", log.getvalue())
-                    self.assertNotIn("MIXED_ROLLBACK", log.getvalue())
+                    self.assertNotIn(guest.label + "_ROLLBACK", log.getvalue())
                     self.assertNotIn("active_receipt", guest.host.cli("cleanup-plan", choice))
                     self.assertEqual(android.writes, ["disable-user", "default-state"]*3)
                     self.assertEqual(guest.mb, 420)

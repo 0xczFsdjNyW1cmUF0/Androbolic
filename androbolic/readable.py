@@ -25,6 +25,12 @@ _RU = {
     "verify_home": "Не удалось определить Home. Проверьте домашний экран.",
     "record_baseline": "Сначала измерьте задачу с помощью trial-record before.",
     "record_joint_baseline": "Нужны новые исходные замеры запуска, работы и переключения.",
+    "common_process": "хотя бы один процесс виден во всех снимках",
+    "different_processes": "в конце видны только другие процессы",
+    "no_longer_visible": "к концу наблюдения процессы не видны",
+    "protect_switch_apps": "Укажите оба приложения через --keep-package, каждое отдельно.",
+    "record_return_baseline": "Замерьте возврат после выгрузки и первое действие в приложении.",
+    "review_reload_pressure": "Не найдено ненужное приложение, которое устойчиво занимает много дефицитной ОЗУ.",
     "review_joint_pressure": "Проверьте фоновую нагрузку и дефицит ОЗУ во время задержки. "
                              "Уточните, какое приложение можно временно отключить.",
     "record_matching_baseline": "Повторите исходное измерение по прежним правилам, сохраните его вне истории.",
@@ -60,6 +66,7 @@ _RU = {
     "conditions_unconfirmed": "условия не подтверждены", "missing_restored": "нет замера после отката",
     "incomplete_trial": "неполный цикл", "boot_unverified": "сеанс загрузки не подтверждён",
     "restored_timing_drift": "после отката время за пределами исходного диапазона",
+    "controlled_reload": "контрольная выгрузка процесса, только для диагностики",
     "regression": "ухудшение", "slower_observed": "дольше по замерам, причина неизвестна",
     "power_changed": "изменилось питание", "thermal_mitigation": "ограничение из-за нагрева",
     "conditions_partially_observed": "неполные данные об условиях",
@@ -75,9 +82,16 @@ _RU = {
 
 
 _EN = {
+    "common_process": "at least one process visible throughout",
+    "different_processes": "only different processes visible at the end",
+    "no_longer_visible": "no processes visible at the end",
     "hdmi-input": "HDMI input", "hdmi-output": "HDMI output",
     "workload-check": "Compare these tasks manually with workload-check. No changes to Android.",
     "record_joint_baseline": "Record a fresh launch, work and switch baseline.",
+    "protect_switch_apps": "Protect both apps with one --keep-package per app.",
+    "record_return_baseline": "Record an observed return after process loss and the first in-app action.",
+    "review_reload_pressure": "No confirmed unused app consistently occupied a large share of RAM under pressure.",
+    "controlled_reload": "controlled process removal for diagnosis only",
     "review_joint_pressure": "Check background CPU load and memory pressure during the delay. "
                              "Review which optional app could be disabled temporarily.",
     "offer_rollback_now": "A required function failed. Stop changes and offer rollback now.",
@@ -189,7 +203,13 @@ def render(result, language):
             phases = ("before", "control", "after", "restored")
             lines.append("С контролем после перезагрузки" if ru else "Includes reboot control")
         ms = " → ".join(str(values[p]["median_ms"]) if p in values else "—" for p in phases)
-        prefix = ("Запуск" if ru else "Launch") + " · " if "activities" in row else ""
+        reloaded = result.get("mode") == "reloaded"
+        primary = "Запуск" if ru else "Launch"
+        if reloaded:
+            primary = "После выгрузки" if ru else "Reloaded return"
+        elif result.get("mode") in ("resident", "observed-pair", "controlled-pair"):
+            primary = "Возврат в памяти" if ru else "Resident return"
+        prefix = primary + " · " if "activities" in row else ""
         lines.append(prefix + ms + (" мс" if ru else " ms"))
         lines.extend(_readings(row, phases, ru))
         lower = row.get("criterion", row).get("lower_bound_ms")
@@ -197,7 +217,10 @@ def render(result, language):
             lines.append(f"Нижняя граница выигрыша — {lower} мс" if ru else f"Lower bound on gain — {lower} ms")
         for name, detail in row.get("activities", {}).items():
             title = {"work": "Работа в приложении" if ru else "In-app task",
-                     "switch": "Переключение" if ru else "Task switch"}[name]
+                     "switch": "Переключение" if ru else "Task switch",
+                     "reload": "После выгрузки" if ru else "Reloaded return",
+                     "reload_work": "Действие после выгрузки" if ru else "Work after reload"}[
+                         "reload_work" if reloaded and name == "work" else name]
             timings = detail["timing"]
             medians = " → ".join(str(timings[p]["median_ms"]) if p in timings else "—" for p in phases)
             lines.append(title + " · " + medians + (" мс" if ru else " ms"))
@@ -226,10 +249,18 @@ def render(result, language):
                   "system": {"snapshots": dict(enumerate(result.get("system", {}).get("snapshots", [])))}}
         lines.extend(_readings(sample, range(len(result["resource_snapshots"])), ru))
     if result.get("measurement_tasks"):
-        lines.append("Холодный запуск, действие в приложении и возврат к открытой задаче. "
-                     "Запишите --samples-ms, --work-ms и --switch-ms в каждой фазе." if ru else
-                     "Time a cold launch, an in-app action and a return to the existing task. "
-                     "Record --samples-ms, --work-ms and --switch-ms in each phase.")
+        if "reload" in result["measurement_tasks"]:
+            lines.append("В режиме reloaded замерьте возврат и первое действие после выгрузки "
+                         "(--samples-ms, --work-ms). В observed-pair эти два списка относятся к живому процессу, "
+                         "а --reload-ms и --reload-work-ms к восстановлению." if ru else
+                         "Use reloaded for a return and first action after process loss (--samples-ms, --work-ms). "
+                         "In observed-pair these two lists are for a resident app. Record --reload-ms and "
+                         "--reload-work-ms for the restored app.")
+        else:
+            lines.append("Холодный запуск, действие в приложении и возврат к открытой задаче. "
+                         "Запишите --samples-ms, --work-ms и --switch-ms в каждой фазе." if ru else
+                         "Time a cold launch, an in-app action and a return to the existing task. "
+                         "Record --samples-ms, --work-ms and --switch-ms in each phase.")
         if result.get("memory_signal") == "estimated_low":
             lines.append("Запас ОЗУ мал по приблизительной оценке. Учтены свободная память и файловые страницы. "
                          "MemAvailable недоступен." if ru else
@@ -243,6 +274,11 @@ def render(result, language):
     if result.get("keep_packages"):
         lines.append("Повторите каждый --keep-package при создании плана и применении." if ru else
                      "Repeat every --keep-package option when planning and applying the change.")
+    for target in result.get("target_observations", ()):
+        count = target["new_low_memory_reports"]
+        exits = "новые завершения при нехватке ОЗУ" if ru else "new low-memory exits"
+        status = label(target["processes"]) if target["processes"] != "unknown" else ("нет данных" if ru else "unknown")
+        lines.append(f'{target["package"]} · {status} · {exits} — {count if count is not None else "?"}')
     if result.get("recovery"):
         lines.append(", ".join(result["recovery"]))
     if result.get("recommendation") and isinstance(result["recommendation"], dict):

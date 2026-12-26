@@ -7,9 +7,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from androbolic import readable, resource_scan, trial
+from androbolic import guide, readable, resource_scan, trial
 from androbolic.storage_backup import source_file
 from test_cleanup import cli, PACKAGE
+from test_observation import EXIT, HEADER
 from test_generations import OldAndroid
 from test_pressure_advice import ObservedAndroid
 from test_quarantine_cli import QuarantineDevice
@@ -128,6 +129,119 @@ class GuideTests(unittest.TestCase):
                 outputs = iter([data, data])
                 self.assertIsNone(self.guide(*flags)["recommendation"])
         self.assertFalse(self.device.writes or self.device.appops_writes or self.device.kernel.writes)
+
+    def reload_options(self):
+        apps = self.device.extra_enabled_apps = ("com.android.documentsui", "com.android.settings")
+        self.device.available = 160000
+        return ("--symptom", "reload", "--keep-package", apps[0], "--keep-package", apps[1])
+
+    def test_reload_separates_uid_turnover_from_a_confirmed_android_memory_exit(self):
+        opts = self.reload_options()
+        self.device.api = "34"
+        # Watch the optional app here. Settings is enabled but has no unshared UID.
+        flags = (*opts[:2], "--keep-package", PACKAGE, *opts[-2:])
+        original = self.device.adb
+
+        def read(*args, **kwargs):
+            if args[3:6] == ("dumpsys", "activity", "exit-info"):
+                self.assertEqual(args[6:], (PACKAGE,))
+                return next(outputs)
+            return original(*args, **kwargs)
+
+        with patch.object(self.device, "adb", read):
+            for old, new, count in (("", EXIT, 1), (EXIT, EXIT, 0), (EXIT, "", None),
+                                    ("", EXIT.replace("LOW_MEMORY", "UNKNOWN"), None),
+                                    ("", EXIT.replace("3 (LOW_MEMORY)", "10 (USER REQUESTED)"), 0)):
+                self.refresh()
+                outputs = iter((HEADER + old, HEADER + new))
+                result = self.guide(*flags)
+                app, system = sorted(result["target_observations"], key=lambda item: item["package"] != PACKAGE)
+                self.assertEqual(app, {"package": PACKAGE, "processes": "common_process", "new_low_memory_reports": count})
+                self.assertEqual(system["processes"], "unknown")
+                self.assertIsNone(system["new_low_memory_reports"])
+                self.assertIsNone(result["recommendation"])
+                for word in ("private", "10234", "984", "2026-03-26"):
+                    self.assertNotIn(word, str(result["target_observations"]))
+                if count:
+                    self.assertIn("нехватке ОЗУ", readable.render(result, "ru"))
+                    self.assertIn("low-memory", readable.render(result, "en"))
+            self.refresh()
+            self.device.api = "25"
+            app = next(item for item in self.guide(*flags)["target_observations"] if item["package"] == PACKAGE)
+            self.assertIsNone(app["new_low_memory_reports"])
+        self.assertFalse(self.device.writes or self.device.appops_writes)
+
+    def test_process_sampling_never_infers_cause_or_identity_from_pid_alone(self):
+        old = {(200, 1): 2}
+        new = {(200, 3): 5}  # Android can reuse a PID.
+        def observe(*rows):
+            frames = [resource_scan.Frame(i, 100, {10100: row}) for i, row in enumerate(rows)]
+            return resource_scan.process_continuity(frames, 10100)
+        self.assertEqual(observe(old, old, old, old), "common_process")
+        self.assertEqual(observe(old, old, {}, new), "different_processes")
+        self.assertEqual(observe(old, {}, {}, {}), "no_longer_visible")
+        self.assertEqual(observe(old, {}, old, old), "unknown")
+        self.assertEqual(observe({}, {}, {}, new), "unknown")
+
+    def test_reload_protects_both_switch_targets_and_prefers_sustained_ram_cost_to_cpu(self):
+        flags = self.reload_options()
+        for protections in ((), flags[2:4], flags[2:4]*2):
+            answer = self.guide("--symptom", "reload", *protections, "--unused-package", PACKAGE)
+            self.assertIsNone(answer["recommendation"])
+            self.assertEqual(answer["next_step"], "protect_switch_apps")
+            self.refresh()
+        self.device.frames = [frame(i, 0) for i in range(4)]
+        self.assertIsNone(self.guide(*flags)["recommendation"])
+        self.refresh()
+        result = self.guide(*flags, "--unused-package", PACKAGE)
+        self.assertEqual(result["measurement_tasks"], ["resident", "work", "reload", "reload_work"])
+        self.assertEqual(result["recommendation"]["next_plan"], "cleanup-plan")
+        self.assertEqual(result["recommendation"]["reasons"], ["large_pss_under_pressure"])
+        self.assertEqual(result["memory_signal"], "observed")
+        self.assertEqual(result["next_step"], "record_baseline")
+        self.assertTrue(result["requires_owner_approval"])
+        self.assertIn("--reload-work-ms", readable.render(result, "ru"))
+        self.assertIn("observed-pair", readable.render(result, "en"))
+        self.refresh()
+        self.reject(*flags, "--unused-package", PACKAGE, "--keep-package", PACKAGE)
+        for available, pss in ((440000, 180000), (160000, 80000)):
+            self.refresh()
+            self.device.frames = [frame(i, i*50) for i in range(4)]
+            self.device.available, self.device.pss = available, pss
+            blocked = self.guide(*flags, "--unused-package", PACKAGE)
+            self.assertEqual(blocked["next_step"], "review_reload_pressure")
+            self.assertIsNone(blocked["recommendation"])
+        self.assertFalse(self.device.writes or self.device.appops_writes or self.device.kernel.writes)
+
+    def test_reload_uses_lowest_repeated_pss_and_excludes_cpu_only_actions(self):
+        def app(name, sizes, cpu):
+            return dict(package=name, pss_kib=sizes, pss_sources=["compact"]*2, cpu_percent=[cpu]*2,
+                        reasons=["large_pss_under_pressure"], next_plan="cleanup-plan", decision="confirm_unused_app")
+        apps = [app("spike", [900000, 118000], 60), app("steady", [210000, 220000], 0),
+                app("tie", [210000, 211000], 12)]
+        data = {"system": {"defer": False, "system_trial": {"next_plan": "governor-plan"}}, "findings": apps}
+        self.assertEqual([o["package"] for o in guide._options(data, "reload")], ["tie", "steady", "spike"])
+
+    def test_only_observed_reloads_can_inform_a_new_reload_plan(self):
+        flags = self.reload_options()
+        self.device.characteristics = ""
+        for mode in ("resident", "controlled-pair", "observed-pair", "reloaded"):
+            self.refresh()
+            path = self.folder / (mode + ".json")
+            more = ("--reload-ms", *[300]*5, "--reload-work-ms", *[250]*5) if mode.endswith("-pair") else ()
+            self.command("trial-record", self.choice, "before", "app-switch", path, "--mode", mode, *flags[2:],
+                         "--samples-ms", *[200]*5, "--work-ms", *[150]*5, *more, "--scenario", "Read one page",
+                         "--check-function", "home=works", "--conditions", "quiet", "--min-gain-ms", 10,
+                         "--min-gain-percent", 20, "--timing-error-ms", 5)
+            self.refresh()
+            args = ("--unused-package", PACKAGE, "--trial", path)
+            answer = self.guide(*flags, *args)
+            ok = mode in ("reloaded", "observed-pair")
+            self.assertEqual(answer["next_step"], "review_fresh_plan" if ok else "record_return_baseline")
+            self.assertEqual(bool(answer["recommendation"]), ok)
+            self.refresh()
+            self.assertEqual(self.guide("--symptom", "multitasking", *flags[2:], *args)["next_step"], "record_joint_baseline")
+        self.assertFalse(self.device.writes or self.device.appops_writes)
 
     def test_multitasking_only_targets_a_measured_joint_competitor_with_owner_consent(self):
         self.device.available = 160000

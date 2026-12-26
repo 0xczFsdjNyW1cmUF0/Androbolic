@@ -40,6 +40,7 @@ Works from Windows, macOS and Linux, without an Android app or root access. [Con
 | --- | --- |
 | **Choose a trial from evidence** | After selecting the device, run `python3 start.py guide ID --symptom app --format en`. Preserve the recovery journal and check required functions. [Compare alternatives](docs/guide.md) |
 | **Check launch, work and switching together** | In the development branch, [compare three activities](docs/guide.md#launch-in-app-work-and-switching-under-low-memory) and check whether any one regresses when a measured background competitor is disabled. |
+| **Investigate reloads** | [Development branch diagnostics](docs/guide.md#if-the-app-reloads-on-return) separate resident returns from task restoration and track the first action after each. |
 | **Review and disable an optional app** | Get a shortlist of launchable third-party apps on Android 7–16 (API 24–36). Androbolic checks the exact package before asking you to approve a change. |
 | **Review factory apps and ads** | With reviewed evidence for the exact firmware and package, disable an optional factory app or a dedicated ad package for the primary user. [Factory cleanup and group recovery](docs/maintenance.md#apply-and-restore-a-group) |
 | **Measure the effect and undo it** | Compare repeated timings for one task and record which functions still work. Androbolic can restore the app's original enabled state and record the result of a repeat measurement. |

@@ -52,13 +52,14 @@ def _options(scan, symptom):
         command = finding["next_plan"]
         if not command:
             continue
-        if symptom in ("memory", "multitasking") and command != "cleanup-plan":
+        if symptom in ("memory", "multitasking", "reload") and command != "cleanup-plan":
             continue
         if symptom == "multitasking" and "sustained_cpu" not in finding["reasons"]:
             continue
-        if symptom in ("memory", "multitasking") and "large_pss_under_pressure" not in finding["reasons"]:
+        if symptom in ("memory", "multitasking", "reload") and "large_pss_under_pressure" not in finding["reasons"]:
             sizes = finding["pss_kib"]
-            if (symptom != "multitasking" or not _estimated_low(scan) or len(sizes) != 2
+            if (symptom not in ("multitasking", "reload") or "sustained_cpu" not in finding["reasons"]
+                    or not _estimated_low(scan) or len(sizes) != 2
                     or any(v is None or v * 10 < scan["resource_snapshots"][0]["total_kib"] for v in sizes)):
                 continue
             finding = {**finding, "reasons": [*finding["reasons"], "large_pss_low_file_headroom"]}
@@ -68,6 +69,9 @@ def _options(scan, symptom):
     if symptom == "multitasking":
         # Favor persistent contention, not a short spike that skews the average.
         choices.sort(key=lambda r: (-min(r["cpu_percent"]), -min(r["pss_kib"]), r["package"]))
+    elif symptom == "reload":
+        # A large, persistent memory footprint matters even for a sleeping process.
+        choices.sort(key=lambda r: (-min(r["pss_kib"]), -min(r["cpu_percent"]), r["package"]))
     elif candidate and symptom != "memory":
         choices.append({**candidate, "reasons": ["cpu_wait_both_samples", "writable_powersave_policy"]})
     return choices
@@ -101,14 +105,23 @@ def _recommend(device, directory, choice, plan, result):
     result["steps"] = [command, "owner_approval", action, "trial-report", "rollback", "rollback-check"]
 
 
+def _missing_task(symptom, baseline):
+    if symptom == "multitasking" and baseline["schema_version"] != 2:
+        return "record_joint_baseline"
+    if symptom == "reload" and baseline["mode"] not in ("observed-pair", "reloaded"):
+        return "record_return_baseline"
+    return None
+
+
 def _history(device, directory, folder, functions, baseline, options, result):
     public, last, scopes = trial_history.review(folder, profile_checks=functions)
     previous = last["before"]
     if previous["device_build"] != trial.device_build(device):
         raise CheckupError("Choose trials from the selected device and build.")
     trial_series.verify_environment(device, previous["protocol"])
-    if result["symptom"] == "multitasking" and "work_ms" not in previous:
-        return "record_joint_baseline"
+    missing = _missing_task(result["symptom"], previous)
+    if missing:
+        return missing
     history = {"decision": public["decision"], "matched_variant": None, "task": public["task"],
                "mode": public["mode"], "threshold": public["threshold"], "cycles": len(public["timeline"])}
     result["history"] = history
@@ -158,20 +171,29 @@ def _measure(device, directory, args, result):
     hints = reuse.form_factors(performance._read(device.shell, "getprop", "ro.build.characteristics"))
     observations = {"form_factors": hints}
     advice = reuse.plan({"api_level": device.api}, args.purpose, args.device_type, observations)
-    baseline = trial.baseline_for(device, args.trial, starting_in=directory) if args.trial else None
+    baseline = (trial.baseline_for(device, args.trial, starting_in=directory, keep_packages=args.keep_package)
+                if args.trial else None)
     functions = sorted({*advice["keep_functions"], *args.keep_function, *(baseline["checks"] if baseline else ())})
     result.update(keep_functions=functions, device_type=advice["device_type"], purpose=advice["purpose"])
     if args.symptom == "multitasking":
         result["measurement_tasks"] = ["cold", "work", "switch"]
-        if baseline and "work_ms" not in baseline:
-            return "record_joint_baseline"
+    if args.symptom == "reload":
+        result["measurement_tasks"] = ["resident", "work", "reload", "reload_work"]
+        if len(result["keep_packages"]) < 2:
+            return "protect_switch_apps"
+        if baseline and baseline["mode"] == "reloaded":
+            result["measurement_tasks"] = ["reload", "reload_work"]
     if baseline:
+        missing = _missing_task(args.symptom, baseline)
+        if missing:
+            return missing
         if not baseline.get("protocol") or trial.compare_boot(baseline, {"boot_marker": trial.boot_marker(device)}) != "same_boot":
             raise CheckupError("Use a baseline with declared conditions from the current boot.")
         if any(baseline["checks"].get(name) != "works" for name in functions):
             return "check_required_functions"
     scan = resource_scan.scan(device, directory, args.keep_package, functions, args.unused_package, system=True,
-                              legacy_estimate=args.symptom == "multitasking" and device.api in (24, 25))
+                              watch_returns=args.symptom == "reload",
+                              legacy_estimate=args.symptom in ("multitasking", "reload") and device.api in (24, 25))
     # A transport can disappear between the scan and the package-specific recovery reads.
     batch.listed_target(device.adb, (device.serial, device.transport))
     total = scan["resource_snapshots"][0]["total_kib"]
@@ -182,7 +204,9 @@ def _measure(device, directory, args, result):
                   workload=reuse.plan({"api_level": device.api}, args.purpose, args.device_type, observations)["workload"],
                   scan_status=scan["status"], observed_apps=len(scan["findings"]),
                   incomplete_memory_apps=scan["incomplete_memory_apps"])
-    if args.symptom == "multitasking":
+    if args.symptom == "reload":
+        result["target_observations"] = scan["target_observations"]
+    if args.symptom in ("multitasking", "reload"):
         pattern = scan["system"]["patterns"]["memory"]
         result["memory_signal"] = {"both": "observed", "unknown": "unavailable",
                                    "one": "transient", "neither": "not_observed"}[pattern]
@@ -202,6 +226,8 @@ def _measure(device, directory, args, result):
     if not options:
         if args.symptom == "multitasking":
             return "review_joint_pressure"
+        if args.symptom == "reload":
+            return "review_reload_pressure"
         return "review_memory" if args.symptom == "memory" else "review_observations"
     choice = options[0]
     plan = None

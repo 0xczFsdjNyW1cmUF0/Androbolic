@@ -6,6 +6,7 @@
 
 - [Combined diagnostics](docs/guide.md#launch-in-app-work-and-switching-under-low-memory) check sustained CPU use and an optional app's memory share during low memory.
 - [Three-activity measurements](docs/repeatable-trials.md#three-activities-in-one-trial) bind launch, work and switching to one reversible trial. Earlier single-activity reports remain readable separately.
+- [Returns after process loss](docs/guide.md#if-the-app-reloads-on-return) track process changes, Android low-memory reports and first-action time. Both apps stay protected throughout the trial.
 
 ## 0.1.0-rc.1
 

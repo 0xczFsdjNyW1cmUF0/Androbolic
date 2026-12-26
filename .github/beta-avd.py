@@ -588,7 +588,10 @@ def pressure(choice, avd, api, lab):
     import pressure_trial
 
     rc_trial = os.environ.get("RC_TRIAL") == "yes"
-    if os.environ.get("MULTITASK_TRIAL") == "yes":
+    if os.environ.get("RETURN_TRIAL") == "yes":
+        import return_trial
+        trial = return_trial.ReturnTrial(sys.modules[__name__], api, avd)
+    elif os.environ.get("MULTITASK_TRIAL") == "yes":
         import multitasking_trial
         trial = multitasking_trial.JointTrial(sys.modules[__name__], api, avd)
     elif rc_trial:

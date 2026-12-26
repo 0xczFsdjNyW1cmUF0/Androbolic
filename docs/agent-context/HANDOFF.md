@@ -1,5 +1,11 @@
 # Androbolic handoff
 
+## App returns after process loss
+
+The development branch still reports RC1. [Reload guidance](../guide.md#if-the-app-reloads-on-return) protects both apps, ranks optional competitors by sustained memory use and separates visible process changes from Android low-memory exit records. [Version 3 trials](../repeatable-trials.md#return-after-process-loss-and-first-action) keep the first action and return in each process state distinct. Never mix controlled removal with owner observations. A controlled result cannot justify retaining an intervention.
+
+The manual `pressure-return` target reuses the named KVM guests, fixture and rollback journal. A resident Settings switch and Display screen precede each Files return and picker. Only Files may undergo controlled background process removal. Require the same activity record and task on both paths. The old PID must disappear before the controlled return. No retry of a failed removal. No timing exclusion after warm-up.
+
 ## Mixed CPU and memory load after RC1
 
 The branch still reports RC1. The new [multitasking guide](../guide.md#launch-in-app-work-and-switching-under-low-memory) and [three-task measurements](../repeatable-trials.md#three-activities-in-one-trial) are development changes. Review all three tasks on one baseline and receipt. Require affirmative owner checks, a fresh plan and approval. Never infer input readiness, function checks or hardware performance from these timings.
@@ -91,6 +97,6 @@ The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubu
 
 ## Next acceptance step
 
-For further emulator work, distinguish hot task returns from application reloads. Preserve task identity and keep all cold starts out of the hot series. Add evidence for a new intervention or workload before requesting another hosted run. The current tests cannot establish when a user can interact with the app.
+Check both cycles of the return trial, including same-task identity, package restoration, Home, receipt state and load replay. Keep unknown pressure, failed trials, exit causes and unchecked owner functions explicit. The timing endpoints cannot establish when a user can interact with the app.
 
 Use [the physical protocol](../hardware-acceptance.md) only after the owner authorises hardware testing. Verify the exact candidate on an older phone or tablet, TV or box and a parked aftermarket head unit. Check each declared profile and workflow separately, including required functions, reconnection, rollback and power cycling. Physical qualification and broad performance claims remain open. No release candidate has been published.
