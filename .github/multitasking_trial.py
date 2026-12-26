@@ -219,6 +219,13 @@ class JointTrial(lab.Trial):
         samples = []
         comparable = []
 
+        def verify_receipt(path):
+            self.guard()
+            receipt = json.loads(Path(path).read_text(encoding="utf-8"))["receipt"]
+            rc.verify_recovery(cli("rollback-check", choice, receipt), "unknown", functions)
+            if "active_receipt" in cli("cleanup-plan", choice):
+                raise ValueError("cleanup journal still active")
+
         def record(phase, index):
             row = self.measure(tasks, "disabled" if phase == "after" else phase)
             samples.append(row)
@@ -251,20 +258,23 @@ class JointTrial(lab.Trial):
                 if set(decision["activities"]) != {"work", "switch"}:
                     raise ValueError("active review omitted a measured task")
             self.check_state(False)
-            rc.require_headroom(self, mixed=True)
-            self.start_worker(stream=True)
-            record("restored", 2)
+            try:
+                rc.require_headroom(self, mixed=True)
+                self.start_worker(stream=True)
+                record("restored", 2)
+            except (ValueError, RuntimeError, KeyboardInterrupt):
+                # The package rollback precedes replay. Prove what was restored
+                # even if the remaining measurements cannot be completed.
+                verify_receipt(paths[1])
+                raise
             result = cli("trial-report", paths[0], paths[1], "--restored", paths[2])
             lab.verify_snapshots(result["resource_snapshots"], self.total, self.source)
             if ("checks_incomplete" not in result["criterion"]["issues"]
                     or result["optimization_review"] == "benefit_observed_in_one_trial"
                     or set(result["activities"]) != {"work", "switch"}):
                 raise ValueError("missing checks lost or timing evidence changed")
-            receipt = json.loads(Path(paths[2]).read_text(encoding="utf-8"))["receipt"]
             rc.verify_recovery(cli("trial-recheck", choice, paths[0], paths[2]), "same_boot", functions)
-            rc.verify_recovery(cli("rollback-check", choice, receipt), "unknown", functions)
-            if "active_receipt" in cli("cleanup-plan", choice):
-                raise ValueError("cleanup journal still active")
+            verify_receipt(paths[2])
             print("MIXED_ROLLBACK", self.api, number, json.dumps(dict(
                 state=True, home=True, replay=True, snapshots=result["resource_snapshots"],
                 comparable=result["system"]["conditions_comparable"], issues=result["criterion"]["issues"])))

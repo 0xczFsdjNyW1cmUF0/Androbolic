@@ -115,7 +115,10 @@ def calibrate(guest, *, mixed=False, check_loaded=None):
             return memory_load(total, idle - 48)
         if guest.api not in (25, 34) or not 0 < idle <= total:
             raise ValueError("unexpected mixed-load guest")
-        size = min(768 if guest.api == 25 else 1024, total // 2, idle - reserve - 32)
+        # On API 34 both switch targets can still be resident at replay.
+        # Leave room for them before locking one size across all six phases.
+        cap = min(768, total // 2) if guest.api == 25 else min(1024, total // 3)
+        size = min(cap, idle - reserve - 32)
         if size < 64 or size * 10 < total:
             raise ValueError("insufficient headroom for a mixed trial")
         return size
@@ -125,7 +128,7 @@ def calibrate(guest, *, mixed=False, check_loaded=None):
     ceiling = 20 if check_loaded is None else 15
     max_size = total
     size = limit(guest.available())
-    candidate = None
+    candidates = []
     for _ in range(3):
         guest.mb = size
         readings = []
@@ -160,7 +163,7 @@ def calibrate(guest, *, mixed=False, check_loaded=None):
         low = min(readings)
         if (low >= floor and idle - middle >= floor
                 and idle - size >= reserve):
-            candidate = size
+            candidates.append(size)
             if (max(late) + 1) * 100 <= total * ceiling:
                 return size
         # Aim for 14%, leaving margin to either side. Never add pages to a live worker.
@@ -168,17 +171,16 @@ def calibrate(guest, *, mixed=False, check_loaded=None):
             # Even one low reading disqualifies this size and larger ones,
             # including any earlier candidate. Keep the missing reserve free.
             max_size = min(max_size, size - (floor - low))
-            if candidate is not None and candidate > max_size:
-                candidate = None
+            candidates = [v for v in candidates if v <= max_size]
             middle = low
         target = size + middle - total * 14 // 100
         updated = min(target, limit(idle), max_size)
         if updated == size or updated * 10 < total or mixed and updated < 64:
             break
         size = updated
-    if candidate is None:
+    if not candidates:
         raise ValueError("no verified memory load within the fixture budget")
-    return candidate
+    return candidates[-1]
 
 
 def comparable(row, total, *, loaded):
@@ -191,10 +193,15 @@ def comparable(row, total, *, loaded):
 
 
 def require_headroom(guest, *, mixed=False):
+    needed = guest.mb + _reserve(guest, mixed)
+    readings = []
     for _ in range(5):
-        if guest.available() - guest.mb >= _reserve(guest, mixed):
+        readings.append(guest.available())
+        if readings[-1] >= needed:
             return
         time.sleep(1)
+    if mixed:
+        print("MIXED_INSUFFICIENT_HEADROOM", guest.api, needed, readings)
     raise ValueError("insufficient headroom to repeat the calibrated load")
 
 

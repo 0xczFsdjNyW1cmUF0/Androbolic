@@ -65,7 +65,8 @@ class CombinedTests(unittest.TestCase):
 
     def test_pilot_calibrates_memory_before_timing_then_stops_it(self):
         for api, total, cap, free, samples in ((25, 1000, 500, 717, [170, 182, 180]),
-                                                (34, 2475, 1024, 1480, [431, 416, 460])):
+                                                (34, 3072, 1024, 1480, [431, 416, 460]),
+                                                (34, 2475, 825, 1480, [431, 416, 460])):
             events = []
             available = iter([free, *samples, free])
             guest = SimpleNamespace(api=api, total=total, available=lambda: next(available),
@@ -101,13 +102,44 @@ class CombinedTests(unittest.TestCase):
             redirect_stdout(io.StringIO())
         ):
             size = rc.calibrate(guest, mixed=True, check_loaded=lambda: events.append("protected"))
-        self.assertEqual(size, 882)
+        self.assertEqual(size, 825)
         self.assertEqual(events, [("start", 716, {"stream": True}), "protected", "stop",
-                                  ("start", 882, {"stream": True}), "protected", "stop"])
+                                  ("start", 825, {"stream": True}), "protected", "stop"])
         guest.available = lambda: 1240
         with patch.object(rc, "stop_worker") as stop, patch.object(rc.time, "sleep"), self.assertRaises(RuntimeError):
             rc.calibrate(guest, mixed=True, check_loaded=lambda: (_ for _ in ()).throw(RuntimeError("lost scan")))
         stop.assert_called_once_with(guest)
+
+    def test_api34_leaves_replay_room_with_the_two_resident_apps(self):
+        # The previous pilot selected 940 MiB. Two tasks stayed resident and
+        # only 1118 MiB was available, below 940 + the 247 MiB reserve.
+        readings = iter([989, 455, 460, 456, 576, 578, 558, 1220,
+                         413, 404, 400, 359, 361, 362, 1263])
+        attempts = []
+        guest = SimpleNamespace(api=34, total=2475, available=lambda: next(readings), heartbeat=lambda: None,
+                                start_worker=lambda **kw: attempts.append(guest.mb))
+        with patch.object(rc, "stop_worker"), patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
+            guest.mb = rc.calibrate(guest, mixed=True, check_loaded=lambda: None)
+            guest.available = lambda: 1118
+            rc.require_headroom(guest, mixed=True)
+            self.assertEqual(attempts, [710, 825])
+            self.assertEqual(guest.mb, 825)
+            guest.available = lambda: 1071
+            with self.assertRaisesRegex(ValueError, "insufficient headroom"):
+                rc.require_headroom(guest, mixed=True)
+            self.assertEqual(guest.mb, 825)
+
+    def test_pilot_can_fall_back_to_a_smaller_verified_size_after_an_unsafe_larger_one(self):
+        data = iter([527, 310, 313, 311, 368, 371, 369, 1400,
+                     310, 313, 311, 368, 371, 369, 1400,
+                     516, 519, 517, 212, 215, 213, 1400])
+        attempts = []
+        guest = SimpleNamespace(api=34, total=2475, available=lambda: next(data), heartbeat=lambda: None,
+                                start_worker=lambda **kw: attempts.append(guest.mb))
+        with patch.object(rc, "stop_worker"), patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
+            chosen = rc.calibrate(guest, mixed=True, check_loaded=lambda: None)
+        self.assertEqual(attempts, [248, 271, 294])
+        self.assertEqual(chosen, 248)
 
     def test_mixed_pilot_never_increases_after_an_unsafe_early_low(self):
         # Even when memory recovers by the protected scan, an earlier 8% dip
@@ -125,7 +157,7 @@ class CombinedTests(unittest.TestCase):
 
     def test_pilot_cannot_reuse_a_previously_valid_size_after_a_later_dip(self):
         data = iter([995, 441, 441, 444, 547, 510, 512, 1250,
-                     180, 214, 230, 290, 300, 310, 1250,
+                     237, 244, 250, 290, 300, 310, 1250,
                      210, 299, 320, 420, 491, 465, 1250])
         attempts = []
         guest = SimpleNamespace(api=34, total=2475, available=lambda: next(data), heartbeat=lambda: None,
@@ -133,7 +165,7 @@ class CombinedTests(unittest.TestCase):
         with patch.object(rc, "stop_worker") as stop, patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(ValueError, "no verified memory load"):
                 rc.calibrate(guest, mixed=True, check_loaded=lambda: None)
-        self.assertEqual(attempts, [716, 882, 716])
+        self.assertEqual(attempts, [716, 825, 716])
         self.assertEqual(stop.call_count, 3)
 
     def test_first_draw_only_on_same_task_window_with_fresh_unambiguous_data(self):
@@ -312,6 +344,19 @@ class CombinedTests(unittest.TestCase):
                 series = guest.host.cli("trial-series", "--cycle", *parts[0][0], "--cycle", *parts[1][0])
                 self.assertEqual(series["verdict"], "inconclusive")
                 self.assertIsNone(guest.host.cli("trial-history", root)["preferred_variant"])
+                if api == 34:
+                    # An aborted replay must still verify the restored receipt.
+                    # Never record a full restored sample or resize the fixture.
+                    guest.available = lambda: 700 if len(android.writes) < 6 else 550
+                    log = io.StringIO()
+                    with redirect_stdout(log), self.assertRaisesRegex(ValueError, "insufficient headroom"):
+                        guest.cycle(choice, ["files"], Path(root), 3)
+                    self.assertIn("PASS RC read-only restoration recheck unknown", log.getvalue())
+                    self.assertNotIn("MIXED_ROLLBACK", log.getvalue())
+                    self.assertNotIn("active_receipt", guest.host.cli("cleanup-plan", choice))
+                    self.assertEqual(android.writes, ["disable-user", "default-state"]*3)
+                    self.assertEqual(guest.mb, 420)
+                    self.assertFalse((Path(root) / "joint-3-restored.trial.json").exists())
 
     def test_an_error_after_disable_restores_before_exiting_and_stops_worker(self):
         events = []
