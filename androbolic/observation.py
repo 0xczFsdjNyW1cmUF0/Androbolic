@@ -100,41 +100,98 @@ def _watched(device, package):
     return uid, cleanup.digest("watch", device.key, package, stamp)
 
 
-def _exits(text, package, uid):
-    """Diff reports, never infer an LMK kill from a missing PID, a signal or a permission error."""
-    lines = [row.strip() for row in text.splitlines() if row.strip()]
-    if (len(lines) < 2 or lines[0] != _EXIT_HEADER
-            or not lines[1].startswith("Last Timestamp of Persistence Into Persistent Storage: ")):
-        return None
-    if len(lines) == 2:
-        return set()
-    if lines[2:4] != ["package: " + package, "Historical Process Exit for uid=" + uid]:
-        return None
-    indices = [i for i, line in enumerate(lines) if line.startswith("ApplicationExitInfo #")]
-    if (not indices or indices[0] != 4 or len(indices) > 1024
-            or any(line.startswith(("package:", "Historical Process Exit for uid=")) for line in lines[4:])):
-        return None
-    seen, memory = set(), set()
-    for index, (i, end) in enumerate(zip(indices, indices[1:] + [len(lines)])):
-        if end - i < 3 or lines[i] != f"ApplicationExitInfo #{index}:":
-            return None
-        stamp = re.fullmatch(r"timestamp=(.{23}) pid=([1-9][0-9]{0,8}) realUid=" + uid +
-                             " packageUid=" + uid + r" definingUid=-?[0-9]{1,10} user=0", lines[i+1])
-        reason = re.fullmatch(r"process=" + re.escape(package) + r"(?::[a-zA-Z0-9_.]+)? reason=([0-9]{1,3}) "
-                              r"\(([A-Z_0-9]+)\) subreason=[0-9]+ \([^()]*\) status=-?[0-9]+", lines[i+2])
-        if not stamp or not reason or (reason[1] == "3") != (reason[2] == "LOW_MEMORY"):
-            return None
+# Numeric Android ApplicationExitInfo reasons and their dumpsys labels.
+# A package may have non-LMK entries, including nested parentheses in crash labels.
+_EXIT_REASONS = (
+    "UNKNOWN", "EXIT_SELF", "SIGNALED", "LOW_MEMORY", "APP CRASH(EXCEPTION)", "APP CRASH(NATIVE)",
+    "ANR", "INITIALIZATION FAILURE", "PERMISSION CHANGE", "EXCESSIVE RESOURCE USAGE", "USER REQUESTED",
+    "USER STOPPED", "DEPENDENCY DIED", "OTHER KILLS BY SYSTEM", "FREEZER", "STATE CHANGE", "PACKAGE UPDATED",
+)
+
+
+def _exit_time(value):
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}", value):
         try:
-            when = datetime.strptime(stamp[1], "%Y-%m-%d %H:%M:%S.%f")
+            return datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f")
         except ValueError:
             return None
-        item = when, stamp[2]
-        if item in seen:
+
+
+def _exit_event(lines, package, uid, android_11):
+    """Recognise the multiline Android 11–12 and compact Android 13+ record layouts."""
+    if len(lines) < 2:
+        return None
+    if not android_11 and " pid=" in lines[0]:
+        identity, cause = lines[:2]
+        if len(lines) != 3:
             return None
-        seen.add(item)
-        if reason[1] == "3":
-            memory.add(item)
-    return memory
+        details = lines[2]
+    else:
+        fields = ("timestamp", "pid", "realUid", "packageUid", "definingUid", "user", "process", "reason")
+        fields += ("status",) if android_11 else ("subreason", "status")
+        if tuple(line.partition("=")[0] for line in lines[:len(fields)]) != fields:
+            return None
+        identity = " ".join(lines[:6])
+        cause = " ".join(lines[6:len(fields)])
+        tail = lines[len(fields):]
+        if tuple(line.partition("=")[0] for line in tail) != ("importance", "pss", "rss", "description", "state", "trace"):
+            return None
+        details = " ".join(tail)
+    # A truncated dump can otherwise look like a complete history with no memory exits.
+    if not re.fullmatch(r"importance=-?[0-9]{1,10} pss=\S{1,32} rss=\S{1,32} description=.{0,4096} "
+                        r"state=(?:empty|[1-9][0-9]{0,9} bytes) trace=\S{1,4096}", details):
+        return None
+    stamp = re.fullmatch(r"timestamp=(.{23}) pid=([1-9][0-9]{0,8}) realUid=" + uid +
+                         " packageUid=" + uid + r" definingUid=-?[0-9]{1,10} user=0", identity)
+    subreason = "" if android_11 else r" subreason=([0-9]{1,3} \([A-Z_0-9 ]{1,80}\))"
+    reason = re.fullmatch(r"process=" + re.escape(package) + r"(?::[a-zA-Z0-9_.]+)? reason=(0|[1-9][0-9]?) "
+                          r"\(([A-Z_0-9 ()]{1,60})\)" + subreason + r" status=-?[0-9]{1,10}", cause)
+    if not stamp or not reason:
+        return None
+    code = int(reason[1])
+    if code >= len(_EXIT_REASONS) or _EXIT_REASONS[code] != reason[2]:
+        return None
+    if code == 3 and not android_11 and reason[3] not in ("0 (UNKNOWN)", "6 (MEMORY PRESSURE)", "30 (OOM KILL)"):
+        return None
+    when = _exit_time(stamp[1])
+    if when is None:
+        return None
+    return (when, stamp[2]), code
+
+
+def _exits(text, package, uid):
+    """Keep local identities for every reason so a reset cannot look like zero memory exits."""
+    lines = [row.strip() for row in text.splitlines() if row.strip()]
+    prefix = "Last Timestamp of Persistence Into Persistent Storage: "
+    if (len(lines) < 2 or lines[0] != _EXIT_HEADER
+            or not lines[1].startswith(prefix) or _exit_time(lines[1][len(prefix):]) is None):
+        return None
+    if len(lines) == 2:
+        return {}
+    if len(lines) < 5 or lines[2] != "package: " + package:
+        return None
+    # AppExitInfoTracker on Android 11 calls this map key userId but stores the full package UID.
+    android_11 = lines[3] == "Historical Process Exit for userId=" + uid
+    if not android_11 and lines[3] != "Historical Process Exit for uid=" + uid:
+        return None
+    indices = [i for i, line in enumerate(lines) if line.startswith("ApplicationExitInfo #")]
+    if not indices or indices[0] != 4 or len(indices) > 1024:
+        return None
+    events = {}
+    for index, (i, end) in enumerate(zip(indices, indices[1:] + [len(lines)])):
+        if lines[i] != f"ApplicationExitInfo #{index}:":
+            return None
+        event = _exit_event(lines[i+1:end], package, uid, android_11)
+        if not event or event[0] in events:
+            return None
+        events[event[0]] = event[1]
+    return events
+
+
+def _new_memory_reports(before, after):
+    if before is None or after is None or not before.items() <= after.items():
+        return None
+    return sum(code == 3 and identity not in before for identity, code in after.items())
 
 
 def _snapshot(shell, package, watched, spans):
@@ -218,7 +275,7 @@ def measure(shell, seconds, *, device=None, package=None, expected=None):
               "swap_in_pages": _difference(vm, vm2, "pswpin"), "swap_out_pages": _difference(vm, vm2, "pswpout"),
               "major_faults": _difference(vm, vm2, "pgmajfault"),
               "zram_change_kib": swap2["zram_used_kib"] - swap["zram_used_kib"] if swap and swap2 else None,
-              "new_low_memory_reports": len(exits2 - exits) if None not in (exits, exits2) else None,
+              "new_low_memory_reports": _new_memory_reports(exits, exits2),
               "charge_used_uah": used, "start_level": first["battery_percent"], "end_level": last["battery_percent"],
               "start_deci_c": first["battery_temperature_deci_c"], "end_deci_c": last["battery_temperature_deci_c"],
               "start_power": first["external_power"], "end_power": last["external_power"]}

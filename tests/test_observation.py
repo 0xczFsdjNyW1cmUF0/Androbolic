@@ -4,7 +4,7 @@ import io
 import unittest
 from unittest.mock import patch
 
-from androbolic import trial
+from androbolic import observation, trial
 from androbolic.adb_tools import CheckupError
 import test_system_profile as system
 from test_cleanup import PACKAGE
@@ -18,7 +18,7 @@ EXIT = (f"\n  package: {PACKAGE}\n    Historical Process Exit for uid=10234\n"
         "      ApplicationExitInfo #0:\n"
         "        timestamp=2026-03-26 10:01:07.230 pid=984 realUid=10234 packageUid=10234 definingUid=10234 user=0\n"
         f"        process={PACKAGE} reason=3 (LOW_MEMORY) subreason=0 (UNKNOWN) status=0\n"
-        "        importance=10 pss=0.0 rss=0.0 description=private")
+        "        importance=10 pss=0.0 rss=0.0 description=private state=empty trace=null")
 
 
 class WindowTests(system.SystemFixture, unittest.TestCase):
@@ -82,6 +82,93 @@ class WindowTests(system.SystemFixture, unittest.TestCase):
                        "mmcblk0", "watch_scope", "disk_scope", "2026-03-26"):
             self.assertNotIn(secret, str(result))
         self.assertEqual(self.device.writes, [])
+
+    def test_mixed_exit_history_distinguishes_force_stop_crashes_and_one_new_low_memory_report(self):
+        self.run_clock()
+        other = EXIT.replace("3 (LOW_MEMORY)", "10 (USER REQUESTED)").replace(
+            "0 (UNKNOWN)", "21 (FORCE STOP)")
+        records = [other]
+        for i, reason in enumerate(("4 (APP CRASH(EXCEPTION))", "5 (APP CRASH(NATIVE))",
+                                    "15 (STATE CHANGE)", "16 (PACKAGE UPDATED)"), 1):
+            body = EXIT[EXIT.index("      ApplicationExitInfo"):]
+            records.append(body.replace("#0:", f"#{i}:").replace("pid=984", f"pid={984+i}").replace(
+                "3 (LOW_MEMORY)", reason))
+        history = "\n".join(records)
+        self.overrides[("dumpsys", "activity", "exit-info", PACKAGE)] = lambda later: HEADER + (
+            self.event if later else history)
+        self.event = history
+        self.assertEqual(self.observe("--watch-package", PACKAGE)["interval"]["new_low_memory_reports"], 0)
+        self.now = 0
+        older = history[history.index("      ApplicationExitInfo"):]
+        for i in reversed(range(len(records))):
+            older = older.replace(f"#{i}:", f"#{i+1}:")
+        self.event = EXIT.replace("pid=984", "pid=991").replace("07.230", "08.230") + "\n" + older
+        result = self.observe("--watch-package", PACKAGE)
+        self.assertEqual(result["interval"]["new_low_memory_reports"], 1)
+        self.assertNotIn("FORCE STOP", str(result))
+        self.assertEqual(self.device.writes, [])
+
+    def test_android_11_and_12_per_field_exit_reports_require_the_exact_app_and_user(self):
+        self.run_clock()
+        for api in (30, 31, 32):
+            # Android 11 labels the package UID 'userId' and omits the subreason.
+            field = "userId" if api == 30 else "uid"
+            subreason = "" if api == 30 else "subreason=0 (UNKNOWN)\n"
+            record = (f"\npackage: {PACKAGE}\nHistorical Process Exit for {field}=10234\n"
+                      "ApplicationExitInfo #0:\ntimestamp=2026-03-26 10:01:07.230\npid=984\n"
+                      "realUid=10234\npackageUid=10234\ndefiningUid=10234\nuser=0\n"
+                      f"process={PACKAGE}:worker\nreason=3 (LOW_MEMORY)\n{subreason}status=0\n"
+                      "importance=200\npss=1.0MB\nrss=2.0MB\ndescription=private\nstate=empty\ntrace=null")
+            self.device.api = str(api)
+            for item, expected in ((record, 1), (record.replace("3 (LOW_MEMORY)", "10 (USER REQUESTED)"), 0),
+                                   (record.replace(field + "=10234", field + "=0", 1), None),
+                                   (record.replace("packageUid=10234", "packageUid=10235"), None),
+                                   (record.replace("user=0", "user=10"), None),
+                                   (record.replace("status=0", ""), None)):
+                with self.subTest(api=api, expected=expected):
+                    self.now = 0
+                    self.event = item
+                    result = self.observe("--watch-package", PACKAGE)
+                    self.assertEqual(result["interval"]["new_low_memory_reports"], expected)
+                    self.assertNotIn("private", str(result))
+        self.assertEqual(self.device.writes, [])
+
+    def test_conflicting_or_unrecognised_exit_history_never_becomes_a_clear_result(self):
+        self.run_clock()
+        for item in (EXIT.replace("3 (LOW_MEMORY)", "10 (USER STOPPED)"),
+                     EXIT.replace("3 (LOW_MEMORY)", "10 (OTHER THING)"),
+                     EXIT.replace("3 (LOW_MEMORY)", "3 (USER REQUESTED)"),
+                     EXIT.replace("3 (LOW_MEMORY)", "4 (APP CRASH(NATIVE))"),
+                     EXIT.replace("3 (LOW_MEMORY)", "2 (UNKNOWN)"),
+                     EXIT + "\nHistorical Process Exit for userId=10234",
+                     EXIT + "\nreason=10 (USER REQUESTED)"):
+            self.now = 0
+            self.event = item
+            self.assertIsNone(self.observe("--watch-package", PACKAGE)["interval"]["new_low_memory_reports"])
+
+    def test_incomplete_dump_and_ambiguous_exit_cause_remain_unknown(self):
+        requested = EXIT.replace("3 (LOW_MEMORY)", "10 (USER REQUESTED)")
+        for doc in (HEADER.replace("2026-03-26 10:00:00.001", "bogus"), HEADER.split(" 10:")[0],
+                    HEADER.replace("03-26", "02-31"), HEADER + requested.split("\n        importance")[0],
+                    HEADER + requested.split(" trace=")[0], HEADER + requested + "\ntrace=null",
+                    HEADER + EXIT.replace("0 (UNKNOWN)", "21 (FORCE STOP)"),
+                    HEADER + EXIT.replace("0 (UNKNOWN)", "0 (FORCE STOP)"),
+                    HEADER + EXIT.replace("0 (UNKNOWN)", "6 (UNKNOWN)")):
+            with self.subTest(case=doc[-45:]):
+                self.assertIsNone(observation._exits(doc, PACKAGE, "10234"))
+        for sub in ("0 (UNKNOWN)", "6 (MEMORY PRESSURE)", "30 (OOM KILL)"):
+            result = observation._exits(HEADER + EXIT.replace("0 (UNKNOWN)", sub), PACKAGE, "10234")
+            self.assertEqual(len(result), 1)
+
+    def test_cleared_or_reclassified_exit_history_during_a_window_is_not_a_count(self):
+        self.run_clock()
+        requested = EXIT.replace("3 (LOW_MEMORY)", "10 (USER REQUESTED)")
+        for before, after in ((EXIT, ""), (requested, ""), (requested, EXIT), (EXIT, requested)):
+            with self.subTest(previous_memory=before == EXIT, cleared=not after):
+                self.now = 0
+                self.overrides[("dumpsys", "activity", "exit-info", PACKAGE)] = (
+                    lambda later: HEADER + (after if later else before))
+                self.assertIsNone(self.observe("--watch-package", PACKAGE)["interval"]["new_low_memory_reports"])
 
     def test_duplicate_exit_indices_are_not_independent_events(self):
         self.run_clock()

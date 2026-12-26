@@ -308,7 +308,7 @@ class ReleaseEmulatorTests(unittest.TestCase):
         self.assertEqual({cmd[0] for cmd in called}, {"guide"})
 
     def test_candidate_checks_active_decision_and_three_anonymous_windows(self):
-        phases = {name: dict(seconds=5, elapsed_ms=5015, charge_used_uah=None, new_low_memory_reports=None,
+        phases = {name: dict(seconds=5, elapsed_ms=5015, charge_used_uah=None, new_low_memory_reports=0,
                              swap_in_pages=2, swap_out_pages=4, major_faults=9, disk_source=None,
                              reads=None, writes=None, mean_read_ms=None, mean_write_ms=None,
                              start_level=None, end_level=None, start_power=None, end_power=None,
@@ -323,6 +323,13 @@ class ReleaseEmulatorTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 rc.validate_decision({**active, key: None})
         rc.validate_intervals(result)
+        missing = dict(phases, after={**phases["after"], "new_low_memory_reports": None})
+        incomplete = ["incomplete_exit_observations"]
+        rc.validate_intervals(dict(result, phases=missing, issues=incomplete))
+        with self.assertRaises(ValueError):
+            rc.validate_intervals(dict(result, phases=missing))
+        with self.assertRaises(ValueError):
+            rc.validate_intervals(dict(result, issues=incomplete))
         for update in (dict(raw="private"), dict(issues=["private"]), dict(issues=None),
                        dict(scope="package"), dict(energy_saving_measured=True), dict(charge_delta_uah=0),
                        dict(phases={"before": phases["before"]})):
@@ -343,7 +350,10 @@ class ReleaseEmulatorTests(unittest.TestCase):
     def test_candidate_rehearsal_real_trial_commands_and_unchecked_owner_checks(self):
         self._rehearse([True, True, True], candidate=True)
 
-    def _rehearse(self, evidence, candidate=False):
+    def test_candidate_cannot_pass_with_an_unreadable_exit_window_but_still_checks_recovery(self):
+        self._rehearse([True, True, True], candidate=True, missing=True)
+
+    def _rehearse(self, evidence, candidate=False, missing=False):
         from test_cleanup import Android, cli
         device = Android()
         device.api = "34"
@@ -361,8 +371,17 @@ class ReleaseEmulatorTests(unittest.TestCase):
             if args[-6:] == ("pm", "list", "packages", "--user", "0", "-U"):
                 return f"package:{rc.PACKAGE} uid:{device.app_uid}"
             if args[-4:] == ("dumpsys", "activity", "exit-info", rc.PACKAGE):
-                return ("ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)\n"
-                        "Last Timestamp of Persistence Into Persistent Storage: 2026-03-26 10:00:00.001")
+                header = ("ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)\n"
+                          "Last Timestamp of Persistence Into Persistent Storage: 2026-03-26 10:00:00.001")
+                if not device.writes:
+                    return header
+                if missing and len(device.writes) == 1:
+                    return "DUMP TIMEOUT"
+                return (header + f"\npackage: {rc.PACKAGE}\nHistorical Process Exit for uid={device.app_uid}\n"
+                        "ApplicationExitInfo #0:\ntimestamp=2026-03-26 10:01:07.230 pid=984 "
+                        f"realUid={device.app_uid} packageUid={device.app_uid} definingUid=-1 user=0\n"
+                        f"process={rc.PACKAGE} reason=10 (USER REQUESTED) subreason=21 (FORCE STOP) status=0\n"
+                        "importance=200 pss=0.0 rss=0.0 description=private state=empty trace=null")
             if args[-2:] == ("dumpsys", "battery"):
                 return "Current Battery Service state:\n present: true\n level: 76\n scale: 100"
             if args[-2:] == ("dumpsys", "thermalservice"):
@@ -389,6 +408,8 @@ class ReleaseEmulatorTests(unittest.TestCase):
             guest.host = SimpleNamespace(cli=lambda *args: cli(adb, lab, *args), package_state=lambda: device.state)
             choice = guest.host.cli("discover", "--wait", "0")["devices"][0]["id"]
             outcome = nullcontext() if all(evidence) else self.assertRaisesRegex(ValueError, "memory evidence")
+            if missing:
+                outcome = self.assertRaisesRegex(ValueError, "exit history")
             now = [0]
             def wait(seconds):
                 now[0] += seconds
@@ -404,6 +425,14 @@ class ReleaseEmulatorTests(unittest.TestCase):
             self.assertEqual(switches.call_count, int(candidate))
             self.assertEqual(now[0], 30 if candidate else 0)
             self.assertEqual(output.getvalue().count("RC_WINDOWS"), 2 if candidate else 0)
+            if candidate:
+                windows = [json.loads(line.split(" ", 2)[2]) for line in output.getvalue().splitlines()
+                           if line.startswith("RC_WINDOWS ")]
+                self.assertEqual([window["phases"][phase]["new_low_memory_reports"] for window in windows
+                                  for phase in ("before", "after", "restored")],
+                                 [0, None, 0, 0, 0, 0] if missing else [0] * 6)
+                self.assertNotIn("FORCE STOP", output.getvalue())
+                self.assertEqual("incomplete_exit_observations" in output.getvalue(), missing)
             self.assertEqual(output.getvalue().count("PASS RC active decision"), 2 if candidate else 0)
         self.assertEqual(device.writes, ["disable-user", "default-state"] * 2)
         self.assertEqual(device.state, 0)

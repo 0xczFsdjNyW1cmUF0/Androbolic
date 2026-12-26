@@ -345,10 +345,15 @@ def validate_intervals(result):
         raise ValueError("incomplete or overstated interval observations")
     for row in phases.values():
         validate_window(row)
+    missing = any(row["new_low_memory_reports"] is None for row in phases.values())
+    if missing != ("incomplete_exit_observations" in result["issues"]):
+        raise ValueError("exit history coverage does not match the observed phases")
+    return not missing
 
 
 def cycle(guest, choice, task, lab, number):
     candidate = os.environ.get("CANDIDATE_TRIAL") == "yes"
+    exits_complete = None
     cli = guest.host.cli
     paths = [str(lab / f"rc-{number}-{phase}.trial.json") for phase in ("before", "after", "restored")]
 
@@ -404,7 +409,7 @@ def cycle(guest, choice, task, lab, number):
                 or report["system"]["energy_saving_measured"] is not False):
             raise ValueError("missing system readings or unverified energy claim")
         if candidate:
-            validate_intervals(report["intervals"])
+            exits_complete = validate_intervals(report["intervals"])
             print("RC_WINDOWS", number, json.dumps(report["intervals"]))
         verified = (all(comparable_phases.values()) and not report.get("environment_issues")
                     and report["system"]["conditions_comparable"] is True)
@@ -423,7 +428,7 @@ def cycle(guest, choice, task, lab, number):
         print("RC_SNAPSHOTS", number, comparable_phases, json.dumps(report["resource_snapshots"]))
     finally:
         stop_worker(guest)
-    return paths, review_ok and unused_ok
+    return paths, review_ok and unused_ok, exits_complete
 
 
 def run(guest, choice, lab):
@@ -445,8 +450,8 @@ def run(guest, choice, lab):
         appops(guest, choice)
     guest.mb = calibrate(guest)
     print("RC_LAB", guest.api, guest.total, guest.mb, task)
-    first, first_ok = cycle(guest, choice, task, lab, 1)
-    second, second_ok = cycle(guest, choice, task, lab, 2)
+    first, first_ok, first_exits = cycle(guest, choice, task, lab, 1)
+    second, second_ok, second_exits = cycle(guest, choice, task, lab, 2)
     result = guest.host.cli("trial-series", "--cycle", *first, "--cycle", *second)
     if (result["verdict"] not in ("inconclusive", "regression") or len(result["cycles"]) != 2
             or result["live_writes"] or result["hardware_qualified"]
@@ -473,5 +478,11 @@ def run(guest, choice, lab):
         if "active_receipt" in guest.host.cli("cleanup-plan", choice):
             raise ValueError("pending operation after AppOps recovery")
         guest.switch_results(comparable)
+    # Missing optional data on a device is safe. It cannot certify this candidate test.
+    # Report it after exercising both rollbacks, the reboot and package-mode recovery.
+    if os.environ.get("CANDIDATE_TRIAL") == "yes":
+        if not (first_exits and second_exits):
+            raise ValueError("incomplete package exit history in one or more measured windows")
+        print("PASS RC watched package exit history available in all six windows.")
     if not (first_ok and second_ok):
         raise ValueError("incomplete memory evidence for the fixture in one or more scans")

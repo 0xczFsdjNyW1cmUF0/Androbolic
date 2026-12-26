@@ -21,7 +21,7 @@ Advice to consider keeping a change requires two or more successful, restored cy
 
 Use `resource-scan ID --system` to look for competing work, low memory, I/O waits, storage pressure and heat. A CPUFreq plan needs a supported, already writable policy. Leave thermal protections and frequency limits intact. Use `runtime-profile ID --package PACKAGE` for Dalvik and ART observations. A launch flag trial on API 9–23 or an ART snapshot experiment on API 34–36 requires a dedicated disposable emulator.
 
-Use `observe ID --seconds 60` while repeating the task. For [a measured trial](guide.md) add `--observe-seconds 60` only to the baseline. Repeat the workload for this extra interval after timing each phase. Keep screen, network, power, load and transport comparable. Repeat the optional `--watch-package PACKAGE` in every phase. This needs a unique user 0 installation on API 30–36. New [low-memory exit reports](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_LOW_MEMORY) can arrive late. Missing entries cannot exclude an eviction.
+Use `observe ID --seconds 60` while repeating the task. For [a measured trial](guide.md) add `--observe-seconds 60` only to the baseline. Repeat the workload for this extra interval after timing each phase. Keep screen, network, power, load and transport comparable. Repeat the optional `--watch-package PACKAGE` in every phase. This needs a unique user 0 installation on API 30–36. New [low-memory exit reports](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_LOW_MEMORY) can arrive late. Missing entries cannot exclude an eviction. The reader supports per-field [Android 11](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-11.0.0_r1/core/java/android/app/ApplicationExitInfo.java#L947-L965) and 12 records and compact [Android 13–16](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/core/java/android/app/ApplicationExitInfo.java#L1209-L1239) records. An incomplete record, conflicting reasons, a lost entry or a change to an earlier reason leaves the count unknown.
 
 Average completed read and write times come from [block device statistics](https://docs.kernel.org/admin-guide/iostats.html). Only `data_device` identifies a direct data volume. `single_block_device` covers the only recognised device. Neither measures application latency. Swap counts are in pages and zRAM changes in KiB. Resets and missing data remain unknown. Compare the [charge counter](https://developer.android.com/reference/android/os/BatteryManager#BATTERY_PROPERTY_CHARGE_COUNTER) in µAh only over equal discharging intervals of at least 60 seconds with stable starting conditions. Initial battery levels may differ by up to five percentage points and temperature by up to 2 °C. These comparison limits cannot establish energy savings. See `test_observation`, `test_runtime_profile` and `test_system_profile`.
 
@@ -45,6 +45,33 @@ Use the exact source SHA and archive digest. Run the full host suites on Windows
 
 The optional `rc-candidate` workflow shares the open ADB installation and emulator startup. API 25 uses a CPU and memory competitor. API 34 checks memory pressure separately, then the background restriction. The latter is a policy and recovery test. A process may stay alive. Keep all measurements, including incomplete phases.
 
+Use `rc-candidate-34` to recheck the watched intervals on API 34 with Linux and macOS regression and no API 25 guest. All six windows require exit-history coverage. Missing readings still allow the independent recovery checks to run.
+
 - Measure cold launch and the next screen separately. For switching, first open Settings and Files, exclude one return to each, then alternate five pairs per phase. Check window focus, resumed activity, task, process and activity identity. [ActivityManager WaitTime](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/am/ActivityManagerShellCommand.java) measures the start command's wait inside the guest. The app may accept input later.
 - Compare two independent before, changed and restored cycles. Require non-overlap and return to the original range in both. For the relative target, subtract 10 ms from the fastest reference including recovery and add 10 ms to the slowest changed reading. Check for at least 15% for cold launch and switching and 20% for delays under load. A timing result alone cannot confirm load, input readiness, physical performance or required functions.
 - Check available memory under documented pressure, each changed value, the original Home handler and outstanding receipts. Record untested functions as unchecked. Count a reversal only when the original state is confirmed. Report measured observations and missing evidence separately.
+
+### First RC1 results
+
+[Commit 65461b0](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/65461b0c3f3f4d940ddb1872eb02ac44ad9e70a7) ran on two disposable emulator configurations. The [first API 25 attempt](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51929591505/job/160555347682) stopped during idle sampling before any change when Android did not confirm a Files cold launch. Only that job was repeated on a fresh guest at the same commit.
+
+Each triplet shows the median of five measurements in milliseconds before disabling the test app, after disabling it and after restoration with replayed load. Positive percentages indicate a shorter median relative to the first phase. Load coverage is separate from the timing threshold, which includes spread and timing uncertainty.
+
+| API | Task | Cycle 1 | Cycle 2 | Repeated | Load verified | Threshold |
+| --- | --- | --- | --- | --- | --- | --- |
+| 25 | Settings · cold launch | 1035 / 929 / 997 (+10.2%) | 1113 / 1188 / 1059 (-6.7%) | no | yes | no |
+| 25 | Settings · next screen | 368 / 226 / 400 (+38.6%) | 359 / 233 / 382 (+35.1%) | yes | yes | no |
+| 25 | Files · cold launch | 2616 / 810 / 1759 (+69%) | 1992 / 848 / 1635 (+57.4%) | yes | yes | 20% |
+| 25 | Files · next screen | 107 / 102 / 116 (+4.7%) | 115 / 106 / 104 (+7.8%) | no | yes | no |
+| 25 | Settings · switch | 86 / 99 / 90 (-15.1%) | 101 / 108 / 104 (-6.9%) | no | yes | no |
+| 25 | Files · switch | 47 / 51 / 48 (-8.5%) | 45 / 44 / 51 (+2.2%) | no | yes | no |
+| 34 | Files · cold launch | 1266 / 965 / 989 (+23.8%) | 790 / 904 / 958 (-14.4%) | no | no | no |
+| 34 | Files · next screen | 205 / 138 / 142 (+32.7%) | 92 / 118 / 115 (-28.3%) | no | no | no |
+| 34 | Settings · switch | 102 / 75 / 75 (+26.5%) | 100 / 86 / 90 (+14%) | no | no | no |
+| 34 | Files · switch | 80 / 75 / 72 (+6.2%) | 79 / 76 / 77 (+3.8%) | no | no | no |
+
+On [Android 7.1](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51929591505/job/160560339980), with one virtual core and competing CPU and memory use, Files cold launch cleared 20% in both cycles. Conservative observed differences were 467 and 417 ms. Settings next-screen ranges separated but the first cycle cleared only 11.9% conservatively. The guest lacked MemAvailable and used an estimate based on free and file-backed pages.
+
+On [Android 14](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51929591505/job/160555347776) memory pressure varied. Median MemAvailable in the Files launch trials rose by 839 and 861 MiB. Settings reported WARM in preflight and was excluded from cold launches. The tool offered rollback in both cycles. Recovery was rechecked after reboot. The separate AppOps trial restored the original mode. The process stayed alive under the restriction.
+
+The first API 34 run lacked process exit observations in all six windows. Raw logs were not retained. Subsequent testing reproduced and fixed a parser failure with mixed Android exit records. The table preserves the original measurements. These results cannot predict performance on other apps or physical devices.
