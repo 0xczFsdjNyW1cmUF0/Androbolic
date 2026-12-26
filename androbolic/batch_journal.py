@@ -40,6 +40,32 @@ def _equal(left, right):
     return _encoded(left) == _encoded(right)
 
 
+@contextmanager
+def recovery_probe(db):
+    """Rehearse durable record handling inside the caller's locked transaction, then discard it."""
+    if not db.in_transaction or db.execute("PRAGMA synchronous").fetchone()[0] < 2:
+        raise CheckupError("A protected recovery transaction is required.")
+    if db.execute("PRAGMA journal_mode").fetchone()[0].lower() in ("off", "memory"):
+        raise CheckupError("A persistent SQLite journal is required for recovery.")
+    db.execute("SAVEPOINT recovery_probe")
+    try:
+        yield
+    finally:
+        if db.in_transaction:
+            db.execute("ROLLBACK TO recovery_probe")
+            db.execute("RELEASE recovery_probe")
+    if not db.in_transaction:
+        raise CheckupError("The recovery transaction was interrupted.")
+
+
+def readiness(*, home=False):
+    result = {"original_readable": True, "journal_roundtrip": True,
+              "rollback_verified": False, "device_writes": False}
+    if home:
+        result["home_resolved"] = True
+    return result
+
+
 def invalidate_approval(db, identity):
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='group_approval'").fetchone():
         db.execute("DELETE FROM group_approval WHERE target=?", (_encoded(identity),))
@@ -153,7 +179,7 @@ class BatchJournal:
             raise CheckupError("The batch plan exceeds the supported size.")
         return hashlib.sha256(payload).hexdigest()
 
-    def plan(self, steps):
+    def plan(self, steps, *, measurement=None):
         plan_id = self._plan(steps)
         with self._transaction() as db:
             if self._current(db):
@@ -161,12 +187,55 @@ class BatchJournal:
             if self.exclusive:
                 self.exclusive(db)
             self._verify_initial(steps)
+            self._probe(db, steps, measurement)
             if self.scope is not None:
                 token = uuid4().hex
                 db.execute("INSERT INTO group_approval VALUES (?, ?, ?) ON CONFLICT(target) DO UPDATE "
                            "SET digest=excluded.digest, token=excluded.token", (self._target(), plan_id, token))
                 plan_id = token
-        return {"plan_id": plan_id, "steps": [step["id"] for step in steps]}
+        return {"plan_id": plan_id, "steps": [step["id"] for step in steps], "recovery_check": readiness()}
+
+    def _insert_run(self, db, steps, receipt, owner, measurement):
+        saved = [{**step, "status": "ready"} for step in steps]
+        db.execute("INSERT INTO runs VALUES (?, ?, 'applying', ?, ?)",
+                   (receipt, self._target(), owner, _encoded(saved)))
+        if self.on_start:
+            self.on_start(db, self.backend.identity, receipt)
+        if not _equal(self._owned(db, receipt, owner), saved):
+            raise CheckupError("Cannot read back the proposed batch.")
+        if measurement is not None:
+            baseline, checks = measurement
+            db.execute("INSERT INTO group_measurements (receipt, baseline, checks) VALUES (?, ?, ?)",
+                       (receipt, baseline, _encoded(checks)))
+            self._check_measurement(db, receipt, measurement, 0)
+        return saved
+
+    @staticmethod
+    def _check_measurement(db, receipt, measurement, verified):
+        if verified:
+            db.execute("UPDATE group_measurements SET verified=1 WHERE receipt=?", (receipt,))
+        row = db.execute("SELECT baseline, checks, verified FROM group_measurements WHERE receipt=?",
+                         (receipt,)).fetchone()
+        if row != (measurement[0], _encoded(measurement[1]), verified):
+            raise CheckupError("Cannot verify the protected measurement record.")
+
+    def _claim(self, db, receipt, owner, steps):
+        changed = db.execute("UPDATE runs SET owner=?, status='pending' WHERE receipt=?", (owner, receipt))
+        row = self._current(db)
+        if (changed.rowcount != 1 or not row or row[:2] != (receipt, "pending")
+                or not _equal(self._owned(db, receipt, owner), steps)):
+            raise CheckupError("The journal did not confirm batch recovery ownership.")
+
+    def _probe(self, db, steps, measurement):
+        receipt, owner = uuid4().hex, uuid4().hex
+        with recovery_probe(db):
+            self._insert_run(db, steps, receipt, owner, measurement)
+            applied = [{**step, "status": "applied"} for step in steps]
+            self._save(db, receipt, "applied", applied)
+            if measurement is not None:
+                self._check_measurement(db, receipt, measurement, 1)
+            self._claim(db, receipt, uuid4().hex, applied)
+            self._save(db, receipt, "restored", [{**step, "status": "restored"} for step in steps])
 
     def _verify_initial(self, steps):
         if not all(_equal(self.backend.read(step["id"]), step["before"]) for step in steps):
@@ -181,7 +250,12 @@ class BatchJournal:
 
     @staticmethod
     def _save(db, receipt, status, steps):
-        db.execute("UPDATE runs SET status=?, steps=? WHERE receipt=?", (status, _encoded(steps), receipt))
+        encoded = _encoded(steps)
+        written = db.execute("UPDATE runs SET status=?, steps=? WHERE receipt=?", (status, encoded, receipt))
+        if (written.rowcount != 1
+                or db.execute("SELECT status, steps FROM runs WHERE receipt=?", (receipt,)).fetchone()
+                != (status, encoded)):
+            raise CheckupError("The batch journal did not confirm the requested state.")
 
     def apply(self, steps, approval, *, measurement=None):
         plan_id = self._plan(steps)
@@ -201,15 +275,8 @@ class BatchJournal:
             self._verify_initial(steps)
             if self._plan(steps) != plan_id:
                 raise CheckupError("The batch target changed.")
-            saved = [{**step, "status": "ready"} for step in steps]
-            db.execute("INSERT INTO runs VALUES (?, ?, 'applying', ?, ?)",
-                       (receipt, self._target(), owner, _encoded(saved)))
-            if self.on_start:
-                self.on_start(db, self.backend.identity, receipt)
-            if measurement is not None:
-                baseline, checks = measurement
-                db.execute("INSERT INTO group_measurements (receipt, baseline, checks) VALUES (?, ?, ?)",
-                           (receipt, baseline, _encoded(checks)))
+            self._probe(db, steps, measurement)
+            self._insert_run(db, steps, receipt, owner, measurement)
         for index in range(len(steps)):
             with self._transaction() as db:
                 saved = self._owned(db, receipt, owner)
@@ -240,7 +307,7 @@ class BatchJournal:
             status = "pending" if blocked else "applied"
             self._save(db, receipt, status, saved)
             if measurement is not None and status == "applied":
-                db.execute("UPDATE group_measurements SET verified=1 WHERE receipt=?", (receipt,))
+                self._check_measurement(db, receipt, measurement, 1)
         return self._result(receipt, status, saved, blocked["id"] if blocked else None)
 
     def measurement_checkpoint(self, receipt, phase, baseline, prepare):
@@ -303,8 +370,9 @@ class BatchJournal:
             row = self._current(db)
             if row is None or row[0] != receipt:
                 raise CheckupError("No matching active batch for this target.")
-            db.execute("UPDATE runs SET owner=?, status='pending' WHERE receipt=?", (owner, receipt))
-            count = len(json.loads(row[2]))
+            previous = json.loads(row[2])
+            self._claim(db, receipt, owner, previous)
+            count = len(previous)
         for index in reversed(range(count)):
             with self._transaction() as db:
                 steps = self._owned(db, receipt, owner)

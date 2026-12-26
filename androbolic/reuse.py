@@ -84,6 +84,10 @@ def _storage(read):
     return kind, schedulers.get(direct), next(iter(schedulers.values()), None)
 
 
+def form_factors(characteristics):
+    return sorted({HINTS[hint] for hint in characteristics.split(",") if hint in HINTS})
+
+
 def observe(shell, api):
     def read(*args):
         return _read(shell, *args)
@@ -91,8 +95,7 @@ def observe(shell, api):
     def prop(name):
         return read("getprop", name)
 
-    hints = set(prop("ro.build.characteristics").split(","))
-    types = sorted({HINTS[hint] for hint in hints if hint in HINTS})
+    types = form_factors(prop("ro.build.characteristics"))
     abi = prop("ro.product.cpu.abi")
     if abi not in ABIS:
         abi = prop("ro.product.cpu.abilist").split(",")[0]

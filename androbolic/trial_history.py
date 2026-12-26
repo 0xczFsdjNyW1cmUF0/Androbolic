@@ -33,6 +33,13 @@ def _sessions(folder):
     return sorted(groups.values(), key=lambda group: group["before"]["recorded_at_ns"])
 
 
+def reference_drift(timeline, error, *, fresh=None):
+    references = [row["timing"][key] for row in timeline for key in (row["timing"]["reference"], "restored")]
+    if fresh is not None:
+        references.append(fresh)
+    return max(r["min_ms"] for r in references) > min(r["max_ms"] for r in references) + 2 * error
+
+
 def _choice(timeline, variants, error):
     all_issues = {issue for row in timeline for issue in row["issues"]}
     if "function_failed" in all_issues:
@@ -45,8 +52,7 @@ def _choice(timeline, variants, error):
         return None, "review_conditions"
     if any(len(group["cycles"]) < 2 for group in variants):
         return None, "repeat_independently"
-    references = [row["timing"][key] for row in timeline for key in (row["timing"]["reference"], "restored")]
-    if max(r["min_ms"] for r in references) > min(r["max_ms"] for r in references) + 2 * error:
+    if reference_drift(timeline, error):
         return None, "reference_drift"
     for variant in variants:
         if variant["verdict"] != "repeated_in_records":

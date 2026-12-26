@@ -10,9 +10,11 @@
 
 Beta.7 e26b1ed and beta.8 e3d5a93 passed 73 and 138 focused Windows checks from
 their archives. All four observation review findings were reproduced and fixed.
-Beta.9 adds profiles and sourced emulator observations. The planning matrix includes
+Beta.9 f4c4c2d passed 66 checks in its archive. The planning matrix includes
 37 API levels, 12 classes, 10 workloads and three RAM bands. No physical builds
-are shipped in the catalogue. Continue with single-step guidance and recovery.
+are shipped in the catalogue. Beta.10 rehearses receipt handling and reports risk.
+The crash test recovered a verified original only after a new transport selection
+and explicit uncertain-state confirmation. Finish host, upgrade and emulator checks.
 See the [milestones](../milestones.ru.md) for reproduction steps.
 
 - Follow the [roadmap](../landscape.md) and [repeatable trial procedure](../repeatable-trials.md). `trial-series` compares 2–30 complete, independent cycles with the same supported operation and predeclared conditions, threshold and timing uncertainty. A passing result is limited to the records supplied. Keep negative outcomes visible.

@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 from contextlib import contextmanager
-from .batch_journal import active_on, invalidate_approval
+from .batch_journal import active_on, invalidate_approval, readiness, recovery_probe
 from pathlib import Path
 from uuid import uuid4
 
@@ -427,7 +427,9 @@ def require_fresh_baseline(db, device):
 def record_change(db, device_key, receipt):
     # Mark the start inside the transaction that creates the receipt. Keep
     # historical evidence, even when a later experiment makes it incomparable.
-    db.execute("REPLACE INTO latest_change VALUES (?, ?)", (device_key, receipt))
+    changed = db.execute("REPLACE INTO latest_change VALUES (?, ?)", (device_key, receipt))
+    if changed.rowcount != 1 or change_marker(db, device_key) != digest(device_key, receipt):
+        raise CheckupError("The journal cannot identify this operation. No change was started.")
     db.execute("DELETE FROM single_approval WHERE device=?", (device_key,))
     invalidate_approval(db, device_key)
 
@@ -440,12 +442,47 @@ def require_latest_change(db, device_key, receipt, *, require_marker=False):
         raise CheckupError("A newer operation was started after this measurement trial.")
 
 
+def _insert_active(database, device, receipt, plan):
+    payload = json.dumps(plan, allow_nan=False)
+    record_change(database, device.key, receipt)
+    database.execute("INSERT INTO active_cleanup VALUES (?, ?, ?)", (device.key, receipt, payload))
+    if active(database, device) != (receipt, payload):
+        raise CheckupError("The journal cannot store the recovery record.")
+
+
+def _confirm_active(database, device, receipt, plan):
+    confirmed = json.dumps({**plan, "verified": True}, allow_nan=False)
+    changed = database.execute("UPDATE active_cleanup SET plan=? WHERE receipt=?", (confirmed, receipt))
+    if changed.rowcount != 1 or active(database, device) != (receipt, confirmed):
+        raise CheckupError("Cannot verify the journal update. Check the active receipt before continuing.")
+
+
+def _check_recovery(database, device, plan):
+    if active(database, device) or active_on(database, device.key):
+        raise CheckupError("Finish the active change before planning another operation.")
+    require_fresh_baseline(database, device)
+    if not change_matches(device, plan, applied=False) or debloat.launcher(device.shell) != plan["home"]:
+        raise CheckupError("Cannot confirm the original state and Home for recovery.")
+    receipt = uuid4().hex
+    with recovery_probe(database):
+        _insert_active(database, device, receipt, plan)
+        _confirm_active(database, device, receipt, plan)
+        mark_restored(database, device)
+    return readiness(home=True)
+
+
+def recovery_readiness(device, directory, plan):
+    """Check original values and journal handling without creating a real receipt or approval."""
+    with journal(directory) as database, database:
+        database.execute("BEGIN IMMEDIATE")
+        return _check_recovery(database, device, plan)
+
+
 def issue_approval(device, directory, plan):
     token = uuid4().hex
     with journal(directory) as database, database:
         database.execute("BEGIN IMMEDIATE")
-        if active(database, device) or active_on(database, device.key):
-            raise CheckupError("Finish the active change before planning another operation.")
+        _check_recovery(database, device, plan)
         database.execute("REPLACE INTO single_approval VALUES (?, ?, ?)",
                          (device.key, digest(device.key, device.transport, plan), token))
     return token
@@ -458,11 +495,16 @@ def active(database, device):
 def mark_restored(database, device):
     # Keep the latest original values for investigation after a sudden Android
     # power loss. A closed receipt is never eligible for an automatic write.
-    database.execute(
+    expected = active(database, device)
+    copied = database.execute(
         "REPLACE INTO restored_cleanup SELECT device, receipt, plan FROM active_cleanup WHERE device=?",
         (device.key,),
     )
-    database.execute("DELETE FROM active_cleanup WHERE device=?", (device.key,))
+    saved = database.execute("SELECT receipt, plan FROM restored_cleanup WHERE device=?", (device.key,)).fetchone()
+    if copied.rowcount != 1 or not expected or saved != expected:
+        raise CheckupError("Cannot confirm the restored record. Keep the receipt and recheck recovery.")
+    if database.execute("DELETE FROM active_cleanup WHERE device=?", (device.key,)).rowcount != 1:
+        raise CheckupError("Cannot close the recovery record. Keep the receipt.")
 
 
 def describe_change(plan):
@@ -504,6 +546,7 @@ def tune_plan(device, directory, keep_functions=(), trial_id=None, *, action="wi
     return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
             "effect": "shorter_" + plan["setting"].removesuffix("_scale"),
             "speedup_measured": False, "scope": "device_global",
+            "recovery_check": readiness(home=True),
             "plan_id": issue_approval(device, directory, plan),
             "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked")}
 
@@ -578,6 +621,7 @@ def cleanup_plan(device, directory, package=None, keep_packages=(), keep_functio
         "package": package,
         "action": "disable-user",
         "previous_state": "default" if plan["previous"] == 0 else "enabled",
+        "recovery_check": readiness(home=True),
         "plan_id": issue_approval(device, directory, plan),
         "protected_packages": plan.get("keep_packages", []),
         "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked"),
@@ -633,6 +677,7 @@ def background_plan(device, directory, package, keep_packages=(), keep_functions
     require_no_active(device, directory)
     plan = prepare_background(device, package, keep_packages, keep_functions, trial_id)
     return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
+            "recovery_check": readiness(home=True),
             "plan_id": issue_approval(device, directory, plan),
             "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked"),
             "speedup_measured": False}
@@ -680,6 +725,7 @@ def governor_plan(device, directory, policy, governor, keep_functions, trial_id)
     plan = prepare_governor(device, policy, governor, keep_functions, trial_id)
     return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
             "kernel_release": plan["kernel_release"], "plan_id": issue_approval(device, directory, plan),
+            "recovery_check": readiness(home=True),
             "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked"), "speedup_measured": False}
 
 
@@ -703,6 +749,7 @@ def specialized_plan(device, directory, kind, arguments, keep_functions, trial_i
     require_no_active(device, directory)
     plan = prepare_specialized(device, kind, arguments, keep_functions, trial_id)
     return {**describe_change(plan), "previous_state": plan["previous"], "value": plan["value"],
+            "recovery_check": readiness(home=True),
             "plan_id": issue_approval(device, directory, plan),
             "owner_checks": dict.fromkeys(plan["keep_functions"], "unchecked"), "speedup_measured": False}
 
@@ -778,14 +825,14 @@ def apply_change(device, directory, approval, prepare_change):
                                         (device.key, binding, approval))
             if consumed.rowcount != 1:
                 raise CheckupError("Generate and confirm a fresh plan. The previous approval is stale or already used.")
-            record_change(database, device.key, receipt)
-            database.execute("INSERT INTO active_cleanup VALUES (?, ?, ?)", (device.key, receipt, json.dumps(plan)))
+            _check_recovery(database, device, plan)
+            _insert_active(database, device, receipt, plan)
         # A committed receipt survives a crash or a lost transport. A second
         # transaction serialises the device change with all rollback attempts.
         with database:
             database.execute("BEGIN IMMEDIATE")
             row = active(database, device)
-            if not row or row[0] != receipt:
+            if not row or row != (receipt, json.dumps(plan)):
                 raise CheckupError("The cleanup receipt was closed before applying the plan.")
             try:
                 if prepare_change() != plan:
@@ -827,8 +874,7 @@ def apply_change(device, directory, approval, prepare_change):
                 mark_restored(database, device)
                 database.commit()
                 raise CheckupError("Change verification failed. The original state was restored.") from error
-            database.execute("UPDATE active_cleanup SET plan=? WHERE receipt=?",
-                             (json.dumps({**plan, "verified": True}), receipt))
+            _confirm_active(database, device, receipt, plan)
     return {**describe_change(plan), "status": "changed" if "setting" in plan or "kind" in plan else "disabled",
             "receipt": receipt, "speedup_measured": False,
             "owner_checks": dict.fromkeys(plan.get("keep_functions", []), "unchecked")}

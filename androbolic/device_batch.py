@@ -290,14 +290,13 @@ def run(device, directory, args):
         journal.scope.append(next(iter(homes)))
     if len(homes) != 1:
         raise CheckupError("Home changed while planning the group.")
+    # An empty baseline can identify protections but cannot qualify a timing measurement.
+    protection = {"functions": list(checks), "packages": sorted(group.kept), "home": next(iter(homes))}
+    measurement = (trial_id or "", protection)
     if args.command == "group-apply":
-        # Empty baseline means only a recovery check is possible. It cannot
-        # match the SHA-256 reference required for a timing measurement.
-        protection = {"functions": list(checks), "packages": sorted(group.kept), "home": next(iter(homes))}
-        measurement = (trial_id or "", protection)
         return {**journal.apply(steps, args.confirm, measurement=measurement),
                 "owner_checks": checks, "speedup_measured": False}
-    plan = journal.plan(steps)
+    plan = journal.plan(steps, measurement=measurement)
     review = []
     for action, step in zip(actions, steps):
         before, after = step["before"], step["after"]

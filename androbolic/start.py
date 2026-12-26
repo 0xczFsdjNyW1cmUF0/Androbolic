@@ -414,6 +414,19 @@ def inspect_choice(adb, choice, request_code=read_pairing_code, wait=25, *, purp
                          purpose=purpose, device_type=device_type)
 
 
+def _show(result, args):
+    language = getattr(args, "format", "json")
+    if language == "json":
+        print(json.dumps(result, indent=2))
+        return
+    from .readable import render
+
+    text = render(result, language)
+    if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    print(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     version = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="ascii").strip()
@@ -557,13 +570,19 @@ def main():
         action.add_argument("package", help="the exact app reviewed by the owner")
     bg_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
     scan = commands.add_parser("resource-scan", help="measure background CPU and memory and suggest a reversible trial")
-    scan.add_argument("choice", help="the ID returned by discover")
+    guide = commands.add_parser("guide", help="check recovery and choose one evidence-based next step")
+    reuse.arguments(guide)
+    guide.add_argument("--symptom", choices=SYMPTOMS, default="app")
+    guide.add_argument("--history", type=Path, help="review a local folder of independent completed trials")
+    guide.add_argument("--trial", type=Path, help="new baseline outside the history folder")
+    for action in (scan, guide):
+        action.add_argument("choice", help="the ID returned by discover")
+        action.add_argument("--unused-package", action="append", default=[], metavar="PACKAGE",
+                            help="consider disabling only an app you have confirmed is unnecessary")
     scan.add_argument("--system", action="store_true", help="also check power, thermal, I/O and memory conditions")
-    scan.add_argument("--unused-package", action="append", default=[], metavar="PACKAGE",
-                      help="consider disabling only an app you have confirmed is unnecessary")
     for action in (plan, clean, bg_plan, bg_apply):
         action.add_argument("--trial", type=Path, help="bind this cleanup to a saved baseline measurement")
-    for action in (plan, clean, bg_plan, bg_apply, scan):
+    for action in (plan, clean, bg_plan, bg_apply, scan, guide):
         action.add_argument("--keep-package", action="append", default=[], metavar="PACKAGE",
                             help="keep a required app enabled; repeat for each app")
         action.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS,
@@ -649,6 +668,9 @@ def main():
                         help="include the recorded model, Android API and build in the report")
     for review in (report, series, history, recheck, verify):
         reuse.arguments(review)
+    for action in (guide, report, series, history, manual, decision):
+        action.add_argument("--format", choices=("json", "ru", "en"), default="json",
+                            help="JSON or a short local summary in Russian or English")
     commands.add_parser("demo", help="show a synthetic cleanup, functional failure and rollback without ADB")
     for action in ("plan", "run", "status", "rollback"):
         avd = commands.add_parser("avd-" + action, help="legacy launch experiment on a disposable emulator")
@@ -687,25 +709,25 @@ def main():
         if args.command == "workload-check":
             from . import workload
 
-            print(json.dumps(workload.compare(args), indent=2))
+            _show(workload.compare(args), args)
             return
         if args.command == "trial-history":
             from . import trial_history
 
-            print(json.dumps(trial_history.report(args.folder, profile_checks=profile_checks), indent=2))
+            _show(trial_history.report(args.folder, profile_checks=profile_checks), args)
             return
         if args.command == "trial-series":
             from . import trial_series
 
-            print(json.dumps(trial_series.report(args.cycle, profile_checks=profile_checks), indent=2))
+            _show(trial_series.report(args.cycle, profile_checks=profile_checks), args)
             return
         if args.command == "trial-report":
-            print(json.dumps(trial.report(
+            _show(trial.report(
                 trial.load_record(args.before), trial.load_record(args.after),
                 control=trial.load_record(args.control) if args.control else None,
                 restored=trial.load_record(args.restored) if args.restored else None,
                 include_device_profile=args.include_device_profile, profile_checks=profile_checks,
-            ), indent=2))
+            ), args)
             return
         if args.command == "setup-adb":
             ensure_adb(cache_dir(), source=args.source)
@@ -716,6 +738,10 @@ def main():
         adb = partial(run_adb, executable=ensure_adb(cache_dir()))
         if args.command == "inspect":
             result = inspect_choice(adb, choice, purpose=args.purpose, device_type=args.device_type)
+        elif args.command == "guide":
+            from . import guide as workflow
+
+            result = workflow.run(adb, connect_choice(adb, choice, ready_only=True), directory, args)
         elif args.command == "trial-decision":
             from . import decisions
 
@@ -911,7 +937,7 @@ def main():
             wait = getattr(args, "wait", 8)
             found = poll(scan_devices, wait, stop_on_result=False)
             result = {"devices": publish_choices(directory, found), "notes": sorted(notes)}
-        print(json.dumps(result, indent=2))
+        _show(result, args)
     except (CheckupError, TransportError, EOFError, OSError, sqlite3.Error) as error:
         parser.exit(1, f"Androbolic: {error}\n")
     except KeyboardInterrupt:

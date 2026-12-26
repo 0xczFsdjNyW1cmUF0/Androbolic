@@ -85,6 +85,9 @@ def review(device, directory, before, after, folder, *, profile_checks=()):
                "active_state_verified": True, "supporting_cycles": 0, "history_authenticated": False,
                "timing": report["timing"], "functional_checks": report["functional_checks"],
                "criterion": report["criterion"], "keep_receipt": True}
+    for key in ("system", "intervals", "resource_snapshots"):
+        if key in report:
+            outcome[key] = report[key]
     if report["next_step"] == "measure_after_rollback":
         history, latest, scopes = trial_history.review(folder, profile_checks=checks)
         outcome["history_decision"] = history["decision"]

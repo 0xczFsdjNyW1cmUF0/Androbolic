@@ -63,6 +63,20 @@ class Decisions(unittest.TestCase):
         report = self.decide(b, a)
         self.assertEqual(report["next_step"], "consider_keeping_with_owner")
         self.assertEqual(report["supporting_cycles"], 2)
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        import sys
+        from androbolic import start
+
+        with patch.object(start, "run_adb", self.device.adb), patch.object(start, "ensure_adb", return_value="fake"), \
+                patch.object(start, "cleanup_state_dir", return_value=self.directory), \
+                patch.object(sys, "argv", ["start.py", "trial-decision", self.choice, str(b), str(a),
+                                           "--history", str(self.history), "--format", "ru"]), \
+                redirect_stdout(io.StringIO()) as terminal:
+            start.main()
+        self.assertIn("владельц", terminal.getvalue())
+        self.assertIn("2", terminal.getvalue())
+        self.assertNotIn(receipt, terminal.getvalue())
         self.assertNotIn(receipt, str(report))
         self.assertNotIn("Read book", str(report))
         self.assertEqual(self.decide(b, a, "--device-type", "phone")["next_step"], "offer_rollback")
