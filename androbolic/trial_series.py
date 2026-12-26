@@ -10,19 +10,24 @@ def _digest(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
 
 
-def _threshold(gain, error):
+def _threshold(gain, error, percent=None):
     if type(gain) is not int or not 1 <= gain <= 600000 or type(error) is not int or not 0 <= error <= 300000:
         raise CheckupError("Specify a positive --min-gain-ms and a nonnegative --timing-error-ms.")
+    if percent is not None and (type(percent) is not int or not 1 <= percent <= 99):
+        raise CheckupError("Specify --min-gain-percent as a whole percentage from 1 to 99.")
 
 
-def protocol(device, gain, error, conditions):
-    if gain is None and error is None and conditions is None:
+def protocol(device, gain, error, conditions, percent=None):
+    if gain is None and error is None and conditions is None and percent is None:
         return None
-    _threshold(gain, error)
+    _threshold(gain, error, percent)
     if not isinstance(conditions, str) or not conditions.strip() or len(conditions) > 400 or not conditions.isprintable():
         raise CheckupError("Describe the comparison conditions in --conditions (1 to 400 printable characters).")
-    return {"min_gain_ms": gain, "timing_error_ms": error, "conditions_digest": cleanup.digest(conditions),
-            "home_digest": cleanup.digest(debloat.launcher(device.shell)), "api_level": device.api}
+    rules = {"min_gain_ms": gain, "timing_error_ms": error, "conditions_digest": cleanup.digest(conditions),
+             "home_digest": cleanup.digest(debloat.launcher(device.shell)), "api_level": device.api}
+    if percent is not None:
+        rules["min_gain_percent"] = percent
+    return rules
 
 
 def verify_environment(device, rules):
@@ -35,11 +40,13 @@ def validate(record, phase):
     if "protocol" in record:
         rules = record["protocol"]
         if (phase != "before" or not isinstance(rules, dict)
-                or set(rules) != {"min_gain_ms", "timing_error_ms", "conditions_digest", "home_digest", "api_level"}
+                or set(rules) - {"min_gain_percent"} != {
+                    "min_gain_ms", "timing_error_ms", "conditions_digest", "home_digest", "api_level"}
+                or "min_gain_percent" in rules and rules["min_gain_percent"] is None
                 or not _digest(rules["conditions_digest"]) or not _digest(rules["home_digest"])
                 or type(rules["api_level"]) is not int or not 24 <= rules["api_level"] <= 36):
             raise CheckupError("Invalid trial protocol.")
-        _threshold(rules["min_gain_ms"], rules["timing_error_ms"])
+        _threshold(rules["min_gain_ms"], rules["timing_error_ms"], rules.get("min_gain_percent"))
     if "same_conditions" in record and (phase == "before" or type(record["same_conditions"]) is not bool):
         raise CheckupError("Invalid conditions confirmation.")
     if "change_scope" in record and (phase not in ("after", "restored") or not _digest(record["change_scope"])):
@@ -73,6 +80,22 @@ def group_scope(batch, required):
     return cleanup.digest("group", changes, sorted(batch.kept), sorted(required))
 
 
+def threshold(rules):
+    return {k: rules[k] for k in ("min_gain_ms", "timing_error_ms", "min_gain_percent") if k in rules}
+
+
+def gain_issues(reference, after, rules):
+    # Compare the fastest plausible reference to the slowest plausible result.
+    fastest = reference - rules["timing_error_ms"]
+    lower = fastest - after - rules["timing_error_ms"]
+    issues = []
+    if lower < rules["min_gain_ms"]:
+        issues.append("below_threshold")
+    if "min_gain_percent" in rules and (fastest <= 0 or lower * 100 < rules["min_gain_percent"] * fastest):
+        issues.append("below_percent_target")
+    return lower, issues
+
+
 def criterion(records, timing, checks):
     """Use the worst case after two per-reading errors and both reference ranges."""
     rules = records["before"]["protocol"]
@@ -96,14 +119,44 @@ def criterion(records, timing, checks):
             issues.append("restored_timing_drift")
         reference, restored = timing[timing["reference"]], timing["restored"]
         margin = 2 * rules["timing_error_ms"]
-        lower = min(reference["min_ms"], restored["min_ms"]) - timing["after"]["max_ms"] - margin
+        lower, unmet = gain_issues(min(reference["min_ms"], restored["min_ms"]), timing["after"]["max_ms"], rules)
         regression = ("conditions_unconfirmed" not in issues and "restored_timing_drift" not in issues
                       and timing["after"]["min_ms"] > max(reference["max_ms"], restored["max_ms"]) + margin)
-        if lower < rules["min_gain_ms"]:
-            issues.append("below_threshold")
+        issues.extend(unmet)
     if timing["result"] == "slower":
         issues.append("regression" if regression else "slower_observed")
     return {"lower_bound_ms": lower, "issues": issues}
+
+
+def next_step(records, timing, issues):
+    if "restored" in records:
+        if "function_failed" in issues:
+            return "investigate_failed_functions"
+        if "restored_timing_drift" in issues or "boot_unverified" in issues:
+            return "check_restoration"
+        return "do_not_repeat" if issues else "repeat_independently"
+    if "function_failed" in issues:
+        return "offer_rollback_now"
+    reference = timing[timing["reference"]]
+    _, unmet = gain_issues(reference["min_ms"], timing["after"]["max_ms"], records["before"]["protocol"])
+    if unmet or set(issues) - {"missing_restored"} or timing["boot_comparability"] != "same_boot":
+        return "offer_rollback"
+    return "measure_after_rollback"
+
+
+def comparison_key(before, records):
+    # A review profile can add unanswered checks, never mask differences in the original records.
+    return (before["device_build"], before["task"], before["mode"], before["collection"], before["scenario"],
+            before["protocol"], "resource_snapshot" in before,
+            set().union(*(record["checks"] for record in records)))
+
+
+def verdict(rows):
+    failures = {issue for row in rows for issue in row["issues"]}
+    for issue in ("function_failed", "regression"):
+        if issue in failures:
+            return issue
+    return "inconclusive" if failures or len(rows) < 2 else "repeated_in_records"
 
 
 def report(cycles, *, profile_checks=()):
@@ -122,11 +175,7 @@ def report(cycles, *, profile_checks=()):
                                profile_checks=profile_checks)
         if before["synthetic"] or "protocol" not in before:
             raise CheckupError("Use measured trials with thresholds and conditions declared before the change.")
-        # A requested review profile can add unanswered checks, never mask differences in the original records.
-        recorded_checks = set().union(*(record["checks"] for record in records))
-        key = (before["device_build"], before["task"], before["mode"], before["collection"], before["scenario"],
-               before["protocol"], "resource_snapshot" in before, bool(controls), after["change_scope"],
-               after.get("operation"), recorded_checks)
+        key = comparison_key(before, records), bool(controls), after["change_scope"], after.get("operation")
         if not rows:
             expected = key
             rules = before["protocol"]
@@ -141,13 +190,7 @@ def report(cycles, *, profile_checks=()):
         timing = summary["timing"]
         rows.append({"reference": timing["reference"], "timing": timing,
                      "functional_checks": summary["functional_checks"], **summary["criterion"]})
-    failures = {issue for row in rows for issue in row["issues"]}
-    verdict = "inconclusive" if failures else "repeated_in_records"
-    for issue in ("function_failed", "regression"):
-        if issue in failures:
-            verdict = issue
-            break
-    return {"verdict": verdict, "live_writes": False, "hardware_qualified": False,
+    return {"verdict": verdict(rows), "live_writes": False, "hardware_qualified": False,
             "task": before["task"], "mode": before["mode"], "collection": before["collection"],
             "api_level": rules["api_level"], "conditions": "owner_reported",
-            "threshold": {k: rules[k] for k in ("min_gain_ms", "timing_error_ms")}, "cycles": rows}
+            "threshold": threshold(rules), "cycles": rows}

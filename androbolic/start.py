@@ -595,12 +595,15 @@ def main():
     record.add_argument("--resources", action="store_true",
                         help="include RAM and recent CPU/memory pressure at recording time in all phases")
     record.add_argument("--min-gain-ms", type=int, help="minimum useful improvement chosen before the trial")
+    record.add_argument("--min-gain-percent", type=int, help="additional relative target chosen before the trial")
     record.add_argument("--timing-error-ms", type=int, help="uncertainty per reading, set with --min-gain-ms")
     record.add_argument("--conditions", help="private baseline conditions for the timed comparison")
     record.add_argument("--same-conditions", action="store_true", help="confirm matching conditions in this phase")
     series = commands.add_parser("trial-series", help="review repeated timed changes and rollback offline")
     series.add_argument("--cycle", type=Path, action="append", nargs="+", required=True, metavar="FILE",
                         help="BEFORE [CONTROL] AFTER RESTORED, repeat in chronological order")
+    history = commands.add_parser("trial-history", help="compare local experiments in one folder without ADB")
+    history.add_argument("folder", type=Path, help="folder containing only related *.trial.json measurements")
     recheck = commands.add_parser("trial-recheck", help="verify the latest rollback on a reconnected device")
     recheck.add_argument("choice", help="the ID returned by discover")
     recheck.add_argument("before", type=Path)
@@ -615,7 +618,7 @@ def main():
     report.add_argument("--restored", type=Path, help="optional measurement after rollback")
     report.add_argument("--include-device-profile", action="store_true",
                         help="include the recorded model, Android API and build in the report")
-    for review in (report, series, recheck, verify):
+    for review in (report, series, history, recheck, verify):
         reuse.arguments(review)
     commands.add_parser("demo", help="show a synthetic cleanup, functional failure and rollback without ADB")
     for action in ("plan", "run", "status", "rollback"):
@@ -637,7 +640,7 @@ def main():
     ):
         parser.error(f"Use a positive --minimum-mib and --limit between 1 and {MAX_LIMIT}.")
     try:
-        if args.command in ("trial-report", "trial-series", "trial-recheck", "rollback-check"):
+        if args.command in ("trial-report", "trial-series", "trial-history", "trial-recheck", "rollback-check"):
             profile_checks = reuse.review_checks(device_type=args.device_type, purpose=args.purpose)
         if args.command == "demo":
             print(json.dumps(trial.demo(), indent=2))
@@ -646,6 +649,11 @@ def main():
             from .lab import run
 
             print(json.dumps(run(args.scenario), indent=2))
+            return
+        if args.command == "trial-history":
+            from . import trial_history
+
+            print(json.dumps(trial_history.report(args.folder, profile_checks=profile_checks), indent=2))
             return
         if args.command == "trial-series":
             from . import trial_series
@@ -831,6 +839,7 @@ def main():
                                        baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot,
                                        group_receipt=args.group, resources=args.resources,
                                        min_gain_ms=args.min_gain_ms, timing_error_ms=args.timing_error_ms,
+                                       min_gain_percent=args.min_gain_percent,
                                        conditions=args.conditions, same_conditions=args.same_conditions)
             else:
                 result = cleanup.rollback(device, directory, args.receipt, args.confirm_uncertain)

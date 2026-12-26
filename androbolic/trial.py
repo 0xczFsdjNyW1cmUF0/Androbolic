@@ -141,7 +141,7 @@ def _answers(checks):
 def capture(device, directory, phase, task, output, timings=None, *,
             mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False,
             group_receipt=None, resources=False, min_gain_ms=None, timing_error_ms=None,
-            conditions=None, same_conditions=False):
+            conditions=None, same_conditions=False, min_gain_percent=None):
     if group_receipt is not None and (phase not in ("after", "restored")
                                       or not re.fullmatch(r"[a-f0-9]{32}", group_receipt)):
         raise CheckupError("Use a valid --group receipt only for the after or restored measurement.")
@@ -153,7 +153,7 @@ def capture(device, directory, phase, task, output, timings=None, *,
         trial_id = None
         if same_conditions:
             raise CheckupError("Declare the baseline conditions first.")
-        rules = trial_series.protocol(device, min_gain_ms, timing_error_ms, conditions)
+        rules = trial_series.protocol(device, min_gain_ms, timing_error_ms, conditions, min_gain_percent)
     else:
         if baseline is None or scenario is not None:
             raise CheckupError("Give the original --baseline file for this measurement.")
@@ -165,7 +165,7 @@ def capture(device, directory, phase, task, output, timings=None, *,
         if resources and "resource_snapshot" not in baseline:
             raise CheckupError("Enable --resources when recording the baseline.")
         resources = "resource_snapshot" in baseline
-        if any(value is not None for value in (min_gain_ms, timing_error_ms, conditions)):
+        if any(value is not None for value in (min_gain_ms, timing_error_ms, conditions, min_gain_percent)):
             raise CheckupError("Choose thresholds and conditions only when recording the baseline.")
         rules = baseline.get("protocol")
         if same_conditions and not rules:
@@ -444,12 +444,9 @@ def optimization_review(timing, checks):
     return "benefit_observed_in_one_trial"
 
 
-def report(before, after, *, control=None, restored=None, include_device_profile=False, profile_checks=()):
-    records = {"before": before, "after": after}
-    if control is not None:
-        records["control"] = control
-    if restored is not None:
-        records["restored"] = restored
+def validate_cycle(records):
+    before = records["before"]
+    control, after, restored = (records.get(phase) for phase in ("control", "after", "restored"))
     for phase, record in records.items():
         validate(record, phase)
         if phase != "before":
@@ -462,7 +459,7 @@ def report(before, after, *, control=None, restored=None, include_device_profile
         if phase != "before" and record["baseline_digest"] != cleanup.digest(before):
             raise CheckupError("Measurements reference a different trial baseline.")
     order = [records[phase]["recorded_at_ns"] for phase in PHASES if phase in records]
-    if order != sorted(set(order)) or restored is not None and (
+    if order != sorted(set(order)) or restored is not None and after is not None and (
         restored["receipt"] != after["receipt"] or restored.get("operation") != after.get("operation")
         or restored.get("change_scope") != after.get("change_scope")
     ):
@@ -471,6 +468,15 @@ def report(before, after, *, control=None, restored=None, include_device_profile
         expected = control["control_verification"]
         if verify_control(before, control.get("boot_marker"), expected == "owner_confirmed") != expected:
             raise CheckupError("Reboot evidence does not match the control measurement.")
+
+
+def report(before, after, *, control=None, restored=None, include_device_profile=False, profile_checks=()):
+    records = {"before": before, "after": after}
+    if control is not None:
+        records["control"] = control
+    if restored is not None:
+        records["restored"] = restored
+    validate_cycle(records)
     reference = "control" if control is not None else "before"
     timing = {phase: stats(record) for phase, record in records.items()}
     a, b = timing[reference], timing["after"]
@@ -516,6 +522,7 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     if "protocol" in before:
         summary["criterion"] = trial_series.criterion(records, timing, checks)
         issues = summary["criterion"]["issues"]
+        summary["next_step"] = trial_series.next_step(records, timing, issues)
         if ((issues and summary.get("optimization_review") == "benefit_observed_in_one_trial")
                 or ("slower_observed" in issues and summary.get("optimization_review") == "avoid_regression")):
             summary["optimization_review"] = "benefit_not_established"
