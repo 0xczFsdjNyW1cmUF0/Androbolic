@@ -2,9 +2,19 @@
 
 ## App returns after process loss
 
-The development branch still reports RC1. [Reload guidance](../guide.md#if-the-app-reloads-on-return) protects both apps, ranks optional competitors by sustained memory use and separates visible process changes from Android low-memory exit records. [Version 3 trials](../repeatable-trials.md#return-after-process-loss-and-first-action) keep the first action and return in each process state distinct. Never mix controlled removal with owner observations. A controlled result cannot justify retaining an intervention.
+The development branch still reports RC1. [Reload guidance](../guide.md#if-the-app-reloads-on-return) protects both apps, ranks optional competitors by sustained memory use and separates visible process changes from Android low-memory exit records. [Version 3 trials](../repeatable-trials.md#return-after-process-loss-and-first-action) keep the first action and return in each process state distinct. Never mix controlled removal with owner observations. A controlled result cannot justify retaining an intervention. See the [measurements and method](../app-return-trial.ru.md).
 
 The manual `pressure-return` target reuses the named KVM guests, fixture and rollback journal. A resident Settings switch and Display screen precede each Files return and picker. Only Files may undergo controlled background process removal. Require the same activity record and task on both paths. The old PID must disappear before the controlled return. No retry of a failed removal. No timing exclusion after warm-up.
+
+[Android 14 at 99d014a](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51972735703/job/160691129629) verified both full cycles, the package, Home, receipts, same boot and worker replay. The guide found the competitor in one of two scans. Files return medians after controlled process loss were 1103 / 943 / 959 and 950 / 927 / 1017 ms. No action met the strict timing and recovery target twice. Linux passed 670 tests. The one-core API 25 guest stopped during untimed setup before any cleanup.
+
+[Android 7.1 at 8cc6f61](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51975856236/job/160700930526) used two cores and verified the untimed preparation through fresh PID, task and window checks. A later unforced return failed the identity check before cleanup. Preserve the [incomplete observations](../app-return-incomplete.csv) outside all comparisons.
+
+[API 25 at f12579a](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51978333282/job/160708769929) stopped at Settings focus before testing top activity reuse or the revised calibration. No API 25 attempt disabled a package in this scenario. At `60a282f` the guest must show stable Home and the live Nougat windows section. This change has host tests only. Replaying all [240 Android 14 timings](../app-return-samples.csv) on the final analysis code reproduced the original verdict. All 48 incomplete variants were rejected.
+
+An isolated local Windows WHPX Android 14 guest booted. Initial diagnostics stopped on timeout or unavailable foreground. With Settings visible and 120 s per read in the test adapter, the read-only guide found no memory pressure and recommended no change. Both targets, four process samples and two resource snapshots were verified. No WHPX timing or physical test. The guest and isolated ADB were stopped and the temporary images removed.
+
+Windows passed 673 tests at `60a282f` with three Linux-only skips. An offline CLI simulation reused the Files timings with successful function checks. Even without the controlled-removal exclusion, both cycles missed the timing thresholds. The live decision offered rollback and the history selected no variant. This simulation adds no guest measurements.
 
 ## Mixed CPU and memory load after RC1
 
@@ -97,6 +107,6 @@ The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubu
 
 ## Next acceptance step
 
-Check both cycles of the return trial, including same-task identity, package restoration, Home, receipt state and load replay. Keep unknown pressure, failed trials, exit causes and unchecked owner functions explicit. The timing endpoints cannot establish when a user can interact with the app.
+Keep API 25 process-loss testing open. The next valid run needs two full cycles and both verified rollbacks on one guest. The owner paused further Actions runs and SDK downloads. Do not treat the earlier cold-start benchmark, the incomplete series or controlled process removal as proof of natural low-memory recovery, input readiness or stable acceleration.
 
 Use [the physical protocol](../hardware-acceptance.md) only after the owner authorises hardware testing. Verify the exact candidate on an older phone or tablet, TV or box and a parked aftermarket head unit. Check each declared profile and workflow separately, including required functions, reconnection, rollback and power cycling. Physical qualification and broad performance claims remain open. No release candidate has been published.

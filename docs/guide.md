@@ -70,6 +70,8 @@ python3 start.py guide ID --symptom reload --keep-package com.example.reader --k
 - Both snapshots must show memory pressure and the background app's PSS must reach 10% of total RAM in each. The lower PSS reading ranks first, with minimum sustained CPU use breaking ties. This can identify a large app that is barely using CPU. The approximate API 24–25 fallback still requires sustained CPU use. Incomplete evidence gives no recommendation.
 - Disabling an app stops its work, including notifications and sync. The guide grants no approval. Repeat all protections and `--trial` when planning and applying an approved change. Keep the receipt, [roll back](maintenance.md) and check required functions. Recreate the original load to compare speed after rollback.
 
+The [emulator measurements and rollback checks](app-return-trial.ru.md) (in Russian) separate resident returns from process recreation. Lower medians alone do not establish stable acceleration.
+
 ## Compare options from local history
 
 Record 5–30 readings per phase. Choose the minimum gain in milliseconds, uncertainty and conditions upfront. Add an optional relative target such as `--min-gain-percent 15` at baseline. Both targets must pass. Subtract the uncertainty from the fastest reference including restoration, and add it to the slowest changed reading. The percentage uses that adjusted reference without rounding.
