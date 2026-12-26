@@ -1,5 +1,17 @@
 # Androbolic handoff
 
+## Mixed CPU and memory load after RC1
+
+The branch still reports RC1. The new [multitasking guide](../guide.md#launch-in-app-work-and-switching-under-low-memory) and [three-task measurements](../repeatable-trials.md#three-activities-in-one-trial) are development changes. Review all three tasks on one baseline and receipt. Require affirmative owner checks, a fresh plan and approval. Never infer input readiness, function checks or hardware performance from these timings.
+
+[API 25 at ea974df](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51953557939/job/160630605911) found the competitor twice using the legacy file page estimate. Files cold launch cleared both 20% tests with 895 and 613 ms minimum gains after timing uncertainty. Other actions did not. [API 34 on the same commit](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51953557939/job/160630606276) measured a separately authorised test package after the joint recommendation was correctly withheld. Each guest verified two rollbacks with replay. Linux passed 641 tests. Windows passed 638 with three Linux-only skips.
+
+[API 34 at df3dd74](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51956398055/job/160639603797) detected the 940 MiB load after calibrating across a protected scan. The second PSS reading used the local summary fallback. The package and Home checks passed, then insufficient replay headroom stopped the experiment. Keep these [partial samples](../multitasking-incomplete.csv) outside the comparisons. The host checks passed separately, 644 on Linux and 641 on Windows with three Linux-only skips.
+
+[API 34 at ffe6d1f](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51958403236/job/160645870013) passed both full cycles with 825 MiB held constant. The guide confirmed both resources in cycle one and withheld the recommendation in cycle two. MemAvailable increased by 824 and 810 MiB during Files runs, with no repeatable speed result. Both completed API 34 jobs excluded warm Settings launches and measured hot switches in both directions. The three completed jobs verified six package, Home, receipt and replay checks, offered rollback each time and removed the fixture. The new fallback for a blocked replay has simulation coverage only. Windows passed 643 with three Linux-only skips. Linux passed all 646.
+
+[Results and criteria](../pressure-trial.ru.md#что-изменилось-после-отключения-службы) · [420 timing observations](../multitasking-samples.csv). Keep jobs separate. There was no stable gain across launch, work and switching together. The optional frame duration was available only on API 25. No physical device was tested. The isolated Windows WHPX guest did not reach Android boot. Use the existing KVM evidence for this workload.
+
 ## RC1 verification
 
 This branch has four individually versioned [development builds](../milestones.md) after the [public beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6). No intermediate public tags. Inputs for the independent review include the recovery journal, observations, old receipt handling and disposable-guest harness.
@@ -78,5 +90,7 @@ The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubu
 - [Application pressure](../pressure-trial.ru.md) and [scanner observations](../resource-scan.ru.md) cover Settings and DocumentsUI. [API 25](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50380022319/job/155429864484) lacked MemAvailable and used a lab-only file page estimate. [API 34](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/50376055327/job/155415183946) showed more memory available after the competitor stopped. Neither established a stable improvement.
 
 ## Next acceptance step
+
+For further emulator work, distinguish hot task returns from application reloads. Preserve task identity and keep all cold starts out of the hot series. Add evidence for a new intervention or workload before requesting another hosted run. The current tests cannot establish when a user can interact with the app.
 
 Use [the physical protocol](../hardware-acceptance.md) only after the owner authorises hardware testing. Verify the exact candidate on an older phone or tablet, TV or box and a parked aftermarket head unit. Check each declared profile and workflow separately, including required functions, reconnection, rollback and power cycling. Physical qualification and broad performance claims remain open. No release candidate has been published.
