@@ -6,6 +6,8 @@ See the [version-specific optimisation scenarios](landscape.md#version-specific-
 
 The [version matrix](../androbolic/android-batches.json) has a plan for each Android API level from 1 to 37. Inspection reads the device profile, resource readings and package inventory. The plan also lists topics for further investigation on that Android version. [Full catalogue](feature-catalogue.md)
 
+Try a [manual workload comparison](guide.md#compare-workloads-on-older-android). Estimate capacity offline with `batch.py plan --api-level 10 --ram-mib 256 --purpose reading`.
+
 ~~~text
 python3 batch.py inspect
 python3 batch.py plan --api-level 34
@@ -40,7 +42,7 @@ Test fixtures deliberately use an absent animation setting on older profiles and
 
 ## Reuse a device
 
-Choose a task with `--purpose` and optionally identify the device with `--device-type`. Plans combine owner checks with firmware hints. Only work on a head unit while parked.
+Choose a task with `--purpose` and optionally identify the device with `--device-type`. Plans combine owner checks with firmware hints. Only work on a head unit while parked. Choose `--device-type box` for a TV box with an HDMI output. On a TV check its input. Use `reference` for a local lookup and `resume` to try returning to an open document.
 
 ~~~text
 python batch.py plan --api-level 10 --purpose music --device-type player
@@ -48,11 +50,11 @@ python start.py inspect ID --purpose navigation --device-type head-unit
 python start.py firmware-review ID PACKAGE --library DIRECTORY --keep-function media
 ~~~
 
-Choose everyday, music, reading, photo-frame, navigation, dashboard, playback or kiosk. See `inspect --help` for device types. Carry keep_functions into individual trials. No task grants permission to change a device. Use offline planning when ADB is unavailable. Leave missing evidence unchecked. Prefer local content on unpatched systems.
+Choose everyday, music, reading, photo-frame, navigation, dashboard, playback, reference, resume or kiosk. See `inspect --help` for device types. Carry keep_functions into individual trials. No task grants permission to change a device. Use offline planning when ADB is unavailable. Leave missing evidence unchecked. Prefer local content on unpatched systems.
 
 On API 1–23 inventory reports only a package count. Home resolution and app eligibility remain unknown. MemFree and MemAvailable differ. KGSL counters describe one interval. Battery temperature does not establish CPU temperature. Overclocking beyond stock limits, bypassing protections and disabling thermal controls are excluded.
 
-The local library scans up to 256 top-level directory entries. Keep a single [reviewed evidence file](feature-catalogue.md) per exact firmware and app. Conflicting records require review. Matches never permit writes. No validated OEM records ship with the project.
+The local library scans up to 256 top-level directory entries. Keep a single [reviewed evidence file](feature-catalogue.md) per exact firmware and app. Conflicting records require review. Matches never permit writes. No validated OEM records ship with the project. Offline `python start.py firmware-catalog --api-level 21` lists sourced [emulator observations](milestones.md) only.
 
 ## Legacy emulator experiment
 

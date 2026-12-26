@@ -1,26 +1,30 @@
 # Androbolic handoff
 
+## RC1 verification
+
+This branch has four individually versioned [development builds](../milestones.md) after the [public beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/Androbolic/releases/tag/v0.1.0-beta.6). No intermediate public tags. Inputs for the independent review include the recovery journal, observations, old receipt handling and disposable-guest harness.
+
+| Local source | Archive checks on Windows | Coverage |
+| --- | --- | --- |
+| beta.7 `e26b1ed` | 73 passed | History, live change, repeated trials |
+| beta.8 `e3d5a93` | 138 passed | Conditions, intervals, launch strategy |
+| beta.9 `f4c4c2d` | 66 passed | Legacy profiles, workloads and firmware references |
+| beta.10 `41ad327` | 127 passed | Guided review, interruption, recovery and local reports |
+
+Every source ZIP matched its commit byte for byte. Offline planning covered 13,320 API, form factor, workload and RAM combinations. These checks are synthetic. At `aea89e3`, all eight beta.5 and beta.6 journal upgrades restored the original state in a separate process after a new transport selection. Each also passed read-only recheck and refused it after a required app disappeared. Old untimed groups need an intact package or background step with matching protections. No fallback is allowed for missing timing evidence.
+
+Keep the exact RC source, digest and test evidence together. The optional [branch workflow](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/workflows/beta-avd.yml?query=branch%3Acodex%2Fandrobolic-rc-readiness) groups open ADB, CPU and RAM load on API 25, memory and AppOps on API 34, Linux and macOS regression. Compare the exact run SHA. Review cold launch, in-app timings and switching separately. Do not infer input readiness, owner checks or physical acceptance from a timing. This checkpoint does not publish an RC, change main or authorise a physical device.
+
 ## Published beta.6
 
 [Beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6) shipped from `e1388fe` after [PR #16](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/pull/16). The release and main have the tree of `8ed3821`. Changes after the release live on `codex/androbolic-rc-readiness`. VERSION identifies each development milestone. Compare the exact Git commit before testing.
 
 2026-12-26 CET. Verified all 144 files in the published ZIP against the merge tree, its [SHA-256](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/download/v0.1.0-beta.6/Androbolic-0.1.0-beta.6.zip.sha256), 326 local links, demo and lab from a fresh public clone. Windows with Git sh ran 436 tests on the identical extracted candidate tree (three Linux-only skips). [API 25 and 34](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51862681947) verified both foreground sources, required app protection, approved cleanup, replayed load, Home recovery and fixture removal. Only API 25 showed separated cold launch times in this cycle. No physical devices tested.
 
-## Work toward a release candidate
-
-Beta.7 e26b1ed and beta.8 e3d5a93 passed 73 and 138 focused Windows checks from
-their archives. All four observation review findings were reproduced and fixed.
-Beta.9 f4c4c2d passed 66 checks in its archive. The planning matrix includes
-37 API levels, 12 classes, 10 workloads and three RAM bands. No physical builds
-are shipped in the catalogue. Beta.10 rehearses receipt handling and reports risk.
-The crash test recovered a verified original only after a new transport selection
-and explicit uncertain-state confirmation. Finish host, upgrade and emulator checks.
-See the [milestones](../milestones.ru.md) for reproduction steps.
+## Measured trials
 
 - Follow the [roadmap](../landscape.md) and [repeatable trial procedure](../repeatable-trials.md). `trial-series` compares 2–30 complete, independent cycles with the same supported operation and predeclared conditions, threshold and timing uncertainty. A passing result is limited to the records supplied. Keep negative outcomes visible.
 - `trial-recheck` compares the latest restored journal state to the current device and saved measurements. `rollback-check` needs only a receipt and the correct foreground profile. The latter cannot infer a reboot. Owner answers always start unchecked. A matching Home resolver does not prove that Home works. Profile flags on both checks and both reports add missing functions without granting permission to change anything.
-- On `8852507`, the clean Git archive ran 487 tests with Git sh on Windows (484 passed and 3 Linux-only skips). Independently checked profile defaults, incomplete observations and recovery across a simulated reboot. Local matrix checks covered 3,256 API, device class and use case combinations. The simulator restored 26 API 24–36 runs including launcher faults. All other 24 API levels rejected that simulation. Complete, rejection and disconnection labs recovered their initial states.
-- In isolated synthetic CLI tests, the original tag started a single cleanup or a two-step group, with and without timings. A new process then reselected the same simulated device on a new transport and recovered the existing journal. All 12 combinations passed across beta.5 → beta.6, beta.5 → development and beta.6 → development. Both older versions lack protection metadata for an untimed group. Its rollback succeeded, but the development recheck correctly withheld confirmation. No device or network was used by these upgrade tests.
 - [Android 14 AppOps](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51866721866/job/160354083335) on `6e065f6` passed measured CPU selection and the package-only allow → ignore → allow sequence with UID and Home unchanged. The process stayed alive under restriction. The three Linux-only checks passed in that job. It stopped later at the separate memory preflight.
 - [Memory-only guest](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51872933698/job/160374165200) on `8852507`. On Android 14, the open ADB client and server, memory-only selection, required-package exclusion and both five-sample A/B/A cycles passed. One unused-package scan had no sustained finding. A subsequent scan confirmed it before the plan. The median of available memory increased by 963 and 956 MiB. Files cold launch medians in ms were 1022 / 1205 / 1298 and 1301 / 1235 / 1256. Both cycles were inconclusive for speed. Verified the package and Home through both read-only checks after each rollback and after a confirmed guest reboot. No pending receipt, fixture removed. Owner checks remain open. The successful boot had no saved ANR. Historical and multi-display cases have synthetic coverage.
 - Earlier incomplete runs involved [an unconfirmed foreground](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51867681673), [a stricter calibration threshold than the scanner](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51869834019) and [two focus entries](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51871248940). The new test reads live display focus separately. A total of two entries alone cannot establish the cause. The Windows API 34 guest did not boot. Use a single targeted run only for a material new check, never rerun the generation matrix for this.
@@ -53,4 +57,4 @@ The [host workflow](../../.github/workflows/tests.yml) covers Python 3.12 on Ubu
 
 ## Next acceptance step
 
-Use [the physical protocol](../hardware-acceptance.md) only after the owner authorises hardware testing. Verify the exact candidate on an older phone or tablet, TV or box and a parked aftermarket head unit. Check each declared profile and workflow separately, including required functions, reconnection, rollback and power cycling. No physical acceptance, general performance promise or release candidate publication yet.
+Use [the physical protocol](../hardware-acceptance.md) only after the owner authorises hardware testing. Verify the exact candidate on an older phone or tablet, TV or box and a parked aftermarket head unit. Check each declared profile and workflow separately, including required functions, reconnection, rollback and power cycling. Physical qualification and broad performance claims remain open. No release candidate has been published.

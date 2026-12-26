@@ -29,7 +29,8 @@ Pick functions you actually use. Check them before and after the change, then ag
 | Device | Functions to check |
 | --- | --- |
 | Phone or tablet | Calls, alarms, notifications, payments and your usual apps. |
-| TV or streaming box | Home and remote buttons, a streaming app, playback with sound, and HDMI inputs or casting if you use them. |
+| TV | Home, remote buttons, playback with sound, HDMI input and casting. |
+| Streaming box | Home, remote buttons, network, playback with sound, HDMI output and casting. |
 | Aftermarket car stereo | While parked, check Home, radio and audio, Bluetooth calls, navigation, the reversing camera and the steering wheel controls you use. Use the reported Android API and the exact firmware when recording results. |
 
 `--keep-package` reserves an exact app package. `--keep-function` adds a manual check for the owner. Use `start.py cleanup-plan --help` for the supported function names, or keep other checks in your own notes.
@@ -44,7 +45,7 @@ python3 start.py rollback ID RECEIPT
 
 Select the same physical device from the fresh list. `cleanup-plan ID` shows the active receipt on this computer, including after an interrupted command. Androbolic checks the build and installed app, restores the exact original enabled state and closes the receipt after verifying that Android lists the app as enabled. The result reports the restored app state, whether Android still resolves the same Home screen, and which functions still need your check. Finish the active trial before trying another app. Keep the local recovery database and receipts private.
 
-On the development branch, verify the latest restored package or setting with `python3 start.py rollback-check ID RECEIPT` after reconnecting and selecting the device again. Repeat the original `--user N` for app cleanup in another profile. Use `--group` for a group with recorded protections. The check never applies rollback. For recorded timings follow [the recovery recheck](repeatable-trials.md#verify-recovery-again).
+In RC1, verify the latest restored package or setting with `python3 start.py rollback-check ID RECEIPT` after reconnecting and selecting the device again. Repeat the original `--user N` for app cleanup in another profile. Use `--group` for a group with recorded protections. The check never applies rollback. For recorded timings follow [the recovery recheck](repeatable-trials.md#verify-recovery-again).
 
 If the connection dropped and the app is now disabled, Androbolic may be unable to tell who made the change. Add `--confirm-uncertain` to the rollback command only after confirming nobody changed the app's enabled state separately.
 
@@ -70,7 +71,7 @@ Review the suggested `next_plan` with the owner. A verified background mode may 
 
 ## Measure one task
 
-[Repeat a trial and recheck recovery](repeatable-trials.md) on the development branch. Choose a useful threshold and timing uncertainty before measuring.
+[Repeat a trial and recheck recovery](repeatable-trials.md) in RC1. Choose a useful threshold and timing uncertainty before measuring. See [guided trials and history](guide.md).
 
 Record a new baseline after any intervening operation, even if you have already restored or archived it. Changing a reviewed firmware profile also requires a fresh group plan.
 

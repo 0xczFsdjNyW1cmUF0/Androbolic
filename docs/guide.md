@@ -1,0 +1,83 @@
+# Choose and verify one reversible experiment
+
+[← Androbolic](../README.md) · [Русский](guide.ru.md)
+
+Start with one everyday action and a clear end point, such as opening a page until its controls respond. Keep transition time, available memory and app readiness separate. Work on an aftermarket head unit only while parked.
+
+## Select the device and protect required functions
+
+Open the RC1 directory. Substitute `py -3` for `python3` on Windows. Use a device you own or administer and [connect it locally](setup.md). Replace `ID` with the selection from the latest list and `REQUIRED.PACKAGE` with a required app. Repeat that flag for every protected app.
+
+~~~text
+python3 start.py --version
+python3 start.py discover
+python3 start.py inspect ID --device-type phone --purpose everyday
+python3 start.py guide ID --symptom app --device-type phone --purpose everyday --keep-package REQUIRED.PACKAGE --keep-function notifications --format en
+~~~
+
+Reproduce the delay and keep the affected app visible. For app switching under memory pressure use `--symptom memory`. See `guide --help` for other symptoms. Omit `--format en` for detailed JSON. This local output can include app names. Review it before sharing.
+
+1. If an operation is pending, check its recovery first. Use `cleanup-plan ID` for a single change, `group-status ID` for a group or `quarantine-status ID` for a file. Keep the receipt on your computer. Rediscover and select the same device after a disconnect. Finish [recovery](maintenance.md) before another experiment.
+2. On API 24–36 the guide works with foreground user 0. For a cleanup in another profile use the same `--user N` in the regular cleanup workflow. The guide checks the Home handler, boot and observation consistency. Test Home, notifications and other essential functions yourself.
+3. Review any suggestion with the owner. Restricting background work can delay notifications. Disabling an app removes its functions until restoration. Only pass `--unused-package PACKAGE` when the owner confirms the exact app is unnecessary. Leave observations without a supported action under review.
+4. Record a [baseline](repeatable-trials.md), repeat `guide` with `--trial FILE` and request a separate plan. Carry over all required `--keep-function`, supported `--keep-package` and the same `--trial` when planning and applying. Get explicit approval after showing the plan. The guide never writes to Android or issues approval.
+
+Inspect `recovery_check` for the original state and the journal rehearsal. Some checks require a baseline first. The rehearsal cannot guarantee that Android will later permit the restore. Stop if it fails.
+
+## Interpret pressure readings
+
+`resource-scan ID --system` returns the detailed observations. The [scanner](maintenance.md#identify-background-load) checks CPU over three intervals and app memory in two snapshots, excluding visible apps. In the system summary, `both`, `one`, `neither` and `unknown` describe how often a signal was seen in two readings or whether information was missing.
+
+- Screening uses at least 1% CPU, memory or I/O stall time from [ten-second PSI trends](https://docs.kernel.org/accounting/psi.html). Windows can overlap. At most 20% of total RAM available is an additional memory signal. Occupied swap alone cannot establish memory pressure.
+- A `governor-plan` experiment is possible with CPU waits in both samples, no attributed competitor and no other detected pressure. It requires verified power and thermal conditions and an already writable CPUFreq policy currently using `powersave` with `schedutil` or `ondemand` available. Measure the effect. The tool preserves frequency limits, voltage and thermal protections.
+- Setting `--system` on the initial `trial-record` includes `--resources` and extra readings throughout the trial. Android's [battery service](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/BatteryService.java) supplies charge level, external power and [battery temperature in tenths of a degree Celsius](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/health/aidl/android/hardware/health/HealthInfo.aidl). Charge differences cannot establish energy savings. Missing readings stay unknown.
+
+Repeat the task during the specified interval. Readings cover the device. In the last command, substitute one installed app on API 30–36 for PACKAGE.
+
+~~~text
+python3 start.py observe ID --seconds 60
+python3 start.py observe ID --seconds 60 --watch-package PACKAGE
+~~~
+
+To include [an observation](milestones.md) in a comparison add `--observe-seconds 60` only to the baseline. If watching an app, repeat `--watch-package PACKAGE` in every phase. After the timings, reproduce the workload again for the observation interval. Keep power, temperature and transport comparable.
+
+## Compare options from local history
+
+Record 5–30 readings per phase. Choose the minimum gain in milliseconds, uncertainty and conditions upfront. Add an optional relative target such as `--min-gain-percent 15` at baseline. Both targets must pass. Subtract the uncertainty from the fastest reference including restoration, and add it to the slowest changed reading. The percentage uses that adjusted reference without rounding.
+
+Keep all related records together in a private folder outside the checkout. Substitute its path for `HISTORY`. The command reads `*.trial.json` files directly in that folder, up to 30 sessions. Each variant binds one installation, original state, protection set and change. Use the same task, device, build, method, conditions, function checks and reboot design throughout the folder. Variants are numbered by first appearance in time order, independent of file names.
+
+~~~text
+python3 start.py trial-history HISTORY --device-type phone --purpose everyday --format en
+python3 start.py guide ID --symptom app --device-type phone --purpose everyday --keep-package REQUIRED.PACKAGE --history HISTORY --trial NEW.trial.json
+~~~
+
+The first command runs offline. Each option needs at least two independent complete cycles. Incomplete sessions with a baseline remain visible. Failed functions, regression, overlapping alternatives within timing error or drifting reference ranges prevent a preference. Invalid, duplicated or incompatible records block comparison. Files and owner answers are unauthenticated observations.
+
+The second command checks the latest restored receipt against the device. `NEW.trial.json` is a fresh baseline outside the history folder. Match the rules, checks, conditions and timing. The guide requires current evidence of load and a matching installation and protections before suggesting a fresh plan. Review trials with a separate reboot control manually. If an essential function fails, stop and agree on recovery. Offer rollback if the benefit is unclear.
+
+After an approved change, record the `after` phase alongside the fresh baseline outside the history folder. Review the current trial while it is still active.
+
+~~~text
+python3 start.py trial-decision ID NEW.trial.json AFTER.trial.json --history HISTORY --device-type phone --purpose everyday --format en
+~~~
+
+The command checks the live change against the journal twice. Offer immediate rollback if a required function failed. If evidence is insufficient, agree on recovery and record the `restored` phase. Even a repeatable gain leaves the decision to the owner. Keep the receipt.
+
+## Compare workloads on older Android
+
+For API 1–23, 37 and unknown versions use a manual workload without system changes. For offline planning, supply estimated capacity. Inspection uses `MemTotal` when readable. Bands up to 256, 512 and 1024 MiB guide workload size. They cannot establish current memory pressure.
+
+~~~text
+python3 batch.py plan --api-level 10 --ram-mib 256 --device-type reader --purpose reading
+python3 batch.py plan --api-level 21 --ram-mib 512 --device-type box --purpose playback
+python3 start.py firmware-catalog --api-level 21
+~~~
+
+On a reader, compare an illustrated chapter, a text-only copy and the original chapter again. Preserve the reading position. Choose thresholds before measuring. Replace the illustrative numbers below with real timings. Only mark functions `works` if tested throughout. If unsure, keep `unchecked` and omit `--same-conditions`.
+
+~~~text
+python3 start.py workload-check --purpose reading --device-type reader --before-ms 840 860 850 855 845 --after-ms 650 620 640 655 645 --restored-ms 835 850 865 855 840 --min-gain-ms 100 --timing-error-ms 20 --min-gain-percent 15 --same-conditions --check-function home=unchecked --check-function remote-buttons=unchecked --format en
+~~~
+
+This command runs without ADB and cannot verify the device's restored state. Distinguish the manual check from [hardware qualification](hardware-acceptance.md).

@@ -2,7 +2,16 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
-## Unreleased
+## 0.1.0-rc.1
+
+Candidate for testing from the development branch. Preserve the journal, backups, previous sources and NDK for pending quarantine operations before upgrading.
+
+[Beta builds 7–10](docs/milestones.md) have distinct source commits and checks. RC1 covers recovery from old journals. The emulator harness measures launch, the next screen and switching between existing tasks separately.
+
+- [Guided trials](docs/guide.md) use `guide` to check for unfinished recovery, retain protected apps and functions, and review current load alongside previous measurements. Changes still need a new plan and owner approval. Before application the tool checks the original state and rehearses writing, reading and closing a journal entry.
+- `trial-history` compares alternatives in a selected folder and retains incomplete and unsuccessful cycles. Set an optional `--min-gain-percent` before the first measurement. Review the active change with `trial-decision`.
+- `--system` adds I/O pressure, swap, power and thermal observations to RAM and CPU readings. Conflicting conditions prevent a recommendation. Use `observe` or `--observe-seconds` to track storage counters, swap activity, charge and newly reported low-memory exits over a separate interval.
+- Try lower-memory workloads and compare a manual reversal with `workload-check`. Use `--format en` or `--format ru` for a concise local summary. JSON remains the default. The `box` profile checks HDMI output. New tasks include `reference` and `resume`. Use `firmware-catalog` for sourced guest observations.
 
 - Set a minimum gain, timing uncertainty and test conditions before a trial. [Compare independent cycles](docs/repeatable-trials.md) offline with `trial-series`. Keep inconclusive and slower results visible.
 - Recheck the latest restored package, setting or group after reconnect. Use `rollback-check` with a receipt alone, or `trial-recheck` with saved observations for a boot comparison. Report fresh owner checks separately.

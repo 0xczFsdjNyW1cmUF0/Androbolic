@@ -10,6 +10,8 @@
 - [Optimization and rollback policy](../optimization-policy.md)
 - [Feature catalogue and capability probe](../feature-catalogue.md)
 - [Android version batches](../android-batches.md)
+- [RC1 guide and local history](../guide.md) · [Русский](../guide.ru.md)
+- [Development builds and RC1 verification](../milestones.md) · [Русский](../milestones.ru.md)
 - [Optimisation roadmap](../landscape.md)
 - [Licensing](../licensing.md)
 - [Brand policy](../brand-policy.md) · [ADB setup and owner decisions](../setup.md#prepare-adb) · [ADB component review](../adb-licensing.ru.md)

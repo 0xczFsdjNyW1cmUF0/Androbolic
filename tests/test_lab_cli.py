@@ -15,7 +15,11 @@ class LabCliTests(unittest.TestCase):
 
     def test_version_uses_the_canonical_version_file(self):
         version = (ROOT / "VERSION").read_text(encoding="ascii").strip()
-        self.assertRegex(version, r"^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[1-9][0-9]*)?$")
+        # A candidate follows the same positive ordinal convention as the earlier prereleases.
+        pattern = r"^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?$"
+        self.assertRegex(version, pattern)
+        for invalid in ("0.1.0-rc", "0.1.0-rc.0", "0.1.0-rc.01", "0.1.0-preview.1"):
+            self.assertNotRegex(invalid, pattern)
         self.assertEqual(self.run_cli("--version").strip(), f"Androbolic {version}")
 
     def test_resource_paths_survive_the_package_layout(self):

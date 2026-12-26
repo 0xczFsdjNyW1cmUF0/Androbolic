@@ -8,9 +8,9 @@ Androbolic helps you clean up and tune an older Android phone, tablet, TV, strea
 
 [Diagnostic plans for Android 1–17](docs/android-batches.md) account for what you use the device for. Ordinary changes require API 24–36 and the relevant firmware capabilities. A separate benchmark targets disposable legacy emulators.
 
-**0.1.0-beta.6** can identify sustained background load, record resource readings alongside timings and prepare a verified open-source ADB build. [Published builds](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases). See the [release notes](CHANGELOG.md) and [recovery guide](docs/maintenance.md). Compatibility and repeatable speed gains on physical hardware still need verification. Check your local version with `python3 start.py --version` or `py -3 start.py --version` on Windows.
+**0.1.0-rc.1** is a candidate for testing. [Use `guide`](docs/guide.md) to choose one reversible experiment from observations, check for unfinished recovery and catch a regression. Older devices can use a manual workload comparison. Physical device compatibility and gains still need verification.
 
-The development branch adds [repeated comparisons and recovery checks](docs/repeatable-trials.md) after beta.6. See the [release candidate roadmap](docs/landscape.md).
+For RC1 use this checkout of `codex/androbolic-rc-readiness` or its archive. Check `python3 start.py --version` or `py -3 start.py --version` on Windows. The launch link below points to `main`. [Published builds](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases) · [Release notes](CHANGELOG.md) · [Trials and recovery](docs/repeatable-trials.md) · [Acceptance plan](docs/landscape.md) · [Beta builds 7–10](docs/milestones.md)
 
 **First run.** Send the launch link to an AI assistant that can open the repository and run commands on your computer. It prepares the tools and shows a numbered list of devices.
 
@@ -34,10 +34,11 @@ If your computer has no compatible ADB, Androbolic [automatically installs the o
 
 Works from Windows, macOS and Linux, without an Android app or root access. [Connection help](docs/setup.md) · [Terminal commands](docs/setup.md#terminal-commands)
 
-## What this beta includes
+## What RC1 includes
 
 | Available | What it gets you |
 | --- | --- |
+| **Choose a trial from evidence** | After selecting the device, run `python3 start.py guide ID --symptom app --format en`. Preserve the recovery journal and check required functions. [Compare alternatives](docs/guide.md) |
 | **Review and disable an optional app** | Get a shortlist of launchable third-party apps on Android 7–16 (API 24–36). Androbolic checks the exact package before asking you to approve a change. |
 | **Review factory apps and ads** | With reviewed evidence for the exact firmware and package, disable an optional factory app or a dedicated ad package for the primary user. [Factory cleanup and group recovery](docs/maintenance.md#apply-and-restore-a-group) |
 | **Measure the effect and undo it** | Compare repeated timings for one task and record which functions still work. Androbolic can restore the app's original enabled state and record the result of a repeat measurement. |

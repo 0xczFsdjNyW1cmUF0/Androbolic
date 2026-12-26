@@ -4,6 +4,8 @@
 
 For a recorded trial, start with `python3 start.py trial-report before.trial.json after.trial.json`. Add `--include-device-profile` to include the available model, Android API and build. Review the report before sharing. Keep the private measurement files and recovery receipt local. [Measured cleanup](maintenance.md#measure-one-task)
 
+For repeated trials, include the [history verdict](guide.md#compare-options-from-local-history), preselected thresholds, missing phases, functional failures and restoration checks. Omit local package names and private paths. Distinguish manual or synthetic results from physical observations.
+
 A good report helps someone with the same model understand what you observed. Copy the template below and keep only the relevant readings from your JSON snapshot. Use “not measured” when a reading is missing.
 
 > [!IMPORTANT]

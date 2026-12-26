@@ -44,6 +44,8 @@ Find **Build number** in the device settings and tap it seven times. The exact m
 
 ## Terminal commands
 
+The main archive below follows the public version. To test RC1 use its extracted folder or the `codex/androbolic-rc-readiness` checkout. Confirm `python3 start.py --version` prints `Androbolic 0.1.0-rc.1`. Follow [guided diagnosis](guide.md) after discovery and inspection.
+
 1. [Download the project as a ZIP](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/archive/refs/heads/main.zip) and extract it, or clone the repository with Git.
 2. Open a terminal in the extracted `Androbolic-main` folder, or in your Git checkout. You need [Python 3.9 or later](https://www.python.org/downloads/). Use `py -3` or `python` on Windows and `python3` on macOS and Linux.
 3. Run discovery, then replace `ID` with the selection ID from the fresh device list. Each new scan on this computer replaces the previous IDs, including when another local assistant starts it.

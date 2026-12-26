@@ -2,7 +2,7 @@
 
 [← Measurements](maintenance.md#measure-one-task) · [Русский](repeatable-trials.ru.md)
 
-Use the development checkout after beta.6. The published beta.6 still reads ordinary single trials. These extra commands apply to supported operations on API 24–36 with foreground user 0. Keep timing files, receipts and the recovery database on this computer, outside the checkout. Use `py -3` on Windows in place of `python3`.
+Use RC1. The published beta.6 still reads ordinary single trials. These extra commands apply to supported operations on API 24–36 with foreground user 0. Keep timing files, receipts and the recovery database on this computer, outside the checkout. Use `py -3` on Windows in place of `python3`.
 
 ## Decide what would count
 
@@ -21,6 +21,8 @@ python3 start.py trial-record ID before app-start b1.trial.json --scenario "Offl
 ```
 
 All three protocol options travel together. The record stores a digest of the conditions, plus a local scenario description. Save the exact wording for reuse. Leave personal information out of command lines and terminal history. A changed launcher or mismatched Android build stops the comparison.
+
+For an optional relative threshold and additional system readings, add `--min-gain-percent 15 --system` to the baseline. Compare alternatives with [trial-history](guide.md#compare-options-from-local-history). Keep the original three required options.
 
 1. For a reboot-only control, restart before making the change, rediscover the device and record `control` against the original baseline. Use the same control design for every cycle. After that, keep the same boot for the change and recovery measurements.
 2. Review a new plan with `--trial b1.trial.json --keep-function home --keep-function notifications --keep-function remote-buttons` and every required package protection. Apply only after explicit approval and with the same options. Record the new timing while the change is active. For groups, pass `--group RECEIPT` on both subsequent records.
@@ -41,7 +43,7 @@ python3 start.py trial-report b1.trial.json a1.trial.json --restored r1.trial.js
 
 If you had to roll back before collecting all timings, keep the restored receipt. Choose the same device from a new discovery and run `python3 start.py rollback-check ID RECEIPT`. This read-only check also works after an ordinary single change without a timing trial. For app cleanup on another foreground profile, repeat the original `--user N`. For a group use `--group` on user 0. Supply fresh observations with `--check-function home=RESULT` and the other required functions. An active receipt still needs recovery first.
 
-The receipt alone cannot establish a boot change or the speed of an app. The check refuses an unknown or superseded receipt, missing app installation evidence or a group without saved protections. Unmeasured groups created by beta.6 can lack this information. Keep the receipt and verify the original values and functions manually in that case.
+A receipt alone cannot establish a boot change or app speed. The check refuses unknown or superseded receipts and missing installation evidence. Untimed beta.5 and beta.6 groups can lack a separate protection record. A fully restored group with an app cleanup or background step, optionally with animation steps, can be rechecked if every saved step exactly matches a fresh read of the originals and the same app and function protections. If evidence is insufficient, keep the receipt and verify manually.
 
 After the timed phases and before any new operation, reconnect, run `discover` and select the same device again. If you also check persistence across a normal restart or power cycle, repeat discovery and the check afterwards. The command itself never restarts Android or changes settings.
 
