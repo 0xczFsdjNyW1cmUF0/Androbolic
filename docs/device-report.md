@@ -22,6 +22,8 @@ A good report helps someone with the same model understand what you observed. Co
 | After | The same readings on the same physical device and software build |
 | Functions checked | Any affected features you personally verified |
 | Rollback, if used | What you restored and what you checked after recovery |
+| Recovery recheck | State after reconnect and restart, Home resolution, separate owner answers and unknowns |
+| [Repeatability](repeatable-trials.md) | Commit, method, cycle count, threshold, uncertainty, ranges and lower gain bound for each cycle, failures and missing cycles |
 | Decision | Keep the change or roll back, and what the timings and function checks showed |
 
 Confirming support for a model takes an identified firmware build, a repeatable scenario and observed results on hardware. A proposed change also needs a precise scope, a way to check the result and a recovery plan where possible. Reports are evidence. The owner approves actions separately.

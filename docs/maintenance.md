@@ -44,6 +44,8 @@ python3 start.py rollback ID RECEIPT
 
 Select the same physical device from the fresh list. `cleanup-plan ID` shows the active receipt on this computer, including after an interrupted command. Androbolic checks the build and installed app, restores the exact original enabled state and closes the receipt after verifying that Android lists the app as enabled. The result reports the restored app state, whether Android still resolves the same Home screen, and which functions still need your check. Finish the active trial before trying another app. Keep the local recovery database and receipts private.
 
+On the development branch, verify the latest restored package or setting with `python3 start.py rollback-check ID RECEIPT` after reconnecting and selecting the device again. Repeat the original `--user N` for app cleanup in another profile. Use `--group` for a group with recorded protections. The check never applies rollback. For recorded timings follow [the recovery recheck](repeatable-trials.md#verify-recovery-again).
+
 If the connection dropped and the app is now disabled, Androbolic may be unable to tell who made the change. Add `--confirm-uncertain` to the rollback command only after confirming nobody changed the app's enabled state separately.
 
 Avoid updating or reinstalling the app during the trial. If the build or the installed app changed, Androbolic stops and leaves the receipt for investigation. After rollback, the tool reports the state Android returned and keeps the last restored plan for reference. On equipment that loses power when switched off, check the app again after power returns. For a car stereo, check Home, media, Bluetooth, navigation and vehicle controls while parked.
@@ -67,6 +69,8 @@ On API 24–36 with foreground user 0, run `start.py resource-scan ID` during th
 Review the suggested `next_plan` with the owner. A verified background mode may allow `background-plan`. Only rescan with `--unused-package PACKAGE` if the owner confirms the app is unnecessary. A matching finding may then suggest `cleanup-plan`. Keep `review_only` entries unchanged. The scan creates no approval. Record the baseline with `--resources`, carry over the same package and function protections into a fresh plan, then wait for approval. After rollback, reproduce the workload before recording the restored phase. The report's `optimization_review` considers timing separation, recovery and functional checks. [Detailed guide in Russian](resource-scan.ru.md).
 
 ## Measure one task
+
+[Repeat a trial and recheck recovery](repeatable-trials.md) on the development branch. Choose a useful threshold and timing uncertainty before measuring.
 
 Record a new baseline after any intervening operation, even if you have already restored or archived it. Changing a reviewed firmware profile also requires a fresh group plan.
 

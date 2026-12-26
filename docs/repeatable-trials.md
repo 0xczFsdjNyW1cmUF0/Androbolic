@@ -1,0 +1,70 @@
+# Does the improvement repeat?
+
+[← Measurements](maintenance.md#measure-one-task) · [Русский](repeatable-trials.ru.md)
+
+Use the development checkout after beta.6. The published beta.6 still reads ordinary single trials. These extra commands apply to supported operations on API 24–36 with foreground user 0. Keep timing files, receipts and the recovery database on this computer, outside the checkout. Use `py -3` on Windows in place of `python3`.
+
+## Decide what would count
+
+Choose one everyday task with a clear end point, such as tapping an offline app and waiting until its controls respond. Keep the start state, app version and content, power, temperature, network and competing workload as constant as possible. Separate cold and warm starts. Replaying a stopped workload after rollback is a separate step. Enabling a package does not restart its process.
+
+Set the smallest useful gain and a conservative uncertainty **per reading** before measuring. The example uses 150 ms and ±50 ms to illustrate the calculation. Choose values appropriate to your task and method. The terminal timer includes human reaction time. Record at least five runs per phase, or enter 5–30 actual integer readings with `--samples-ms` in every phase. Keep the same method throughout.
+
+## Record the first cycle
+
+Use a fresh selection from `discover`. Inspect the device and review the [maintenance guide](maintenance.md). Substitute actual results for `RESULT` each time. Use `works`, `fails` or `unchecked` for Home and for every other protected function. Only the owner can verify that the functions work.
+
+The example uses a reader with page buttons. `trial-report`, `trial-series`, `trial-recheck` and `rollback-check` accept the same `--device-type` and `--purpose` options as `inspect`. These options add the profile's function checks to the owner's list. For example, `--device-type tv --purpose playback` adds checks for remote buttons, HDMI input, media and casting. Missing observations stay `unchecked`. A report cannot create a new protection on a change you have already made. Pass the required `--keep-function` and `--keep-package` values when planning and applying it.
+
+```text
+python3 start.py trial-record ID before app-start b1.trial.json --scenario "Offline reader until page controls respond" --mode cold --min-gain-ms 150 --timing-error-ms 50 --conditions "Same book, battery, offline, cool, background radio stream off" --resources --check-function home=RESULT --check-function notifications=RESULT --check-function remote-buttons=RESULT
+```
+
+All three protocol options travel together. The record stores a digest of the conditions, plus a local scenario description. Save the exact wording for reuse. Leave personal information out of command lines and terminal history. A changed launcher or mismatched Android build stops the comparison.
+
+1. For a reboot-only control, restart before making the change, rediscover the device and record `control` against the original baseline. Use the same control design for every cycle. After that, keep the same boot for the change and recovery measurements.
+2. Review a new plan with `--trial b1.trial.json --keep-function home --keep-function notifications --keep-function remote-buttons` and every required package protection. Apply only after explicit approval and with the same options. Record the new timing while the change is active. For groups, pass `--group RECEIPT` on both subsequent records.
+3. Confirm `--same-conditions` only if you reproduced the declared conditions in that phase, apart from the intended change. Omit it if unsure. Stop if a necessary function fails. Recover with the owner's permission before further experiments. Save an incomplete cycle as such.
+
+```text
+python3 start.py trial-record ID after app-start a1.trial.json --baseline b1.trial.json --same-conditions --check-function home=RESULT --check-function notifications=RESULT --check-function remote-buttons=RESULT
+```
+
+After the approved rollback, verify the original state, replay the reference workload and repeat the task. The first command below records the recovery observation. It does not undo a change.
+
+```text
+python3 start.py trial-record ID restored app-start r1.trial.json --baseline b1.trial.json --same-conditions --check-function home=RESULT --check-function notifications=RESULT --check-function remote-buttons=RESULT
+python3 start.py trial-report b1.trial.json a1.trial.json --restored r1.trial.json --device-type reader --purpose reading
+```
+
+## Verify recovery again
+
+If you had to roll back before collecting all timings, keep the restored receipt. Choose the same device from a new discovery and run `python3 start.py rollback-check ID RECEIPT`. This read-only check also works after an ordinary single change without a timing trial. For app cleanup on another foreground profile, repeat the original `--user N`. For a group use `--group` on user 0. Supply fresh observations with `--check-function home=RESULT` and the other required functions. An active receipt still needs recovery first.
+
+The receipt alone cannot establish a boot change or the speed of an app. The check refuses an unknown or superseded receipt, missing app installation evidence or a group without saved protections. Unmeasured groups created by beta.6 can lack this information. Keep the receipt and verify the original values and functions manually in that case.
+
+After the timed phases and before any new operation, reconnect, run `discover` and select the same device again. If you also check persistence across a normal restart or power cycle, repeat discovery and the check afterwards. The command itself never restarts Android or changes settings.
+
+```text
+python3 start.py trial-recheck ID b1.trial.json r1.trial.json --check-function home=RESULT --check-function notifications=RESULT --check-function remote-buttons=RESULT --device-type reader --purpose reading
+```
+
+The check compares the latest restored journal entry with the device, installation or setting, protected packages and Home resolver. The result distinguishes the same boot, a different boot and an unknown boot. A changed boot alone cannot establish that the power was disconnected. An older trial needs a recorded Home target in its plan. A boot-specific setting may be impossible to verify after restart. If the check refuses, retain the receipt and investigate without another write.
+
+The owner checks start as `unchecked` every time. Home resolution cannot prove that the Home screen works. A passing recheck does not replace failed or missing observations from an earlier phase.
+
+## Compare independent cycles offline
+
+Start another session from a new baseline. Reuse the wording, options, app installation, change and protections. Get fresh approval, use a fresh receipt, then record and check recovery again. Keep negative outcomes. Pass 2–30 complete cycles in chronological order. If present, put the control file between the baseline and the after file in **each** cycle and use `--control FILE` for the individual report.
+
+```text
+python3 start.py trial-series --device-type reader --purpose reading --cycle b1.trial.json a1.trial.json r1.trial.json --cycle b2.trial.json a2.trial.json r2.trial.json
+```
+
+This command reads files locally without ADB. It rejects mixed trials, repeated receipts, identical complete sets of samples and overlapping record times. Files and owner answers are observations, without independent authentication.
+
+- Each cycle compares the slowest changed reading with the fastest reading across the reference and restored phases. Subtract twice the per-reading error. The remaining gain must reach the declared minimum. With the example settings, a gap of 250 ms just qualifies.
+- The reference is the control when present, otherwise the baseline. The restored median must return to the reference range. Every required check, including Home, must pass throughout. The boot evidence and conditions must be comparable.
+- `repeated_in_records` means every supplied cycle met those conditions. `regression` requires a slower range beyond the error margin of both comparisons. A smaller observed slowdown remains visible as `slower_observed`. Failed functions take priority. Missing checks or weak evidence leave the benefit inconclusive.
+
+A series cannot establish causation, certify hardware or grant permission to apply a change again. Report missing runs separately and follow the [hardware protocol](hardware-acceptance.md) before making a device-specific claim.

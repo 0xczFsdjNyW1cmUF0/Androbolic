@@ -10,6 +10,8 @@ Androbolic helps you clean up and tune an older Android phone, tablet, TV, strea
 
 **0.1.0-beta.6** can identify sustained background load, record resource readings alongside timings and prepare a verified open-source ADB build. [Published builds](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases). See the [release notes](CHANGELOG.md) and [recovery guide](docs/maintenance.md). Compatibility and repeatable speed gains on physical hardware still need verification. Check your local version with `python3 start.py --version` or `py -3 start.py --version` on Windows.
 
+The development branch adds [repeated comparisons and recovery checks](docs/repeatable-trials.md) after beta.6. See the [release candidate roadmap](docs/landscape.md).
+
 **First run.** Send the launch link to an AI assistant that can open the repository and run commands on your computer. It prepares the tools and shows a numbered list of devices.
 
 ```text

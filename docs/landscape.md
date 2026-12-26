@@ -25,6 +25,7 @@ The inspection supplies a version-specific plan from the [Android matrix](androi
 
 | Android | Profile and research focus |
 | --- | --- |
+| 1–4.4W, API 1–20 | Read the available fields only. Missing commands and manufacturer-specific formats can leave gaps. Older disposable emulator benchmarks do not enable cleanup on these devices. |
 | 5–6, API 21–23 | Compatibility research for old tablets, TVs and head units. Current live cleanup starts at API 24. |
 | 7–8.1, API 24–27 | USB or confirmed vendor transport, app inventory, memory pressure and legacy ART checks. |
 | 9–10, API 28–29 | Check per-app background settings, Private DNS and available memory-pressure and tracing signals. |
@@ -35,14 +36,21 @@ The inspection supplies a version-specific plan from the [Android matrix](androi
 
 Aftermarket head units have their own stationary checks for Home, media, Bluetooth, navigation, camera and the steering controls used by the owner. Factory Android Automotive, vehicle controllers and safety functions are outside project scope. Fire OS needs a distinct profile; verify the operating system before applying Android rules.
 
-## Beta.3 against the stable release plan
+## From beta.6 to a release candidate
 
-| Workstream | Evidence in 0.1.0-beta.3 | What still needs work |
+[Beta.6](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6) is the published starting point. The [API 25 and 34 run](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51862681947) used the same code tree. It identified a controlled CPU load, excluded the protected package, checked the approved change, restored the package and replayed the load. Only the API 25 cold launch ranges separated in this one cycle.
+
+1. **Published.** The [beta.6 archive](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases/tag/v0.1.0-beta.6) matches the merge tree. Its 144 files, digest, launcher, demo and offline recovery were verified. The API 1–37 plan matrix is separate from permission to change a device.
+2. **Available in development.** Use [independent timing cycles](repeatable-trials.md) and recheck the restored state with or without timings. The optional profile flags add function checks for the selected device and workload. A matching Home resolver cannot stand in for an owner's test.
+3. **Emulator evidence.** On [Android 14](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51866721866/job/160354083335) the scanner selected the package-scoped background trial. The app setting changed from `allow` to `ignore` and back, with no UID override. The process continued running. The job stopped at the separate memory test. A [separate memory-only rehearsal](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/51872933698/job/160374165200) verified selection, two package rollbacks and a read-only recheck after reboot. Neither cycle established faster app launch. See the [measurements and limits](resource-scan.ru.md) for positive and negative results.
+4. **Open.** Review the exact candidate and its [hardware evidence](hardware-acceptance.md) for each proposed workflow. No physical profile is qualified yet.
+
+| Workstream | Evidence and implementation so far | Remaining verification |
 | --- | --- | --- |
-| First run, app cleanup and group recovery | Clean clone from the public link, discovery, optional third-party app disable, exact rollback and a two-action group on Android 14 with KVM. | Validate old phone/tablet, TV/box and aftermarket head-unit profiles. Verify owner functions and recovery after reconnect and after a full power cycle. |
+| First run, app cleanup and group recovery | The public beta.6 clone and release archive passed offline launch and lab recovery. Earlier Android 14 KVM tests covered a two-action group. The development branch can recheck a restored receipt even if a trial ended early. | Use the candidate on an older phone or tablet, TV or box and a parked aftermarket head unit. Verify owner functions and recovery after reconnect and power cycling. |
 | Factory apps, ads and integrations | Exact-firmware evidence review and an approved group operation exist. OEM recommendations and privacy toggles are lab scenarios. | Collect reviewed profiles from physical hardware. Validate purpose, dependencies, effect and reversal for each package. |
 | Downloads and privacy | Verified backup, helper installation, quarantine and recovery after a dropped reply passed on Android 14 with KVM. Strict Private DNS is a separate experimental recovery workflow. | Validate storage and DNS on each proposed hardware profile. Count ads and reclaimed bytes separately. |
 | System and kernel tuning | Diagnostics and guarded trials exist for animation, background restriction, freezer, CPUFreq, swappiness and eligible lab I/O. ART compilation and snapshot recovery passed on a disposable Android 14 emulator. | Repeat one supported change at a time on hardware and verify the original setting after rollback. Wider zRAM and scheduling policy remain research and are outside the current stable scope. |
-| Speed and reliability | The trial records before, after, optional reboot control and restored measurements. | Gather repeatable timing and recovery evidence on exact builds before advertising compatibility or performance. |
+| Speed and reliability | The development branch compares 2–30 complete cycles using a preselected threshold, per-reading uncertainty and an optional reboot control. | Record full sessions on each exact build. Separate app readiness, internal navigation, transition time, available memory and owner feedback. |
 
-[Published beta acceptance log](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/48884215132) · [Physical-device acceptance protocol](hardware-acceptance.md)
+[Earlier KVM acceptance log](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/actions/runs/48884215132) · [Physical-device acceptance protocol](hardware-acceptance.md)

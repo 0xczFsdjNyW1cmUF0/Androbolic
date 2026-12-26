@@ -14,6 +14,7 @@
 - [Licensing](../licensing.md)
 - [Brand policy](../brand-policy.md) · [ADB setup and owner decisions](../setup.md#prepare-adb) · [ADB component review](../adb-licensing.ru.md)
 - [Measured cleanup and demo](../maintenance.md#measure-one-task)
+- [Repeatable trial criteria and recovery rechecks](../repeatable-trials.md)
 - [Physical-device acceptance protocol](../hardware-acceptance.md)
 - [Agent skill](../../skills/androbolic/SKILL.md)
 - [Device report template](../device-report.md)

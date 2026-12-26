@@ -2,6 +2,14 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
+## Unreleased
+
+- Set a minimum gain, timing uncertainty and test conditions before a trial. [Compare independent cycles](docs/repeatable-trials.md) offline with `trial-series`. Keep inconclusive and slower results visible.
+- Recheck the latest restored package, setting or group after reconnect. Use `rollback-check` with a receipt alone, or `trial-recheck` with saved observations for a boot comparison. Report fresh owner checks separately.
+- Reject ambiguous measurement files and inconsistent package state. Preserve the required apps, functions and Home information for group recovery checks even without timings.
+- Add device and workload checks to timing reports and recovery rechecks. Missing observations stay visible in every phase.
+- Separate Android's saved unresponsive-app snapshot from live windows. Stop the scan when the current focus cannot be verified.
+
 ## 0.1.0-beta.6
 
 - Choose a device type and a reuse task with `inspect --device-type` and `--purpose`. The [diagnostic plans](docs/android-batches.md) cover API 1–37. Ordinary changes stay limited to supported operations on API 24–36. The separate legacy benchmark is for disposable emulators.
