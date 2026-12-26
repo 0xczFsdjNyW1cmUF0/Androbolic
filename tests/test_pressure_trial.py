@@ -150,8 +150,9 @@ class PressureTests(unittest.TestCase):
         record = "topResumedActivity=ActivityRecord{abc u0 com.android.settings/.Settings t9}"
         lab.resumed(record, "com.android.settings", ".Settings")
         lab.resumed(record.replace("topResumedActivity=", "mResumedActivity: "), "com.android.settings", ".Settings")
-        for text in (record + "\n" + record, record.replace("u0", "u1"), record.replace(".Settings ", ".Other ")):
-            with self.assertRaises(ValueError):
+        for text in (record + "\n" + record, record.replace("u0", "u1"), record.replace(".Settings ", ".Other "),
+                     record[:-1], record + "\nDUMP TIMEOUT", "Permission Denial\n" + record, record + " corrupt"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
                 lab.resumed(text, "com.android.settings", ".Settings")
 
     def test_file_task_chooses_only_a_known_installed_handler(self):

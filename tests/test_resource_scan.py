@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -237,6 +238,50 @@ class ScanTests(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         self.run_scan("--unused-package", PACKAGE)
                 self.assertFalse(self.device.writes or self.device.appops_writes)
+
+    def anr_dump(self, historical, current, displays):
+        windows = ("WINDOW MANAGER LAST ANR (dumpsys window lastanr)\n  ANR time: example\n" + historical +
+                   "\nWINDOW MANAGER POLICY STATE (dumpsys window policy)\n" + current)
+        def shell(*args):
+            return {("dumpsys", "window"): windows,
+                    ("dumpsys", "window", "displays"): displays,
+                    ("dumpsys", "activity", "activities"):
+                        "topResumedActivity=ActivityRecord{abc u0 org.example.resumed/.Main t9}"}[args]
+        return scan.foreground(SimpleNamespace(shell=shell))
+
+    def test_anr_history_cannot_replace_live_window_focus(self):
+        valid = "mCurrentFocus=Window{f01 u0 org.example.home/.Launcher}"
+        for current, displays in [("", valid), ("mCurrentFocus=null", valid), (valid, ""),
+                                  (valid, "Permission Denial"), (valid, "mCurrentFocus=null"),
+                                  (valid + "\nDUMP TIMEOUT", valid), (valid, valid + "\nDUMP TIMEOUT")]:
+            with self.subTest(current=current, displays=displays), self.assertRaises(CheckupError):
+                self.anr_dump(valid, current, displays)
+
+    def test_current_displays_and_all_visible_windows_are_protected_after_anr(self):
+        current = ("mCurrentFocus=Window{aaa u0 org.example.launcher/.Home}\r\n"
+                   "  Window #8 Window{abc u0 org.example.video/.PiP}")
+        displays = ("mCurrentFocus=Window{aaa u0 org.example.launcher/.Home}\n"
+                    "mCurrentFocus=Window{bbb u0 org.example.other/.Main}")
+        history = "  mCurrentFocus=null\n  Window #2 Window{def u0 org.example.stale/.Old}"
+        protected = self.anr_dump(history, current, displays)
+        self.assertNotIn("org.example.stale", protected)
+        self.assertTrue({"org.example.launcher", "org.example.video", "org.example.other",
+                         "org.example.resumed"} <= protected)
+
+    def test_only_a_well_formed_history_can_be_separated_from_live_windows(self):
+        prefix = "WINDOW MANAGER LAST ANR (dumpsys window lastanr)\n"
+        policy = "WINDOW MANAGER POLICY STATE (dumpsys window policy)\n"
+        live = "mCurrentFocus=Window{f01 u0 org.example.home/.Launcher}"
+        old = prefix + "  ANR time: example\n" + live + "\n"
+        device = SimpleNamespace(shell=lambda *args: live)
+        for data in (old, old + policy + live + "\n" + policy + live, old + old + policy + live,
+                     old + "DUMP TIMEOUT\n" + policy + live, old + "Permission Denial\n" + policy + live):
+            with self.subTest(data=data), self.assertRaises(CheckupError):
+                scan._window_focus(device, data)
+        device.shell = lambda *args: self.fail("no saved window focus on this build")
+        for label in (policy, "WINDOW MANAGER POLICY STATE\n"):
+            data = prefix + "  <no ANR has occurred since boot>\n" + label + live
+            self.assertEqual(scan._window_focus(device, data), {"org.example.home"})
 
     def test_visible_in_another_activity_is_not_a_background_candidate(self):
         original = self.device.adb

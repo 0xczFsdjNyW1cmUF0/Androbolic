@@ -118,8 +118,38 @@ class ReleaseEmulatorTests(unittest.TestCase):
         guest = SimpleNamespace(guard=lambda: None, read=read, home="com.example.home/.Launcher")
         with patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
             rc.ready_home(guest)
-        self.assertEqual(events.count(("dumpsys", "window")), 6)
+        self.assertEqual(events.count(("dumpsys", "window", "displays")), 6)
         self.assertIn(("input", "keyevent", "224"), events)
+
+    def test_android_14_measures_active_displays_without_historical_windows(self):
+        guest = object.__new__(rc.Rehearsal)
+        guest.api, guest.screens = 34, {}
+        package = "com.android.settings"
+        guest.tasks = {"settings": (package, ("first",), ("second",))}
+        guest.pid = lambda name: "77"
+        guest.await_exit = lambda name: None
+        launches = []
+        current = "mCurrentFocus=Window{f01 u0 com.android.settings/"
+        def read(*args):
+            if args[:2] == ("am", "force-stop"):
+                return ""
+            if args[:2] == ("am", "start"):
+                launches.append(".Settings" if args[-1] == "first" else ".Display")
+                return f"Status: ok\nActivity: {package}/{launches[-1]}\nTotalTime: 320"
+            live = current + launches[-1] + "}"
+            if args == ("dumpsys", "window"):
+                return "mCurrentFocus=null\n" + live
+            if args == ("dumpsys", "window", "displays"):
+                return live + extra
+            self.fail("unexpected focus fallback")
+        guest.read = read
+        with patch.object(rc.time, "sleep"), redirect_stdout(io.StringIO()):
+            extra = ""
+            self.assertEqual(guest.sample("settings"), [320, 320])
+            for extra in ("\nmCurrentFocus=null", "\nDUMP TIMEOUT", "\nPermission Denial",
+                          "\nmCurrentFocus = Window{def u10 org.example.other/.Activity}"):
+                with self.assertRaises(ValueError):
+                    guest.sample("settings")
 
     def test_foreign_window_timeout_and_failed_guard_cannot_be_ignored(self):
         guest = SimpleNamespace(guard=lambda: None, home="com.example.home/.Launcher")
@@ -127,6 +157,9 @@ class ReleaseEmulatorTests(unittest.TestCase):
                     "mCurrentFocus=Window{f01 u0 com.example.home.other/.Launcher}",
                     "mCurrentFocus=Window{f01 u0 com.example.home/.FirstRunWizard}",
                     "mCurrentFocus=Window{f01 u0 com.example.home/.Launcher}\nDUMP TIMEOUT",
+                    "mCurrentFocus=Window{f01 u0 com.example.home/.Launcher}\nPermission Denial",
+                    "WINDOW MANAGER LAST ANR (dumpsys window lastanr)\nmCurrentFocus=Window{f01 u0 com.example.home/.Launcher}",
+                    "mCurrentFocus=Window{f01 u0 com.example.home/.Launcher}\nmCurrentFocus=null",
                     "mCurrentFocus=Window{f01 u0 Application Error: private.app}"]:
             guest.read = lambda *args: bad
             output = io.StringIO()
@@ -209,6 +242,7 @@ class ReleaseEmulatorTests(unittest.TestCase):
         guest = object.__new__(rc.Rehearsal)
         guest.api, guest.total, guest.source = 34, 2475, "mem_available"
         guest.guard = lambda: None
+        guest.read = lambda *args: "  ANR time: example\nmCurrentFocus=null\nmCurrentFocus=private.window"
         guest.available = lambda: 1410
         guest.pid = lambda package: None
         guest.start_worker = lambda cpu: self.assertFalse(cpu)
@@ -245,6 +279,8 @@ class ReleaseEmulatorTests(unittest.TestCase):
                 rc.run(guest, choice, lab)
         self.assertEqual(device.writes, ["disable-user", "default-state"] * 2)
         self.assertEqual(device.state, 0)
+        self.assertIn("saved ANR: True focus count: 2", output.getvalue())
+        self.assertNotIn("private.window", output.getvalue())
         self.assertIn("RC_SERIES", output.getvalue())
         self.assertIn("different_boot", output.getvalue())
         self.assertNotIn("receipt", output.getvalue())

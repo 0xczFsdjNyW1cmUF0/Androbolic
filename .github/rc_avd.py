@@ -237,16 +237,15 @@ def ready_home(guest):
             guest.read("input", "keyevent", "224")  # WAKEUP has no effect on an awake screen.
             guest.read("input", "keyevent", "3")    # HOME on the credential-free disposable image.
         time.sleep(2)
-        text = guest.read("dumpsys", "window")
+        text = guest.read("dumpsys", "window", "displays")
         rows = re.findall(r"^[ \t]*mCurrentFocus=([^\r\n]+)", text, re.M)
         try:
             focus(text, package, component)
-            if "DUMP TIMEOUT" in text:
-                raise ValueError("incomplete window dump")
         except ValueError:
             stable = 0
             if attempt in (0, 6, 16, 24):
-                print("RC waiting for Home, focus count:", len(rows),
+                print("RC waiting for Home, live focus count:", len(rows), "null:", rows.count("null"),
+                      "launcher:", any(" " + package + "/" in row for row in rows),
                       "dialog:", any("Application " in row for row in rows),
                       "keyguard:", any("Keyguard" in row or "LockScreen" in row for row in rows))
         else:
@@ -373,6 +372,9 @@ def run(guest, choice, lab):
     if guest.original not in (0, 1) or guest.pid(PACKAGE):
         raise ValueError("unexpected initial fixture state")
     guest.check_state(False)
+    windows = guest.read("dumpsys", "window")
+    print("RC full window dump, saved ANR:", bool(re.search(r"^[ \t]+ANR time:", windows, re.M)),
+          "focus count:", len(re.findall(r"^[ \t]*mCurrentFocus\b", windows, re.M)))
     tasks = ready_tasks(guest)
     task = "files" if "files" in tasks else tasks[0]
     guest.scan(choice, "idle")

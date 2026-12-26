@@ -192,14 +192,44 @@ def _foreground_packages(dump, fields, kind):
     return packages
 
 
+def _display_packages(current):
+    visible = _foreground_packages(current, "mCurrentFocus", "Window")
+    # Include other windows (split screen, PiP) even without input focus.
+    visible.update(re.findall(r"^[ \t]*Window #\d+ Window\{[a-fA-F0-9]+ u0 ([a-zA-Z0-9_.]+)/", current, re.M))
+    return visible
+
+
+def _window_focus(device, windows):
+    # AOSP can prepend a saved display dump from the last ANR. Its focus may
+    # be stale or null. Require live focus in both the current section and
+    # a separate display query before accepting a dump with this history.
+    error = "Cannot verify the foreground app. Return to Home and repeat."
+    history = "WINDOW MANAGER LAST ANR"
+    if history not in windows:
+        return _display_packages(windows)
+    header = r"\s*WINDOW MANAGER LAST ANR \(dumpsys window lastanr\)\r?\n[ \t]+"
+    if windows.count(history) != 1 or "DUMP TIMEOUT" in windows or "Permission Denial" in windows:
+        raise CheckupError(error)
+    if re.match(header + r"<no ANR has occurred since boot>\r?\n", windows):
+        return _display_packages(windows)
+    sections = re.split(r"^WINDOW MANAGER POLICY STATE \(dumpsys window policy\)\r?$", windows, flags=re.M)
+    if len(sections) != 2 or not re.match(header + "ANR time: ", sections[0]):
+        raise CheckupError(error)
+    visible = _display_packages(sections[1])
+    if re.search(r"^[ \t]*mCurrentFocus\b", sections[0], re.M):
+        displays = device.shell("dumpsys", "window", "displays")
+        if history in displays:
+            raise CheckupError(error)
+        visible.update(_display_packages(displays))
+    return visible
+
+
 def foreground(device):
     windows = device.shell("dumpsys", "window")
     activities = device.shell("dumpsys", "activity", "activities")
-    visible = _foreground_packages(windows, "mCurrentFocus", "Window")
+    visible = _window_focus(device, windows)
     visible.update(_foreground_packages(activities, "topResumedActivity|mResumedActivity|mFocusedActivity",
                                         "ActivityRecord"))
-    # Include other windows (split screen, PiP) even if they do not have input focus.
-    visible.update(re.findall(r"^[ \t]*Window #\d+ Window\{[a-fA-F0-9]+ u0 ([a-zA-Z0-9_.]+)/", windows, re.M))
     return visible
 
 

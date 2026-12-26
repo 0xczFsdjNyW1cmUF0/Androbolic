@@ -164,19 +164,25 @@ def canonical(package, name):
 
 
 def resumed(text, package, component):
+    if "Permission Denial" in text or "DUMP TIMEOUT" in text:
+        raise ValueError("unavailable resumed activity")
     for label in (r"topResumedActivity=", r"mResumedActivity[:=] *", r"mFocusedActivity[:=] *"):
         rows = re.findall(r"^\s*" + label + r"([^\r\n]+)", text, re.M)
         if rows:
             break
-    record = re.match(r"ActivityRecord\{[0-9a-f]+ u0 " + re.escape(package) + r"/([\w.$]+) ",
-                      rows[0]) if len(rows) == 1 else None
+    record = re.fullmatch(r"ActivityRecord\{[0-9a-f]+ u0 " + re.escape(package) + r"/([\w.$]+) t\d+\}",
+                          rows[0].rstrip()) if len(rows) == 1 else None
     if not record or canonical(package, record[1]) != canonical(package, component):
         raise ValueError("resumed activity differs from launch")
 
 
 def focus(text, package, component):
-    rows = re.findall(r"^\s*mCurrentFocus=([^\r\n]+)", text, re.M)
-    window = re.fullmatch(r"Window\{[0-9a-f]+ u0 " + re.escape(package) + r"/([a-zA-Z0-9_.$]+)\}",
+    if ("Permission Denial" in text or "DUMP TIMEOUT" in text
+            or re.search(r"^[ \t]*ANR time:", text, re.M)
+            or "WINDOW MANAGER LAST ANR" in text and "<no ANR has occurred since boot>" not in text):
+        raise ValueError("unavailable window focus")
+    rows = re.findall(r"^[ \t]*mCurrentFocus\b([^\r\n]*)", text, re.M)
+    window = re.fullmatch(r"=Window\{[0-9a-f]+ u0 " + re.escape(package) + r"/([a-zA-Z0-9_.$]+)\}",
                           rows[0]) if len(rows) == 1 else None
     if not window or canonical(package, window[1]) != canonical(package, component):
         raise ValueError("target screen not in foreground")
@@ -321,13 +327,15 @@ class Trial:
             time.sleep(.45)
             for attempt in range(5):
                 try:
-                    windows = self.read("dumpsys", "window")
+                    # The full Android 14 dump can also contain a past ANR snapshot.
+                    windows = (self.read("dumpsys", "window", "displays") if self.api == 34
+                               else self.read("dumpsys", "window"))
                     try:
                         focus(windows, package, component)
                     except ValueError:
-                        # Some window dumps omit current focus. Verify the resumed activity
-                        # independently. Never accept a conflicting foreground window.
-                        if re.search(r"^\s*mCurrentFocus=", windows, re.M):
+                        # Only use the historical Nougat fallback for an absent field.
+                        if (self.api != 25 or re.search(r"^[ \t]*mCurrentFocus\b", windows, re.M)
+                                or "DUMP TIMEOUT" in windows or "Permission Denial" in windows):
                             raise
                         resumed(self.read("dumpsys", "activity", "activities"), package, component)
                     break
