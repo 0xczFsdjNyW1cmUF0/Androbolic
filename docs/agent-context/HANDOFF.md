@@ -8,7 +8,10 @@
 
 ## Work toward a release candidate
 
-Beta.7 adds comparative history, live read-only decisions and diagnostic priorities.
+Beta.7 archive e26b1ed passed its 73 focused Windows checks. Beta.8 adds system
+and interval comparisons, a launch plan and guarded pressure advice. Reproduced a
+cross-session power mismatch and missing-scope failure before fixing both. Next,
+extend legacy device profiles and keep AVD evidence separate from OEM builds.
 The damaged-record and conflicting-memory cases reproduced locally. Review system costs next.
 See the [milestones](../milestones.ru.md) for reproduction steps.
 

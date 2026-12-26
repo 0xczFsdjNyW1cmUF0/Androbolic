@@ -432,6 +432,10 @@ def main():
     diagnosis = commands.add_parser("performance", help="read performance signals on the selected Android")
     diagnosis.add_argument("choice", help="the ID returned by discover")
     diagnosis.add_argument("--symptom", choices=SYMPTOMS)
+    observe = commands.add_parser("observe", help="measure activity over a separate read-only task window")
+    observe.add_argument("choice", help="the ID returned by discover")
+    observe.add_argument("--seconds", type=int, default=15, help="5-600 seconds, at least 60 for charge use")
+    observe.add_argument("--watch-package", help="check new low-memory reports for this exact app on API 30-36")
     kernel = commands.add_parser("kernel-profile", help="read CPU frequency policies and zRAM counters")
     kernel.add_argument("choice", help="the ID returned by discover")
     runtime = commands.add_parser("runtime-profile", help="read cached-app freezer and optional ART package status")
@@ -552,6 +556,7 @@ def main():
     bg_apply.add_argument("--confirm", required=True, metavar="PLAN_ID")
     scan = commands.add_parser("resource-scan", help="measure background CPU and memory and suggest a reversible trial")
     scan.add_argument("choice", help="the ID returned by discover")
+    scan.add_argument("--system", action="store_true", help="also check power, thermal, I/O and memory conditions")
     scan.add_argument("--unused-package", action="append", default=[], metavar="PACKAGE",
                       help="consider disabling only an app you have confirmed is unnecessary")
     for action in (plan, clean, bg_plan, bg_apply):
@@ -594,6 +599,10 @@ def main():
     record.add_argument("--ad-events", type=int, help="ad events the owner observed during the same task")
     record.add_argument("--resources", action="store_true",
                         help="include RAM and recent CPU/memory pressure at recording time in all phases")
+    record.add_argument("--observe-seconds", type=int, help="repeat a separate 5-600 second window in all phases")
+    record.add_argument("--watch-package", help="same optional installed app for all observation windows")
+    record.add_argument("--system", action="store_true",
+                        help="include resources, I/O pressure, swap, thermal and power observations")
     record.add_argument("--min-gain-ms", type=int, help="minimum useful improvement chosen before the trial")
     record.add_argument("--min-gain-percent", type=int, help="additional relative target chosen before the trial")
     record.add_argument("--timing-error-ms", type=int, help="uncertainty per reading, set with --min-gain-ms")
@@ -731,7 +740,7 @@ def main():
                 "quarantine-status", "quarantine-archive",
             ))
             result = quarantine_cli.run(device, directory, args)
-        elif args.command in ("performance", "kernel-profile", "runtime-profile",
+        elif args.command in ("performance", "observe", "kernel-profile", "runtime-profile",
                               "storage-scan", "storage-backup", "firmware-review"):
             target = connect_choice(adb, choice, ready_only=True)
             serial, transport, _ = batch.listed_target(adb, target)
@@ -761,6 +770,13 @@ def main():
                     from .performance import diagnose
 
                     result = diagnose(shell, int(api), args.symptom)
+                elif args.command == "observe":
+                    from . import observation
+                    watch = cleanup.Device(adb, target) if args.watch_package is not None else None
+                    sample = observation.measure(shell, args.seconds, device=watch, package=args.watch_package)
+                    batch.listed_target(adb, target)
+                    result = {"api_level": int(api), "interval": observation.public(sample),
+                              "live_writes": False, "scope": "device", "energy_saving_measured": False}
                 elif args.command == "runtime-profile":
                     from .runtime_profile import profile
 
@@ -797,7 +813,8 @@ def main():
             trial_id = cleanup.digest(trial.baseline_for(device, trial_path, starting_in=directory)) if trial_path else None
             if args.command == "resource-scan":
                 from . import resource_scan
-                result = resource_scan.scan(device, directory, args.keep_package, args.keep_function, args.unused_package)
+                result = resource_scan.scan(device, directory, args.keep_package, args.keep_function,
+                                            args.unused_package, system=args.system)
             elif args.command == "cleanup-plan":
                 result = cleanup.cleanup_plan(device, directory, args.package, args.keep_package, args.keep_function,
                                               trial_id)
@@ -851,7 +868,8 @@ def main():
                 result = trial.capture(device, directory, args.phase, args.task, args.output, args.samples_ms,
                                        mode=args.mode, checks=args.check_function, ad_events=args.ad_events,
                                        baseline=baseline, scenario=args.scenario, confirm_reboot=args.confirm_reboot,
-                                       group_receipt=args.group, resources=args.resources,
+                                       group_receipt=args.group, resources=args.resources, system=args.system,
+                                       observe_seconds=args.observe_seconds, watch_package=args.watch_package,
                                        min_gain_ms=args.min_gain_ms, timing_error_ms=args.timing_error_ms,
                                        min_gain_percent=args.min_gain_percent,
                                        conditions=args.conditions, same_conditions=args.same_conditions)

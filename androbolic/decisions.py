@@ -43,9 +43,16 @@ def _verify(device, directory, before, after):
     return set(required) | {"home"}
 
 
-def _supports_current(history, latest, scopes, device, before, after, timing):
+def _supports_current(history, latest, scopes, device, before, after, report):
     winner = history["preferred_variant"]
     if winner is None:
+        return False
+    timing = report["timing"]
+    # A phone may have been unplugged between two otherwise stable sessions.
+    # Reuse the same context checks as the offline comparison without changing its output.
+    current = {**report, "issues": []}
+    trial_series.check_context([*({**row, "issues": []} for row in history["timeline"]), current])
+    if current["issues"]:
         return False
     if ("control" in latest or before.get("change_marker") != cleanup.digest(device.key, latest["restored"]["receipt"])
             or scopes[winner - 1] != (after["change_scope"], after.get("operation"))
@@ -81,7 +88,7 @@ def review(device, directory, before, after, folder, *, profile_checks=()):
     if report["next_step"] == "measure_after_rollback":
         history, latest, scopes = trial_history.review(folder, profile_checks=checks)
         outcome["history_decision"] = history["decision"]
-        if _supports_current(history, latest, scopes, device, before, after, report["timing"]):
+        if _supports_current(history, latest, scopes, device, before, after, report):
             count = len(history["variants"][history["preferred_variant"]-1]["cycles"])
             outcome.update(next_step="consider_keeping_with_owner", supporting_cycles=count)
     same = cleanup.Device(device.adb, (device.serial, device.transport))

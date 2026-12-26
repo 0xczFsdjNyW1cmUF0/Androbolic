@@ -133,7 +133,12 @@ def _read(shell, *command):
     except CheckupError:
         # A failed optional command is unknown. A selected transport loss is an OSError.
         return ""
-    return output.strip() if len(output) <= MAX_READING_LENGTH else ""
+    if not isinstance(output, str) or len(output) > MAX_READING_LENGTH or "\0" in output:
+        return ""
+    if command[:1] == ("dumpsys",) and any(marker in output for marker in
+                                           ("DUMP TIMEOUT", "Permission Denial", "Permission denied")):
+        return ""
+    return output.strip()
 
 
 def _psi(output, resource):
@@ -200,13 +205,15 @@ def _swap(output):
         return None
     total = used = zram_used = 0
     zram_active = False
+    seen = set()
     for line in lines[1:]:
         row = re.fullmatch(
             r"(/\S+)\s+(?:partition|file)\s+([0-9]{1,20})\s+([0-9]{1,20})\s+-?[0-9]+",
             line.strip(),
         )
-        if not row:
+        if not row or row[1] in seen:
             return None
+        seen.add(row[1])
         capacity, occupied = int(row[2]), int(row[3])
         if occupied > capacity:
             return None

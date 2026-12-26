@@ -5,7 +5,7 @@ import re
 from statistics import median
 import time
 
-from . import background_trial, cleanup, performance, trial
+from . import background_trial, cleanup, performance, system_profile, trial
 from .adb_tools import CheckupError
 
 
@@ -250,10 +250,7 @@ def memory_reading(device):
 
 
 def under_pressure(snapshot):
-    available = snapshot["available_kib"]
-    psi = snapshot["memory_some_avg10_percent"]
-    return ((available is not None and 5 * available <= snapshot["total_kib"])
-            or (psi is not None and psi >= 1))
+    return system_profile.memory_pressure(snapshot) is True
 
 
 def propose(device, app, uid, reasons, keep, functions, unused):
@@ -276,7 +273,7 @@ def propose(device, app, uid, reasons, keep, functions, unused):
     return None, "review_only"
 
 
-def scan(device, directory, keep=(), functions=(), unused=()):
+def scan(device, directory, keep=(), functions=(), unused=(), *, system=False):
     device.require_supported()
     if device.user != "0" or set(keep) & set(unused):
         raise CheckupError("Use user 0 and keep required and unused apps separate.")
@@ -294,6 +291,9 @@ def scan(device, directory, keep=(), functions=(), unused=()):
     if set(unused) - set(candidates):
         raise CheckupError("Unused app is missing, protected, disabled or does not have a dedicated UID.")
     frames, visible = [], set()
+    states = []
+    if system:
+        states.append(system_profile.sample(device))
     for i in range(4):
         if i:
             time.sleep(2)
@@ -304,6 +304,8 @@ def scan(device, directory, keep=(), functions=(), unused=()):
         if i == 0:
             first = memory_reading(device)
     visible.update(foreground(device))
+    if system:
+        states.append(system_profile.sample(device))
     intervals = [ticks_per_core(a, b) for a, b in zip(frames, frames[1:])]
     if package_uids(device) != ownership:
         raise CheckupError("Package ownership changed during sampling.")
@@ -332,6 +334,14 @@ def scan(device, directory, keep=(), functions=(), unused=()):
         findings.append(dict(package=name, cpu_percent=[round(v, 2) for v in cpu], pss_kib=sizes,
                              reasons=reasons, next_plan=next_plan, decision=decision,
                              owner_checks=sorted(set(functions))))
+    resources = [first[1], last[1]]
+    context = {}
+    if system:
+        context["system"] = system_profile.assess(device, resources, states,
+                                                   investigate_cpu=bool(stable and not findings and not ineligible))
+        if context["system"]["defer"]:
+            for item in findings:
+                item.update(next_plan=None, decision="repeat_when_stable")
     if guarded_boot(device, directory) != initial:
         raise CheckupError("The boot or cleanup state changed during sampling.")
     findings.sort(key=lambda r: (-len(r["reasons"]), -median(r["cpu_percent"]), r["package"]))
@@ -342,4 +352,4 @@ def scan(device, directory, keep=(), functions=(), unused=()):
                 elapsed_seconds=round(frames[-1].uptime - frames[0].uptime, 2),
                 cpu_unit="percent_of_one_core", intervals=3, stable_background_apps=stable,
                 status="review" if findings else status, excluded_findings=ineligible,
-                resource_snapshots=[first[1], last[1]], findings=findings)
+                resource_snapshots=resources, findings=findings, **context)

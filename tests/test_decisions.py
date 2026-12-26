@@ -24,13 +24,15 @@ class Decisions(unittest.TestCase):
     def command(self, *args):
         return cli(self.device.adb, self.directory, *args)
 
-    def cycle(self, n, *, delay=600, complete=True, result="works", scenario="Read book", base=1000):
+    def cycle(self, n, *, delay=600, complete=True, result="works", scenario="Read book", base=1000, system=False):
         folder = self.history if complete else self.directory
         path = folder / f"{n}-before.trial.json"
         def record(phase, elapsed, check):
             options = ("--scenario", scenario, "--conditions", "quiet", "--min-gain-ms", 100,
                        "--timing-error-ms", 10, "--min-gain-percent", 15) if phase == "before" else (
                            "--baseline", path, "--same-conditions")
+            if phase == "before" and system:
+                options += ("--system",)
             where = folder / f"{n}-{phase}.trial.json"
             self.command("trial-record", self.choice, phase, "app-start", where, *options,
                          "--samples-ms", *[elapsed]*4, elapsed+n, "--check-function", f"home={check}")
@@ -69,6 +71,34 @@ class Decisions(unittest.TestCase):
             self.decide(b, a)
         self.assertEqual(exc.exception.code, 1)
         self.assertEqual(self.device.state, 0)
+
+    def test_new_context_drift_within_steady_sessions_invalidates_previous_advice(self):
+        from test_system_profile import BATTERY
+
+        power, ram = "false", 1048576
+        original = self.device.adb
+
+        def adb(*args, **kwargs):
+            if args[2:4] == ("shell", "dumpsys"):
+                if args[-1] == "battery":
+                    return BATTERY.replace("USB powered: false", "USB powered: " + power)
+                if args[-1] == "thermalservice":
+                    return "HAL Ready: true\nIsStatusOverride: false\nThermal Status: 0"
+            if args[-1] == "/proc/meminfo":
+                return f"MemTotal: {ram} kB\nMemAvailable: 60000 kB"
+            return original(*args, **kwargs)
+
+        self.device.adb = adb
+        self.cycle(1, system=True)
+        self.cycle(2, system=True)
+        power = "true"
+        b, a, receipt = self.cycle(3, system=True, complete=False)
+        self.assertEqual(self.decide(b, a)["next_step"], "measure_after_rollback")
+        self.command("rollback", self.choice, receipt)
+        self.cycle(4, system=True)
+        # Replacing a completed cycle with a different context must stay inconclusive.
+        history = self.command("trial-history", self.history)
+        self.assertIsNone(history["preferred_variant"])
 
     def test_one_success_never_resolves_a_missing_rollback(self):
         self.cycle(1)

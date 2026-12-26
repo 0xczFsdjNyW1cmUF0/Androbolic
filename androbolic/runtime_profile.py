@@ -185,6 +185,23 @@ def _art(shell, api, package):
     return {**result, "status": "observed" if entries else "unavailable", "entries": entries}
 
 
+def launch_plan(api, art):
+    """Choose a measurement path. An API number cannot identify the VM actually running."""
+    generation = ("dalvik" if api < 19 else "kitkat_choice" if api <= 20 else
+                  "art" if api <= 37 else "unknown")
+    filters = {row["compiler_filter"] for row in art["entries"]}
+    preview = (34 <= api <= 36 and art["status"] == "observed"
+               and bool(filters) and filters <= {"verify", "extract", "quicken"})
+    return {"runtime_generation": generation, "runtime_verified": False, "changes_authorised": False,
+            "measure_separately": ["cold", "resume", "ready_for_input"],
+            "pressure_check": "resource-scan" if 24 <= api <= 36 else "observe",
+            "first_comparison": "resume_single_light_task" if api <= 23 else "compare_load_and_reload",
+            "disposable_trial": "avd-plan" if 9 <= api <= 23 else "art-plan" if preview else None,
+            "compiler_filter": "speed-profile" if preview else None,
+            "recovery": "emulator_snapshot" if preview else
+                        "verify_scale_or_next_launch" if 9 <= api <= 23 else "no_change"}
+
+
 def profile(shell, api, package=None):
     """Report observable runtime state through the caller's pinned read-only shell."""
     if type(api) is not int or not 1 <= api <= 999:
@@ -193,5 +210,7 @@ def profile(shell, api, package=None):
         not isinstance(package, str) or len(package) > 255 or not PACKAGE_LINE.fullmatch(f"package:{package}")
     ):
         raise CheckupError("Choose exactly one Android package for compilation inspection.")
+    freezer = _freezer(shell, api)
+    art = _art(shell, api, package)
     return {"schema_version": 1, "kind": "android_runtime_profile", "api_level": api, "live_writes": False,
-            "freezer": _freezer(shell, api), "art": _art(shell, api, package)}
+            "freezer": freezer, "art": art, "launch_plan": launch_plan(api, art)}

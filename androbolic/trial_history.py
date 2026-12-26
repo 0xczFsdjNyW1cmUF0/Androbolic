@@ -106,7 +106,11 @@ def review(folder, *, profile_checks=()):
         else:
             result = trial.report(**records, profile_checks=profile_checks)
             row.update(result["criterion"], timing=result["timing"])
+            for field in ("system", "intervals", "resource_snapshots"):
+                if field in result:
+                    row[field] = result[field]
         timeline.append(row)
+    trial_series.check_context(timeline)
     variants = []
     for index in range(1, len(scopes) + 1):
         rows = [r for r in timeline if r["variant"] == index]

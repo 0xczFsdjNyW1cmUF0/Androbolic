@@ -9,7 +9,7 @@ from statistics import median
 
 from . import checkup
 from . import cleanup
-from . import debloat, trial_series
+from . import debloat, observation, system_profile, trial_series
 from .adb_tools import CheckupError
 
 
@@ -141,11 +141,22 @@ def _answers(checks):
 def capture(device, directory, phase, task, output, timings=None, *,
             mode=None, checks=(), ad_events=None, baseline=None, scenario=None, confirm_reboot=False,
             group_receipt=None, resources=False, min_gain_ms=None, timing_error_ms=None,
-            conditions=None, same_conditions=False, min_gain_percent=None):
+            conditions=None, same_conditions=False, min_gain_percent=None, system=False,
+            observe_seconds=None, watch_package=None):
     if group_receipt is not None and (phase not in ("after", "restored")
                                       or not re.fullmatch(r"[a-f0-9]{32}", group_receipt)):
         raise CheckupError("Use a valid --group receipt only for the after or restored measurement.")
     collection = "terminal_timer" if timings is None else "owner_entered"
+    reference_window = baseline.get("interval") if baseline else None
+    if phase != "before":
+        if observe_seconds is not None:
+            raise CheckupError("Only set an observation length on the baseline.")
+        if reference_window is not None:
+            observe_seconds = reference_window["seconds"]
+    if watch_package is not None and observe_seconds is None:
+        raise CheckupError("Watching an app needs an observation interval.")
+    system = system or observe_seconds is not None
+    resources = resources or system
     if phase == "before":
         if baseline is not None or not isinstance(scenario, str) or not valid_scenario(scenario):
             raise CheckupError("Describe the exact baseline task with --scenario.")
@@ -165,6 +176,9 @@ def capture(device, directory, phase, task, output, timings=None, *,
         if resources and "resource_snapshot" not in baseline:
             raise CheckupError("Enable --resources when recording the baseline.")
         resources = "resource_snapshot" in baseline
+        if system and "system_snapshot" not in baseline:
+            raise CheckupError("Enable --system when recording the baseline.")
+        system = "system_snapshot" in baseline
         if any(value is not None for value in (min_gain_ms, timing_error_ms, conditions, min_gain_percent)):
             raise CheckupError("Choose thresholds and conditions only when recording the baseline.")
         rules = baseline.get("protocol")
@@ -186,9 +200,14 @@ def capture(device, directory, phase, task, output, timings=None, *,
     marker = boot_marker(device)
     control_verification = verify_control(baseline, marker, confirm_reboot) if phase == "control" else None
     values = samples(time_task() if timings is None else timings)
+    if observe_seconds is not None:
+        interval = observation.measure(device.shell, observe_seconds, device=device, package=watch_package,
+                                       expected=reference_window)
     if resources:
         from .performance import resource_snapshot
         snapshot = resource_snapshot(device.shell)
+    if system:
+        context = system_profile.snapshot(device.shell, device.api)
     try:
         storage = checkup.storage_available(device.shell("df", "-k", "/data"))
     except CheckupError:
@@ -210,6 +229,10 @@ def capture(device, directory, phase, task, output, timings=None, *,
     }
     if resources:
         record["resource_snapshot"] = snapshot
+    if system:
+        record["system_snapshot"] = context
+    if observe_seconds is not None:
+        record["interval"] = interval
     if group_receipt is not None:
         record["operation"] = "group"
     if rules:
@@ -350,6 +373,14 @@ def validate(record, phase):
     trial_series.validate(record, phase)
     if "resource_snapshot" in record:
         validate_resources(record["resource_snapshot"])
+    if "system_snapshot" in record:
+        if "resource_snapshot" not in record:
+            raise CheckupError("System readings also require a resource snapshot.")
+        system_profile.validate(record["system_snapshot"])
+    if "interval" in record:
+        if "system_snapshot" not in record:
+            raise CheckupError("An observation interval needs the related system snapshot.")
+        observation.validate(record["interval"])
     for field in ("ad_events", "storage_available_kib"):
         value = record.get(field)
         if value is not None and (type(value) is not int or value < 0):
@@ -453,6 +484,10 @@ def validate_cycle(records):
             trial_series.check_binding(before, record)
         if ("resource_snapshot" in before) != ("resource_snapshot" in record):
             raise CheckupError("Resource snapshots must follow the baseline for all phases.")
+        if ("system_snapshot" in before) != ("system_snapshot" in record):
+            raise CheckupError("System snapshots must follow the baseline for all phases.")
+        if observation.protocol(before) != observation.protocol(record):
+            raise CheckupError("Observation length and watched installation must match the baseline.")
         if any(record[key] != before[key] for key in
                ("synthetic", "device_build", "task", "mode", "scenario", "collection")):
             raise CheckupError("Measurements must use the same device, build, scenario and timing method.")
@@ -516,11 +551,25 @@ def report(before, after, *, control=None, restored=None, include_device_profile
     summary = {"synthetic": before["synthetic"], "task": before["task"], "mode": before["mode"],
                "collection": before["collection"], "timing": timing, "functional_checks": checks,
                "effects": effects, "recommendation": recommendation}
+    environment = []
     if "resource_snapshot" in before:
         summary["resource_snapshots"] = {key: record["resource_snapshot"] for key, record in records.items()}
         summary["optimization_review"] = optimization_review(timing, checks)
+        if len({s["total_kib"] for s in summary["resource_snapshots"].values()}) != 1:
+            environment.append("memory_capacity_changed")
+    if "system_snapshot" in before:
+        summary["system"] = system_profile.compare(records, reference)
+        environment.extend(summary["system"]["issues"])
+    if "interval" in before:
+        summary["intervals"] = observation.compare(records, reference)
+        environment.extend(summary["intervals"]["issues"])
+    if environment:
+        summary["environment_issues"] = environment
+        if summary["optimization_review"] in ("benefit_observed_in_one_trial", "measure_after_rollback",
+                                               "avoid_regression"):
+            summary["optimization_review"] = "benefit_not_established"
     if "protocol" in before:
-        summary["criterion"] = trial_series.criterion(records, timing, checks)
+        summary["criterion"] = trial_series.criterion(records, timing, checks, environment)
         issues = summary["criterion"]["issues"]
         summary["next_step"] = trial_series.next_step(records, timing, issues)
         if ((issues and summary.get("optimization_review") == "benefit_observed_in_one_trial")

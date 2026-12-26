@@ -27,6 +27,32 @@ class Reads:
 
 
 class RuntimeProfileTests(unittest.TestCase):
+    def test_startup_plan_limits_each_backend_to_its_actual_generation(self):
+        for api in range(1, 39):
+            with self.subTest(api=api):
+                shell = Reads()
+                advice = profile(shell, api, PACKAGE)["launch_plan"]
+                self.assertEqual(advice["runtime_generation"], "dalvik" if api < 19 else
+                                 "kitkat_choice" if api <= 20 else "art" if api <= 37 else "unknown")
+                self.assertFalse(advice["runtime_verified"] or advice["changes_authorised"])
+                self.assertEqual(advice["measure_separately"], ["cold", "resume", "ready_for_input"])
+                if api <= 23:
+                    self.assertFalse(shell.calls)
+                self.assertEqual(advice["disposable_trial"], "avd-plan" if 9 <= api <= 23 else None)
+                self.assertIsNone(advice["compiler_filter"])
+                self.assertEqual(advice["pressure_check"], "resource-scan" if 24 <= api <= 36 else "observe")
+
+    def test_only_observed_uncompiled_app_can_lead_to_emulator_compilation_preview(self):
+        for api in (34, 36, 37):
+            for mode in ("verify", "speed", "speed-profile", "unknown"):
+                dump = f"[{PACKAGE}]\n  path: /private/base.apk\n    arm64: [status={mode}] [reason=install]"
+                advice = profile(Reads({MODERN: dump}), api, PACKAGE)["launch_plan"]
+                can_compare = mode == "verify" and api <= 36
+                self.assertEqual(advice["compiler_filter"], "speed-profile" if can_compare else None)
+                self.assertEqual(advice["disposable_trial"], "art-plan" if can_compare else None)
+                self.assertNotIn(PACKAGE, str(advice))
+                self.assertNotIn("/private/", str(advice))
+
     def test_art_service_summarises_primary_rows_and_keeps_paths_private(self):
         shell = Reads({MODERN: f"""[{PACKAGE}]
   path: /data/app/private-token/base.apk

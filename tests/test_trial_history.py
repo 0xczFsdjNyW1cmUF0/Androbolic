@@ -66,6 +66,60 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(exc.exception.code, 1)
         self.assertNotIn("private-", error.getvalue())
 
+    def powered(self, label, delay, power, *, switch=False, capacity=1000000):
+        paths = self.cycle(label, delay)
+        for path in paths:
+            row = trial.load_record(path)
+            row["resource_snapshot"] = dict(total_kib=capacity, available_kib=400000,
+                                            cpu_some_avg10_percent=0, memory_some_avg10_percent=0)
+            row["system_snapshot"] = dict(thermal_status=0, battery_temperature_deci_c=315,
+                                          battery_percent=76, swap_used_kib=1234, zram_used_kib=1234,
+                                          io_some_avg10_percent=0,
+                                          external_power=not power if switch and row["phase"]=="after" else power)
+            if row["phase"] != "before":
+                row["baseline_digest"] = cleanup.digest(trial.load_record(paths[0]))
+            path.write_text(json.dumps(row), encoding="utf-8")
+        return paths
+
+    def test_steady_power_within_sessions_does_not_hide_drift_between_sessions(self):
+        one = self.powered("A", 500, True)
+        two = self.powered("A", 510, False)
+        repeated = self.command("trial-series", "--cycle", *one, "--cycle", *two)
+        self.assertEqual(repeated["verdict"], "inconclusive")
+        self.assertIn("power_differs_between_trials", repeated["cycles"][1]["issues"])
+
+    def test_different_power_between_variants_has_no_winner(self):
+        for label, delay, power in (("A", 500, True), ("A", 510, True), ("B", 700, False), ("B", 710, False)):
+            self.powered(label, delay, power)
+        report = self.history()
+        self.assertIsNone(report["preferred_variant"])
+        self.assertEqual(report["decision"], "review_conditions")
+        self.assertEqual(len(report["timeline"]), 4)
+
+    def test_power_transition_does_not_prove_a_regression(self):
+        base, after, restored = self.powered("A", 1200, True, switch=True)
+        report = self.command("trial-report", base, after, "--restored", restored)
+        self.assertIn("power_changed", report["criterion"]["issues"])
+        self.assertIn("slower_observed", report["criterion"]["issues"])
+        self.assertNotIn("regression", report["criterion"]["issues"])
+        self.assertEqual(report["optimization_review"], "benefit_not_established")
+
+    def test_memory_capacity_must_match_within_and_across_trials(self):
+        self.powered("A", 500, True)
+        self.powered("A", 510, True, capacity=2000000)
+        report = self.history()
+        self.assertIsNone(report["preferred_variant"])
+        self.assertIn("capacity_differs_between_trials", report["timeline"][1]["issues"])
+
+    def test_capacity_change_during_trial_prevents_any_speedup_recommendation(self):
+        base, after, restored = self.powered("A", 500, True)
+        row = trial.load_record(after)
+        row["resource_snapshot"]["total_kib"] *= 2
+        after.write_text(json.dumps(row), encoding="utf-8")
+        result = self.command("trial-report", base, after, "--restored", restored)
+        self.assertIn("memory_capacity_changed", result["criterion"]["issues"])
+        self.assertEqual(result["optimization_review"], "benefit_not_established")
+
     def test_histories_compare_two_changes_and_keep_every_cycle_in_time_order(self):
         for label, delay in (("slow", 740), ("fast", 500), ("fast", 508), ("slow", 762)):
             self.cycle(label, delay, control=True)
