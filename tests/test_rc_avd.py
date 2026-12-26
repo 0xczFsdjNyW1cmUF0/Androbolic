@@ -39,6 +39,40 @@ class ReleaseEmulatorTests(unittest.TestCase):
                 raise ValueError("observation")
         self.assertEqual(self.events, ["background-plan", "background", "rollback"])
 
+    def test_invalid_apply_reply_cannot_reach_measurements_or_skip_confirmed_fixture_recovery(self):
+        for background in (True, False):
+            for reply in ("wrong", "missing", "empty", "malformed"):
+                with self.subTest(background=background, reply=reply):
+                    events = []
+                    def broken(name, *args):
+                        events.append(name)
+                        detail = dict(package=rc.PACKAGE)
+                        if background:
+                            detail["operation"] = rc.OP
+                        if name == "cleanup-plan" and len(args) > 1:
+                            return dict(action="disable-user", previous_state="default", plan_id="approved")
+                        if name == "background-plan":
+                            return dict(detail, previous_state="allow", value="ignore", plan_id="approved")
+                        if name == "cleanup-plan":
+                            return dict(detail, active_receipt="recorded", outcome="verified")
+                        if name == "rollback":
+                            self.assertEqual(args[-1], "recorded")
+                            return dict(detail, status="restored", home_check="matches",
+                                        restored_state="allow" if background else "default")
+                        if reply == "malformed":
+                            return []
+                        response = dict(detail, status="changed" if background else "disabled")
+                        if reply == "wrong":
+                            response.update(status="partial", receipt="untrusted")
+                        elif reply == "empty":
+                            response.update(receipt="")
+                        return response
+                    operation = rc.restricted if background else rc.disabled
+                    with self.assertRaises(ValueError):
+                        with operation(broken, "selected", lambda: None):
+                            self.fail("no measurements after an incomplete reply")
+                    self.assertEqual(events[-2:], ["cleanup-plan", "rollback"])
+
     def test_unrelated_or_ambiguous_receipt_cannot_authorize_recovery(self):
         def interrupted(name, *args):
             if name == "background":
@@ -230,12 +264,86 @@ class ReleaseEmulatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rc.scan_memory(guest, "selected", unused=False)
 
+    def test_guided_fixture_preflight_rejects_unsolicited_actions_and_missing_evidence(self):
+        from pressure_trial import guided
+
+        base = dict(api_level=25, live_writes=False, speedup_measured=False, hardware_qualified=False,
+                    recovery=[], next_step="record_baseline", home_resolution="verified",
+                    requires_owner_approval=True, keep_functions=["home", "notifications"],
+                    recovery_check=dict(original_readable=True, journal_roundtrip=True, rollback_verified=False,
+                                        device_writes=False, home_resolved=True),
+                    steps=["record_baseline", "cleanup-plan", "owner_approval", "cleanup",
+                           "trial-report", "rollback", "rollback-check"],
+                    recommendation=dict(next_plan="cleanup-plan", package=rc.PACKAGE,
+                                        reasons=["sustained_cpu"], cpu_percent=[20, 25, 30], decision="confirm_unused_app",
+                                        risks=["app_unavailable", "delayed_notifications"],
+                                        expected_effect="stop_optional_work",
+                                        rollback="rollback", requires_baseline=True))
+        called = []
+        def verify(result):
+            def invoke(*args):
+                called.append(args)
+                return result
+            guest = SimpleNamespace(guard=lambda: None, host=SimpleNamespace(cli=invoke),
+                                    api=25, heartbeat=lambda: None, check_state=lambda disabled: None)
+            with redirect_stdout(io.StringIO()):
+                guided(guest, "selected", unused=True)
+        verify(base)
+        self.assertIn("--unused-package", called[0])
+        for key in base["recovery_check"]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(dict(base, recovery_check={**base["recovery_check"], key: not base["recovery_check"][key]}))
+        for update in (dict(steps=["cleanup"]), dict(recovery_check=None), dict(steps=["owner_approval"]),
+                       dict(live_writes=True), dict(hardware_qualified=True), dict(recovery=["cleanup-plan"]),
+                       dict(speedup_measured=True), dict(plan_id="unexpected"), dict(recommendation=None),
+                       dict(home_resolution="unverified"), dict(keep_functions=["home"])):
+            with self.assertRaises(ValueError):
+                verify({**base, **update})
+        for update in (dict(package="org.other.example"), dict(next_plan="background-plan"), dict(cpu_percent=[0, 0, 0]),
+                       dict(reasons=[]), dict(rollback="archive-receipt"), dict(plan_id="unexpected"),
+                       dict(expected_effect="speedup_guaranteed"), dict(risks=[]), dict(risks=["app_unavailable"]),
+                       dict(decision="review_only")):
+            with self.assertRaises(ValueError):
+                verify(dict(base, recommendation={**base["recommendation"], **update}))
+        self.assertEqual({cmd[0] for cmd in called}, {"guide"})
+
+    def test_candidate_checks_active_decision_and_three_anonymous_windows(self):
+        phases = {name: dict(seconds=5, elapsed_ms=5015, charge_used_uah=None, new_low_memory_reports=None,
+                             swap_in_pages=2, swap_out_pages=4, major_faults=9, disk_source=None,
+                             reads=None, writes=None, mean_read_ms=None, mean_write_ms=None,
+                             start_level=None, end_level=None, start_power=None, end_power=None,
+                             start_deci_c=None, end_deci_c=None, zram_change_kib=-19)
+                  for name in ("before", "after", "restored")}
+        result = dict(scope="device", phases=phases, energy_saving_measured=False, charge_delta_uah=None, issues=[])
+        active = dict(next_step="offer_rollback", live_writes=False, hardware_qualified=False, keep_receipt=True,
+                      supporting_cycles=0, active_state_verified=True,
+                      criterion={"issues": ["checks_incomplete", "missing_restored"]})
+        rc.validate_decision(active)
+        for key in active:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                rc.validate_decision({**active, key: None})
+        rc.validate_intervals(result)
+        for update in (dict(raw="private"), dict(issues=["private"]), dict(issues=None),
+                       dict(scope="package"), dict(energy_saving_measured=True), dict(charge_delta_uah=0),
+                       dict(phases={"before": phases["before"]})):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                rc.validate_intervals({**result, **update})
+        for update in (dict(serial="private"), dict(raw="private"), dict(major_faults=-1), dict(swap_out_pages=True),
+                       dict(disk_source="private"), dict(start_level="private"), dict(reads=10),
+                       dict(seconds=4), dict(watch_scope="private"), dict(disk_scope="private"),
+                       dict(charge_used_uah=1), dict(elapsed_ms=6200)):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                rc.validate_intervals(dict(result, phases={**phases, "after": {**phases["after"], **update}}))
+
     def test_full_rehearsal_keeps_rollback_independent_of_missing_memory_evidence(self):
         for evidence in ([True, True, True], [False, True, True], [True, False, True], [True, True, False]):
             with self.subTest(evidence=evidence):
                 self._rehearse(evidence)
 
-    def _rehearse(self, evidence):
+    def test_candidate_rehearsal_real_trial_commands_and_unchecked_owner_checks(self):
+        self._rehearse([True, True, True], candidate=True)
+
+    def _rehearse(self, evidence, candidate=False):
         from test_cleanup import Android, cli
         device = Android()
         device.api = "34"
@@ -250,6 +358,15 @@ class ReleaseEmulatorTests(unittest.TestCase):
         guest.scan = lambda *args: None
 
         def adb(*args, **kwargs):
+            if args[-6:] == ("pm", "list", "packages", "--user", "0", "-U"):
+                return f"package:{rc.PACKAGE} uid:{device.app_uid}"
+            if args[-4:] == ("dumpsys", "activity", "exit-info", rc.PACKAGE):
+                return ("ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)\n"
+                        "Last Timestamp of Persistence Into Persistent Storage: 2026-03-26 10:00:00.001")
+            if args[-2:] == ("dumpsys", "battery"):
+                return "Current Battery Service state:\n present: true\n level: 76\n scale: 100"
+            if args[-2:] == ("dumpsys", "thermalservice"):
+                return ""
             if args[-2:] == ("cat", "/proc/meminfo"):
                 return "MemTotal: 2534400 kB\nMemAvailable: %d kB" % (1400000 if device.state == 3 else 400000)
             return device.adb(*args, **kwargs)
@@ -257,7 +374,7 @@ class ReleaseEmulatorTests(unittest.TestCase):
         def phase(tasks, name, loaded):
             self.assertEqual(device.state == 3, not loaded)
             base = (1000 if loaded else 600) + len(device.writes)
-            return {"files": dict(cold_ms=list(range(base, base + 5)), cpu_percent=0,
+            return {"files": dict(cold_ms=list(range(base, base + 5)), screen_ms=[base // 2]*5, cpu_percent=0,
                                   available_mib=[390 if loaded else 1400] * 5)}
         guest.phase = phase
 
@@ -272,16 +389,36 @@ class ReleaseEmulatorTests(unittest.TestCase):
             guest.host = SimpleNamespace(cli=lambda *args: cli(adb, lab, *args), package_state=lambda: device.state)
             choice = guest.host.cli("discover", "--wait", "0")["devices"][0]["id"]
             outcome = nullcontext() if all(evidence) else self.assertRaisesRegex(ValueError, "memory evidence")
+            now = [0]
+            def wait(seconds):
+                now[0] += seconds
             with patch("test_cleanup.PACKAGE", rc.PACKAGE), patch.object(rc, "ready_tasks", return_value=["files"]), \
+                    patch("androbolic.observation._sleep", wait), patch("androbolic.observation._now", lambda: now[0]), \
+                    patch.object(rc, "ready_home"), patch.object(rc, "appops") as ops, \
+                    patch.object(guest, "switch_results") as switches, \
                     patch.object(rc, "stop_worker"), patch.object(rc, "calibrate", return_value=950), \
                     patch.object(rc, "scan_memory", side_effect=evidence), patch.object(rc, "restart", reboot), \
-                    patch.dict(rc.os.environ, RC_MEMORY_ONLY="yes"), outcome:
+                    patch.dict(rc.os.environ, RC_MEMORY_ONLY="yes", CANDIDATE_TRIAL="yes" if candidate else "no"), outcome:
                 rc.run(guest, choice, lab)
+            self.assertEqual(ops.call_count, int(candidate))
+            self.assertEqual(switches.call_count, int(candidate))
+            self.assertEqual(now[0], 30 if candidate else 0)
+            self.assertEqual(output.getvalue().count("RC_WINDOWS"), 2 if candidate else 0)
+            self.assertEqual(output.getvalue().count("PASS RC active decision"), 2 if candidate else 0)
         self.assertEqual(device.writes, ["disable-user", "default-state"] * 2)
         self.assertEqual(device.state, 0)
         self.assertIn("saved ANR: True focus count: 2", output.getvalue())
         self.assertNotIn("private.window", output.getvalue())
         self.assertIn("RC_SERIES", output.getvalue())
+        self.assertIn("RC_HISTORY", output.getvalue())
+        self.assertIn("RC_SCREEN", output.getvalue())
+        screens = [json.loads(line.split(" ", 2)[2]) for line in output.getvalue().splitlines()
+                   if line.startswith("RC_SCREEN ")]
+        self.assertEqual(len(screens), 2)
+        self.assertTrue(all("conditions_unconfirmed" in row["issues"] for row in screens))
+        self.assertIn("PASS RC guide prioritised recovery", output.getvalue())
+        self.assertIn('"min_gain_percent": 20', output.getvalue())
+        self.assertIn('"battery_percent": 76', output.getvalue())
         self.assertIn("different_boot", output.getvalue())
         self.assertNotIn("receipt", output.getvalue())
 

@@ -11,7 +11,7 @@ on:
         description: Disposable emulator to recheck
         type: choice
         default: all
-        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb, open-adb-linux, rc-34, rc-memory-34]
+        options: [all, api-10, api-21, api-36, settings-10, pressure, pressure-25, pressure-34, resources, resources-25, resources-34, open-adb, open-adb-linux, rc-34, rc-memory-34, rc-candidate]
 
 permissions:
   contents: read
@@ -66,7 +66,7 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(
-          (inputs.target == 'pressure' || inputs.target == 'resources' || inputs.target == 'open-adb') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
+          (inputs.target == 'pressure' || inputs.target == 'resources' || inputs.target == 'open-adb' || inputs.target == 'rc-candidate') && '[{"api":25,"mode":"pressure"},{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'pressure-25' || inputs.target == 'resources-25') && '[{"api":25,"mode":"pressure"}]' ||
           (inputs.target == 'pressure-34' || inputs.target == 'resources-34' || startsWith(inputs.target, 'rc-')) && '[{"api":34,"mode":"pressure"}]' ||
           (inputs.target == 'api-10' || inputs.target == 'settings-10') && '[{"api":10,"mode":"legacy"}]' ||
@@ -86,8 +86,9 @@ jobs:
         shell: bash
         env:
           OPEN_ADB_TRIAL: ${{ (inputs.target == 'open-adb' || startsWith(inputs.target, 'rc-')) && 'yes' || 'no' }}
-          RC_TRIAL: ${{ startsWith(inputs.target, 'rc-') && 'yes' || 'no' }}
-          RC_MEMORY_ONLY: ${{ inputs.target == 'rc-memory-34' && 'yes' || 'no' }}
+          RC_TRIAL: ${{ matrix.api == 34 && startsWith(inputs.target, 'rc-') && 'yes' || 'no' }}
+          RC_MEMORY_ONLY: ${{ matrix.api == 34 && (inputs.target == 'rc-memory-34' || inputs.target == 'rc-candidate') && 'yes' || 'no' }}
+          CANDIDATE_TRIAL: ${{ inputs.target == 'rc-candidate' && 'yes' || 'no' }}
           RESOURCE_TRIAL: ${{ (startsWith(inputs.target, 'resources') || inputs.target == 'open-adb') && 'yes' || 'no' }}
           CATALOG_TRIAL: ${{ inputs.target != 'settings-10' && contains(fromJSON('[10,21,36]'), matrix.api) && 'yes' || 'no' }}
           ANDROID_API: ${{ matrix.api }}
@@ -104,7 +105,7 @@ jobs:
           test_android_quarantine.NativeQuarantineFixtureTests
           test_quarantine_provision.ProvisionShellTests
       - name: Linux host regression suite
-        if: "!cancelled() && inputs.target == 'open-adb' && matrix.api == 25"
+        if: "!cancelled() && ((inputs.target == 'open-adb' && matrix.api == 25) || (inputs.target == 'rc-candidate' && matrix.api == 34))"
         run: python3 -B -m unittest discover -s tests
       - name: Other Linux architectures under QEMU user mode
         if: "!cancelled() && inputs.target == 'open-adb' && matrix.api == 34"
@@ -114,14 +115,14 @@ jobs:
           python3 -B - < .github/open-adb-arch.py
 
   open-host:
-    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'open-adb' || inputs.target == 'open-adb-linux')
+    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'open-adb' || inputs.target == 'open-adb-linux' || inputs.target == 'rc-candidate')
     name: Open ADB / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.target == 'open-adb-linux' && '["ubuntu-24.04"]' || '["macos-15","macos-15-intel"]') }}
+        os: ${{ fromJSON(inputs.target == 'open-adb-linux' && '["ubuntu-24.04"]' || inputs.target == 'rc-candidate' && '["macos-15"]' || '["macos-15","macos-15-intel"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: ${{ inputs.target == 'rc-candidate' && 12 || 5 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,11 +135,11 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: bash .github/open-adb.sh
       - name: Offline installer and launcher tests
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && inputs.target != 'rc-candidate'
         run: |
           for suite in open_adb adb_tools start; do
             python3 -B -m unittest discover -s tests -p "test_${suite}.py"
           done
-      - name: Linux host regression suite with populated cache
-        if: runner.os == 'Linux'
+      - name: Host regression suite with populated cache
+        if: "!cancelled() && (runner.os == 'Linux' || inputs.target == 'rc-candidate')"
         run: python3 -B -m unittest discover -s tests

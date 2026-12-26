@@ -6,18 +6,18 @@ from pathlib import Path
 import re
 import time
 
-from pressure_trial import PACKAGE, Trial, disabled, focus, verify_snapshots
+from pressure_trial import PACKAGE, Trial, disabled, focus, guided, validate_window, verify_snapshots
 
 OP = "RUN_ANY_IN_BACKGROUND"
 
 
 @contextmanager
-def restricted(cli, choice, guard):
+def restricted(cli, choice, guard, protections=("--keep-function", "home", "--keep-function", "notifications")):
     """Only restore a verified operation on this disposable package."""
-    options = (choice, PACKAGE, "--keep-function", "home", "--keep-function", "notifications")
+    options = (choice, PACKAGE, *protections)
 
     def expected(data):
-        return data.get("package") == PACKAGE and data.get("operation") == OP
+        return isinstance(data, dict) and data.get("package") == PACKAGE and data.get("operation") == OP
 
     def undo(receipt):
         guard()
@@ -33,15 +33,17 @@ def restricted(cli, choice, guard):
     guard()
     try:
         change = cli("background", *options, "--confirm", plan["plan_id"])
+        if (not expected(change) or change.get("status") != "changed"
+                or not isinstance(change.get("receipt"), str) or not change["receipt"].strip()):
+            raise ValueError("unverified background change, discard disposable guest")
     except (RuntimeError, ValueError, KeyboardInterrupt):
         guard()
         active = cli("cleanup-plan", choice)
-        if (expected(active) and active.get("outcome") == "verified" and "active_receipt" in active
+        if (expected(active) and active.get("outcome") == "verified"
+                and isinstance(active.get("active_receipt"), str) and active["active_receipt"].strip()
                 and "recovery_blocked" not in active):
             undo(active["active_receipt"])
         raise
-    if not expected(change) or change["status"] != "changed":
-        raise ValueError("unverified background change, discard disposable guest")
     try:
         yield
     finally:
@@ -80,7 +82,8 @@ def appops(guest, choice):
         row = guest.scan(choice, "background")
         if row["next_plan"] != "background-plan" or row["decision"] != "check_notifications_and_sync":
             raise ValueError("sustained CPU did not yield an eligible package-only plan")
-        with restricted(guest.host.cli, choice, guest.guard):
+        protections = guided(guest, choice, unused=False)
+        with restricted(guest.host.cli, choice, guest.guard, protections):
             check_appop(guest, "ignore")
             running = guest.pid(PACKAGE) == guest.worker
         check_appop(guest, "allow", restored=True)
@@ -317,17 +320,51 @@ def restart(guest):
     raise ValueError("no confirmed boot change on disposable guest")
 
 
+def validate_decision(result):
+    criterion = result.get("criterion")
+    if (result.get("next_step") != "offer_rollback" or result.get("live_writes") is not False
+            or result.get("hardware_qualified") is not False or result.get("keep_receipt") is not True
+            or result.get("supporting_cycles") != 0 or result.get("active_state_verified") is not True
+            or not isinstance(criterion, dict) or "checks_incomplete" not in criterion.get("issues", [])):
+        raise ValueError("the active decision overlooked unchecked functions or the recovery path")
+
+
+def validate_intervals(result):
+    allowed = {"interval_start_drift", "interval_power_mismatch", "storage_observation_changed",
+               "incomplete_exit_observations", "more_low_memory_reports", "higher_observed_charge_use",
+               "larger_observed_temperature_rise"}
+    if (not isinstance(result, dict)
+            or set(result) != {"phases", "issues", "scope", "charge_delta_uah", "energy_saving_measured"}
+            or not isinstance(result["issues"], list) or len(result["issues"]) > len(allowed)
+            or any(not isinstance(issue, str) or issue not in allowed for issue in result["issues"])):
+        raise ValueError("unexpected observation fields or issues")
+    phases = result["phases"]
+    if (result.get("scope") != "device" or result.get("energy_saving_measured") is not False
+            or result.get("charge_delta_uah", 0) is not None
+            or not isinstance(phases, dict) or set(phases) != {"before", "after", "restored"}):
+        raise ValueError("incomplete or overstated interval observations")
+    for row in phases.values():
+        validate_window(row)
+
+
 def cycle(guest, choice, task, lab, number):
+    candidate = os.environ.get("CANDIDATE_TRIAL") == "yes"
     cli = guest.host.cli
-    paths = [str(lab / f"rc-{number}-{phase}.json") for phase in ("before", "after", "restored")]
+    paths = [str(lab / f"rc-{number}-{phase}.trial.json") for phase in ("before", "after", "restored")]
 
     comparable_phases = {}
+    screens = []
 
     def record(phase, path, *flags):
         row = guest.phase([task], "disabled" if phase == "after" else phase, phase != "after")[task]
         comparable_phases[phase] = comparable(row, guest.total, loaded=phase != "after")
+        screens.extend(("--" + phase + "-ms", *map(str, row["screen_ms"])))
         if phase != "before" and comparable_phases["before"] and comparable_phases[phase]:
             flags += ("--same-conditions",)
+        if candidate:
+            flags += ("--watch-package", PACKAGE)
+            if phase == "before":
+                flags += ("--observe-seconds", "5")
         cli("trial-record", choice, phase, "app-start", path, "--check-function", "home=unchecked",
             *flags, "--samples-ms", *map(str, row["cold_ms"]))
 
@@ -342,17 +379,42 @@ def cycle(guest, choice, task, lab, number):
         # This separate rollback test is pre-authorised for our disposable fixture
         # only. A missing finding is never counted as a scanner recommendation.
         record("before", paths[0], "--scenario", "Cold start of " + task + " on a disposable emulator",
-               "--mode", "cold", "--resources", "--min-gain-ms", "100", "--timing-error-ms", "10",
+               "--mode", "cold", "--system", "--min-gain-ms", "100", "--min-gain-percent", "20",
+               "--timing-error-ms", "10",
                "--conditions", f"API 34, fixed AVD, same {task} task, memory-only worker {guest.mb} MiB in references")
         follow = ("--baseline", paths[0])
         with disabled(cli, choice, guest.guard, ("--trial", paths[0], "--keep-function", "home")):
+            pending = cli("guide", choice)
+            if (pending["next_step"] != "check_active_change" or pending["recovery"] != ["cleanup-plan"]
+                    or pending["recommendation"] is not None or pending["live_writes"] or "plan_id" in pending):
+                raise ValueError("guide failed to prioritise an active recovery")
+            print("PASS RC guide prioritised recovery")
             record("after", paths[1], *follow)
+            if candidate:
+                decision = cli("trial-decision", choice, paths[0], paths[1], "--history", str(lab))
+                validate_decision(decision)
+                print("PASS RC active decision", number, decision["next_step"])
         guest.check_state(False)
         require_headroom(guest)
         guest.start_worker(cpu=False)
         record("restored", paths[2], *follow)
         report = cli("trial-report", paths[0], paths[1], "--restored", paths[2])
         verify_snapshots(report["resource_snapshots"], guest.total, guest.source)
+        if (set(report["system"]["snapshots"]) != {"before", "after", "restored"}
+                or report["system"]["energy_saving_measured"] is not False):
+            raise ValueError("missing system readings or unverified energy claim")
+        if candidate:
+            validate_intervals(report["intervals"])
+            print("RC_WINDOWS", number, json.dumps(report["intervals"]))
+        verified = (all(comparable_phases.values()) and not report.get("environment_issues")
+                    and report["system"]["conditions_comparable"] is True)
+        confirm = ("--same-conditions",) if verified else ()
+        inside = cli("workload-check", "--device-type", "unknown", "--purpose", "everyday",
+                     "--min-gain-ms", "50", "--min-gain-percent", "20", "--timing-error-ms", "10",
+                     *screens, *confirm)
+        if inside["rollback_verified"] or inside["hardware_qualified"] or "checks_incomplete" not in inside["issues"]:
+            raise ValueError("in-app observation promoted to device verification")
+        print("RC_SCREEN", number, json.dumps(inside))
         if ("checks_incomplete" not in report["criterion"]["issues"]
                 or report["optimization_review"] == "benefit_observed_in_one_trial"):
             raise ValueError("unverified function treated as a measured benefit")
@@ -391,6 +453,13 @@ def run(guest, choice, lab):
             or any("checks_incomplete" not in row["issues"] for row in result["cycles"])):
         raise ValueError("unexpected series verdict or missing observations")
     print("RC_SERIES", json.dumps(result))
+    history = guest.host.cli("trial-history", str(lab))
+    if (history["preferred_variant"] is not None or history["live_writes"] or history["hardware_qualified"]
+            or history["threshold"].get("min_gain_percent") != 20 or len(history["variants"]) != 1
+            or [r["timing"] for r in history["timeline"]] != [r["timing"] for r in result["cycles"]]
+            or any("checks_incomplete" not in row["issues"] for row in history["timeline"])):
+        raise ValueError("history changed the evidence or inferred missing checks")
+    print("RC_HISTORY", history["decision"], json.dumps(history["variants"]))
     choice = restart(guest)
     recheck(guest.host.cli, choice, second, "different_boot")
     check_receipt(guest.host.cli, choice, second[-1])
@@ -398,5 +467,11 @@ def run(guest, choice, lab):
         raise ValueError("unexpected pending receipt after restart")
     if not memory_only:
         check_appop(guest, "allow", restored=True)
+    elif os.environ.get("CANDIDATE_TRIAL") == "yes":
+        ready_home(guest)
+        appops(guest, choice)
+        if "active_receipt" in guest.host.cli("cleanup-plan", choice):
+            raise ValueError("pending operation after AppOps recovery")
+        guest.switch_results(comparable)
     if not (first_ok and second_ok):
         raise ValueError("incomplete memory evidence for the fixture in one or more scans")

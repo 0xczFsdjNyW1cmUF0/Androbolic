@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import math
+import os
 import re
 from statistics import median
 import time
@@ -25,6 +26,68 @@ def evaluate(series):
         returned.append(min(before) <= median(restored) <= max(before))
     return dict(gain_percent=gain, separated=separated, returned=returned,
                 repeatable=all(separated + returned))
+
+
+def timing_targets(series):
+    """Report timing alone. Do not infer use under pressure or working owner functions."""
+    result = evaluate(series)
+    gains = []
+    for before, after, restored in series:
+        fastest = min(min(before), min(restored)) - 10
+        lower = fastest - max(after) - 10
+        gains.append((fastest, lower))
+    result["timing_error_ms"] = 10
+    result["conservative_gain_ms"] = [lower for _, lower in gains]
+    for target in (15, 20):
+        result[f"target_{target}_percent"] = result["repeatable"] and all(
+            fast > 0 and 100 * lower >= target * fast for fast, lower in gains)
+    return result
+
+
+def switch_wait(output, package, component):
+    """am start -W wall time in the guest. The caller also checks foreground, task and PID."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    states = [line for line in lines if line.startswith("LaunchState:")]
+    activities = [line for line in lines if line.startswith("Activity:")]
+    waits = [line for line in lines if line.startswith("WaitTime:")]
+    warning = "Warning: Activity not started, its current task has been brought to the front"
+    if (not lines or lines[-1] != "Complete" or lines.count("Complete") != 1
+            or [line for line in lines if line.startswith("Status:")] != ["Status: ok"]
+            or any("Error:" in line or "Warning:" in line and line.rstrip(".") != warning for line in lines)
+            or states not in ([], ["LaunchState: HOT"], ["LaunchState: UNKNOWN (0)"])
+            or len(activities) > 1 or len(waits) != 1):
+        raise ValueError("unverified task switch result")
+    if activities:
+        value = re.fullmatch("Activity: " + re.escape(package) + r"/([\w.$]+)", activities[0])
+        if not value or canonical(package, value[1]) != canonical(package, component):
+            raise ValueError("task switch component changed")
+    elapsed = re.fullmatch(r"WaitTime: ([1-9][0-9]{0,5})", waits[0])
+    if not elapsed or int(elapsed[1]) > 600000:
+        raise ValueError("invalid wait time")
+    return int(elapsed[1])
+
+
+def validate_window(row):
+    # Only public, bounded aggregates may reach the job log.
+    limit = 2 ** 64 - 1
+    bounds = {k: (0, limit) for k in ("reads", "writes", "swap_in_pages", "swap_out_pages", "major_faults")}
+    bounds.update(zram_change_kib=(-limit, limit), new_low_memory_reports=(0, 1024),
+                  start_level=(0, 100), end_level=(0, 100), start_deci_c=(-500, 1000), end_deci_c=(-500, 1000))
+    fields = {"seconds", "elapsed_ms", "charge_used_uah", "start_power", "end_power",
+              "disk_source", "mean_read_ms", "mean_write_ms", *bounds}
+    if (not isinstance(row, dict) or set(row) != fields
+            or type(row["seconds"]) is not int or row["seconds"] != 5 or type(row["elapsed_ms"]) is not int
+            or not 4980 <= row["elapsed_ms"] <= 6000 or row["charge_used_uah"] is not None
+            or row["disk_source"] not in (None, "data_device", "single_block_device")
+            or any(row[k] is not None and type(row[k]) is not bool for k in ("start_power", "end_power"))
+            or any(row[k] is not None and (type(row[k]) is not int or not low <= row[k] <= high)
+                   for k, (low, high) in bounds.items())):
+        raise ValueError("unexpected short observation or identifying field")
+    for op in ("read", "write"):
+        count, mean = row[op+"s"], row["mean_"+op+"_ms"]
+        if ((count is None) != (row["disk_source"] is None) or bool(count) != (mean is not None)
+                or mean is not None and (type(mean) not in (float, int) or not 0 <= mean <= limit)):
+            raise ValueError("invalid short I/O observation")
 
 
 def measurement(output, package, inside=False):
@@ -97,6 +160,40 @@ def verify_suggestion(result, *, unused=True):
     return row
 
 
+def guided(guest, choice, *, unused):
+    """Verify guide on this exact controlled competitor, before requesting a separate lab plan."""
+    guest.guard()
+    options = ("--keep-function", "home", "--keep-function", "notifications")
+    extra = ("--unused-package", PACKAGE) if unused else ()
+    result = guest.host.cli("guide", choice, "--symptom", "app", *options, *extra)
+    guest.check_state(False)
+    guest.heartbeat()
+    row = result.get("recommendation")
+    probe = result.get("recovery_check")
+    risks = ["app_unavailable", "delayed_notifications"] if unused else ["delayed_notifications", "delayed_sync"]
+    steps = ["record_baseline", "cleanup-plan" if unused else "background-plan", "owner_approval",
+             "cleanup" if unused else "background", "trial-report", "rollback", "rollback-check"]
+    if (not isinstance(probe, dict) or probe.get("original_readable") is not True
+            or probe.get("home_resolved") is not True or probe.get("journal_roundtrip") is not True
+            or probe.get("device_writes") is not False or probe.get("rollback_verified") is not False
+            or not isinstance(row, dict) or row.get("risks") != risks or result.get("steps") != steps
+            or row.get("expected_effect") != ("stop_optional_work" if unused else "reduce_background_cpu")):
+        raise ValueError("incomplete recovery rehearsal, risk or approval information")
+    if (result.get("live_writes") is not False or result.get("speedup_measured") is not False
+            or result.get("hardware_qualified") is not False or result.get("requires_owner_approval") is not True
+            or result.get("recovery") != [] or result.get("home_resolution") != "verified"
+            or result.get("api_level") != guest.api or result.get("next_step") != "record_baseline"
+            or not {"home", "notifications"} <= set(result.get("keep_functions", []))
+            or "plan_id" in result or not isinstance(row, dict) or "plan_id" in row
+            or row.get("rollback") != "rollback" or row.get("requires_baseline") is not True
+            or row.get("decision") != ("confirm_unused_app" if unused else "check_notifications_and_sync")
+            or row.get("next_plan") != ("cleanup-plan" if unused else "background-plan")):
+        raise ValueError("unexpected guided action or missing evidence on the disposable guest")
+    verify_suggestion({"findings": [row], "live_writes": result["live_writes"]}, unused=unused)
+    print("PASS RC guided CPU attribution", guest.api, row["next_plan"], row["cpu_percent"])
+    return tuple(value for name in result["keep_functions"] for value in ("--keep-function", name))
+
+
 @contextmanager
 def disabled(cli, choice, guard, options=()):
     guard()
@@ -112,18 +209,20 @@ def disabled(cli, choice, guard, options=()):
 
     try:
         receipt = cli("cleanup", choice, PACKAGE, *options, "--confirm", plan["plan_id"])
+        if (not isinstance(receipt, dict) or receipt.get("status") != "disabled"
+                or not isinstance(receipt.get("receipt"), str) or not receipt["receipt"].strip()):
+            raise ValueError("disable not verified")
     except (RuntimeError, ValueError, KeyboardInterrupt):
         guard()
         active = cli("cleanup-plan", choice)
-        if "active_receipt" in active:
-            if (active.get("outcome") != "verified" or active.get("package") != PACKAGE
+        if isinstance(active, dict) and "active_receipt" in active:
+            if (not isinstance(active["active_receipt"], str) or not active["active_receipt"].strip()
+                    or active.get("outcome") != "verified" or active.get("package") != PACKAGE
                     or "operation" in active or "recovery_blocked" in active):
                 raise RuntimeError("unverified cleanup outcome, discard disposable guest")
             restore(active["active_receipt"])
         raise
     try:
-        if receipt["status"] != "disabled":
-            raise ValueError("disable not verified")
         yield
     finally:
         restore(receipt["receipt"])
@@ -163,17 +262,18 @@ def canonical(package, name):
     return name
 
 
-def resumed(text, package, component):
+def resumed(text, package, component, *, identity=False):
     if "Permission Denial" in text or "DUMP TIMEOUT" in text:
         raise ValueError("unavailable resumed activity")
     for label in (r"topResumedActivity=", r"mResumedActivity[:=] *", r"mFocusedActivity[:=] *"):
-        rows = re.findall(r"^\s*" + label + r"([^\r\n]+)", text, re.M)
+        rows = re.findall(r"^[ \t]*" + label + r"([^\r\n]*)", text, re.M)
         if rows:
             break
-    record = re.fullmatch(r"ActivityRecord\{[0-9a-f]+ u0 " + re.escape(package) + r"/([\w.$]+) t\d+\}",
+    record = re.fullmatch(r"ActivityRecord\{([0-9a-f]+) u0 " + re.escape(package) + r"/([\w.$]+) t([0-9]+)\}",
                           rows[0].rstrip()) if len(rows) == 1 else None
-    if not record or canonical(package, record[1]) != canonical(package, component):
+    if not record or canonical(package, record[2]) != canonical(package, component):
         raise ValueError("resumed activity differs from launch")
+    return (record[1], record[3]) if identity else record[3]
 
 
 def focus(text, package, component):
@@ -225,6 +325,7 @@ class Trial:
         self.tasks = tasks_for(self.read("pm", "list", "packages"), api)
         print("Memory source:", self.source, "tasks:", list(self.tasks))
         self.screens = {}
+        self.switches = []
         self.token = self.worker = None
 
     def read(self, *args):
@@ -351,6 +452,99 @@ class Trial:
         verify_screens(ids, pair, self.screens.setdefault(task, pair))
         return times
 
+    def _switch(self, task, seed):
+        package, initial, _ = self.tasks[task]
+        if task == "settings":
+            initial = ("-n", "com.android.settings/.Settings")
+        component = initial[-1].split("/")[1]
+        args = ("-S",) if seed else ("--activity-reorder-to-front",)
+        self.guard()
+        previous = self.pid(package) if seed else None
+        output = self.read("am", "start", "-W", "--user", "0", *args, *initial)
+        if seed:
+            _, launched = measurement(output, package)
+            if canonical(package, launched) != canonical(package, component):
+                raise ValueError("unexpected task seed")
+            duration = None
+        else:
+            duration = switch_wait(output, package, component)
+        time.sleep(.45)
+        for attempt in range(5):
+            try:
+                activities = self.read("dumpsys", "activity", "activities")
+                token, number = resumed(activities, package, component, identity=True)
+                windows = (self.read("dumpsys", "window", "displays") if self.api == 34
+                           else self.read("dumpsys", "window"))
+                if (self.api != 25 or re.search(r"^[ \t]*mCurrentFocus\b", windows, re.M)
+                        or "DUMP TIMEOUT" in windows or "Permission Denial" in windows
+                        or "ANR time:" in windows):
+                    focus(windows, package, component)
+                break
+            except ValueError:
+                if attempt == 4:
+                    raise
+                time.sleep(.3)
+        pid = self.pid(package)
+        if not pid or pid == previous:
+            raise ValueError("task process unavailable or seed retained the old process")
+        return (pid, token, number), duration
+
+    def switch_phase(self, name, loaded):
+        """Prime two separate tasks, exclude one return each, then keep all five pairs."""
+        self.check_state(name == "disabled")
+        tasks = ("settings", "files")
+        rows = {task: dict(switch_ms=[], available_mib=[], cpu_percent=0) for task in tasks}
+        try:
+            if not all(task in self.tasks for task in tasks):
+                raise ValueError("two ordinary tasks required")
+            expected = {task: self._switch(task, True)[0] for task in tasks}
+            if any(len({identity[i] for identity in expected.values()}) != 2 for i in range(3)):
+                raise ValueError("two independent existing tasks required")
+            start = self.heartbeat() if loaded else None
+            for pair in range(6):
+                for task in tasks:
+                    available = self.available()
+                    identity, elapsed = self._switch(task, False)
+                    if expected[task] != identity:
+                        raise ValueError("process, activity or task changed")
+                    if pair:
+                        rows[task]["available_mib"].append(available)
+                        rows[task]["switch_ms"].append(elapsed)
+            if loaded:
+                cpu = cpu_percent(start, self.heartbeat())
+                for row in rows.values():
+                    row["cpu_percent"] = cpu
+            elif self.pid(PACKAGE):
+                raise ValueError("competitor active during task switches")
+        except (ValueError, RuntimeError) as error:
+            # Never rerun a measured pair or log device output. Finish the independent
+            # rollback checks, then fail the candidate if a phase was unconfirmed.
+            print("RC_SWITCH_INCOMPLETE", self.api, name, type(error).__name__,
+                  "completed", [len(row["switch_ms"]) for row in rows.values()])
+            rows = None
+        self.switches.append((name, rows))
+        self.check_state(name == "disabled")
+        if loaded:
+            self.heartbeat()
+        print("RC_SWITCH_PHASE", self.api, name, json.dumps(rows))
+
+    def switch_results(self, comparable=None):
+        if ([name for name, _ in self.switches] != ["before", "disabled", "restored"] * 2
+                or any(row is None for _, row in self.switches)):
+            raise ValueError("incomplete task switching coverage")
+        for task in ("settings", "files"):
+            rows = [phase[task] for _, phase in self.switches]
+            cycles = [rows[:3], rows[3:]]
+            if comparable:
+                pressure = all(comparable(row, self.total, loaded=i != 1)
+                               for cycle in cycles for i, row in enumerate(cycle))
+            else:
+                pressure = pressure_verified(cycles, self.total)
+            metrics = timing_targets([[r["switch_ms"] for r in cycle] for cycle in cycles])
+            print("RC_SWITCH_RESULT", self.api, task, json.dumps(dict(
+                wait_time=metrics, pressure_verified=pressure, input_readiness_verified=False,
+                hardware_qualified=False, owner_checks="unchecked")))
+
     def phase(self, tasks, name, loaded):
         self.check_state(name == "disabled")
         if not loaded and self.pid(PACKAGE):
@@ -373,6 +567,8 @@ class Trial:
             self.check_state(name == "disabled")
             rows[task] = row
             print("PRESSURE_SAMPLE", task, name, json.dumps(row))
+        if name != "idle" and os.environ.get("CANDIDATE_TRIAL") == "yes":
+            self.switch_phase(name, loaded)
         return rows
 
     def cycle(self, choice, tasks):
@@ -381,8 +577,11 @@ class Trial:
             raise ValueError("unexpected competitor")
         try:
             self.start_worker()
+            options = ()
+            if os.environ.get("CANDIDATE_TRIAL") == "yes" and self.api == 25:
+                options = guided(self, choice, unused=True)
             before = self.phase(tasks, "before", True)
-            with disabled(self.host.cli, choice, self.guard):
+            with disabled(self.host.cli, choice, self.guard, options):
                 after = self.phase(tasks, "disabled", False)
             self.check_state(False)
             # Re-enabling a package does not resume its process. Replay the same workload.
@@ -418,6 +617,14 @@ class Trial:
             raise ValueError("invalid initial package state")
         self.check_state(False)
         tasks = self.preflight()
+        if os.environ.get("CANDIDATE_TRIAL") == "yes":
+            self.guard()
+            result = self.host.cli("observe", choice, "--seconds", "5")
+            if (result["scope"] != "device" or result["api_level"] != self.api or result["live_writes"] is not False
+                    or result["energy_saving_measured"] is not False):
+                raise ValueError("unverified guest observation")
+            validate_window(result["interval"])
+            print("RC_WINDOW", self.api, json.dumps(result["interval"]))
         idle = self.phase(tasks, "idle", False)
         self.guard()
         self.check_resources(choice, lab, idle)
@@ -431,7 +638,7 @@ class Trial:
         for task in tasks:
             rows = [[phase[task] for phase in cycle] for cycle in cycles]
             pressure = pressure_verified(rows, self.total)
-            metrics = {key: evaluate([[row[key] for row in cycle] for cycle in rows])
+            metrics = {key: timing_targets([[row[key] for row in cycle] for cycle in rows])
                        for key in ("cold_ms", "screen_ms")}
             print("PRESSURE_RESULT", json.dumps(dict(api=self.api, task=task, total_mib=self.total,
                   allocated_mib=self.mb, memory_source=self.source, idle=idle[task], cycles=rows,
@@ -440,6 +647,8 @@ class Trial:
                   all(m["repeatable"] for m in metrics.values()))))
         if len(tasks) != 2:
             raise ValueError("ordinary app coverage incomplete")
+        if os.environ.get("CANDIDATE_TRIAL") == "yes":
+            self.switch_results()
 
     def scan_result(self, choice, label, *flags):
         self.guard()
