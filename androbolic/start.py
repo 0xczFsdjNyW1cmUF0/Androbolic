@@ -603,6 +603,21 @@ def main():
                          help="confirm the owner checked the current app state and accepts closing this recovery record")
     for action in (plan, clean, rollback, archive, verify):
         action.add_argument("--user", default="0", help="explicit foreground Android user for app cleanup")
+    observe_returns = commands.add_parser("retention-record", help="observe 20 unforced returns to one app")
+    observe_returns.add_argument("choice", help="the ID returned by discover")
+    observe_returns.add_argument("phase", choices=("before", "after", "restored"))
+    observe_returns.add_argument("output", type=Path, help="new private measurement file")
+    observe_returns.add_argument("--target", required=True, help="main-process app to watch")
+    observe_returns.add_argument("--partner", required=True, help="second app for every switch")
+    observe_returns.add_argument("--keep-package", action="append", default=[], help="another required app")
+    observe_returns.add_argument("--conditions", help="repeatable workload description for the baseline")
+    observe_returns.add_argument("--baseline", type=Path, help="original retention baseline for later phases")
+    observe_returns.add_argument("--same-conditions", action="store_true", help="confirm the same workload")
+    observe_returns.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
+                                 help="works, fails or unchecked for each required function")
+    retained = commands.add_parser("retention-report", help="compare unforced returns after complete rollbacks")
+    retained.add_argument("--cycle", type=Path, action="append", nargs=3, required=True,
+                          metavar=("BEFORE", "AFTER", "RESTORED"), help="repeat for each consecutive cycle")
     record = commands.add_parser("trial-record", help="save timings for one task on the selected Android")
     record.add_argument("choice", help="the ID returned by discover")
     record.add_argument("phase", choices=trial.PHASES)
@@ -635,15 +650,21 @@ def main():
     record.add_argument("--timing-error-ms", type=int, help="uncertainty per reading, set with --min-gain-ms")
     record.add_argument("--conditions", help="private baseline conditions for the timed comparison")
     record.add_argument("--same-conditions", action="store_true", help="confirm matching conditions in this phase")
-    manual = commands.add_parser("workload-check", help="review an owner-timed manual workload change offline")
+    manual = commands.add_parser("workload-check", help="review owner timings or visible reloads offline")
     manual.add_argument("--purpose", required=True, choices=reuse.WORKLOADS)
     manual.add_argument("--device-type", required=True, choices=reuse.DEVICE_CHECKS)
     for phase in ("before", "after", "restored"):
-        manual.add_argument("--" + phase + "-ms", type=int, nargs="+", required=True)
-    manual.add_argument("--min-gain-ms", type=int, required=True)
-    manual.add_argument("--timing-error-ms", type=int, required=True)
+        manual.add_argument("--" + phase + "-ms", type=int, nargs="+")
+    manual.add_argument("--min-gain-ms", type=int)
+    manual.add_argument("--timing-error-ms", type=int)
+    manual.add_argument("--reload-counts", type=int, nargs=3, action="append", metavar=("BEFORE", "AFTER", "RESTORED"),
+                        help="visible reloads in 20 returns per phase, instead of timing readings")
+    manual.add_argument("--repeat-reload-counts", type=int, nargs=3, action="append",
+                        metavar=("BEFORE", "AFTER", "RESTORED"),
+                        help="additional observations from a second full cycle of the same manual comparison")
     manual.add_argument("--min-gain-percent", type=int)
-    manual.add_argument("--same-conditions", action="store_true")
+    manual.add_argument("--same-conditions", action="store_true",
+                        help="confirm matching conditions throughout all phases and any repeat")
     manual.add_argument("--keep-function", action="append", default=[], choices=cleanup.OWNER_FUNCTIONS)
     manual.add_argument("--check-function", action="append", default=[], metavar="FUNCTION=RESULT",
                         help="report works only if verified throughout the entire manual comparison")
@@ -674,7 +695,7 @@ def main():
                         help="include the recorded model, Android API and build in the report")
     for review in (report, series, history, recheck, verify):
         reuse.arguments(review)
-    for action in (guide, report, series, history, manual, decision):
+    for action in (guide, report, series, history, manual, decision, retained):
         action.add_argument("--format", choices=("json", "ru", "en"), default="json",
                             help="JSON or a short local summary in Russian or English")
     commands.add_parser("demo", help="show a synthetic cleanup, functional failure and rollback without ADB")
@@ -717,6 +738,11 @@ def main():
 
             _show(workload.compare(args), args)
             return
+        if args.command == "retention-report":
+            from . import retention_report
+
+            _show(retention_report.report(args.cycle), args)
+            return
         if args.command == "trial-history":
             from . import trial_history
 
@@ -748,6 +774,11 @@ def main():
             from . import guide as workflow
 
             result = workflow.run(adb, connect_choice(adb, choice, ready_only=True), directory, args)
+        elif args.command == "retention-record":
+            from . import retention
+
+            device = cleanup.Device(adb, connect_choice(adb, choice, ready_only=True))
+            result = retention.capture(device, directory, args)
         elif args.command == "trial-decision":
             from . import decisions
 
@@ -868,8 +899,10 @@ def main():
                 raise CheckupError("Measurement trials require foreground user 0.")
             trial_id = None
             if trial_path:
+                app_action = args.command in ("cleanup-plan", "cleanup", "background-plan", "background")
                 initial = trial.baseline_for(device, trial_path, starting_in=directory,
-                                             keep_packages=getattr(args, "keep_package", ()))
+                                             keep_packages=getattr(args, "keep_package", ()),
+                                             retention_checks=args.keep_function if app_action else None)
                 trial_id = cleanup.digest(initial)
             if args.command == "resource-scan":
                 from . import resource_scan

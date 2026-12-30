@@ -117,7 +117,7 @@ def _exit_time(value):
             return None
 
 
-def _exit_event(lines, package, uid, android_11):
+def _exit_event(lines, package, uid, android_11, *, main_only=False):
     """Recognise the multiline Android 11–12 and compact Android 13+ record layouts."""
     if len(lines) < 2:
         return None
@@ -156,10 +156,13 @@ def _exit_event(lines, package, uid, android_11):
     when = _exit_time(stamp[1])
     if when is None:
         return None
+    # Keep secondary events in the rolling history without using them to explain a main-process exit.
+    if main_only and not cause.startswith("process=" + package + " "):
+        code = None
     return (when, stamp[2]), code
 
 
-def _exits(text, package, uid):
+def _exits(text, package, uid, *, main_only=False):
     """Keep local identities for every reason so a reset cannot look like zero memory exits."""
     lines = [row.strip() for row in text.splitlines() if row.strip()]
     prefix = "Last Timestamp of Persistence Into Persistent Storage: "
@@ -181,19 +184,19 @@ def _exits(text, package, uid):
     for index, (i, end) in enumerate(zip(indices, indices[1:] + [len(lines)])):
         if lines[i] != f"ApplicationExitInfo #{index}:":
             return None
-        event = _exit_event(lines[i+1:end], package, uid, android_11)
+        event = _exit_event(lines[i+1:end], package, uid, android_11, main_only=main_only)
         if not event or event[0] in events:
             return None
         events[event[0]] = event[1]
     return events
 
 
-def app_exit_snapshot(device, package, uid):
+def app_exit_snapshot(device, package, uid, *, main_only=False):
     """Read the Android exit history only for an already verified unshared app UID."""
     if not 30 <= device.api <= 36:
         return None
     data = performance._read(device.shell, "dumpsys", "activity", "exit-info", package)
-    return _exits(data, package, str(uid))
+    return _exits(data, package, str(uid), main_only=main_only)
 
 
 def new_memory_reports(before, after):

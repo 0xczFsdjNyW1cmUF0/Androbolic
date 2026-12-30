@@ -93,6 +93,109 @@ class WorkloadTests(unittest.TestCase):
         self.assertEqual(self.compare(*extra, after=970)["verdict"], "inconclusive")
         self.assertIn("media", self.compare(*extra, "--keep-function", "media")["functional_checks"])
 
+    def reloads(self, *extra, counts=(10, 7, 12), home="works", confirm=True):
+        return offline(start, "workload-check", "--device-type", "reader", "--purpose", "reading",
+                       "--reload-counts", *counts, "--check-function", f"home={home}",
+                       *(["--same-conditions"] if confirm else []), *extra)
+
+    def test_one_manual_reload_trial_needs_both_references_and_keeps_cause_unknown(self):
+        from androbolic import readable
+        keys = ("--check-function", "remote-buttons=works")
+        result = self.reloads(*keys)
+        self.assertEqual(result["verdict"], "repeat_manual_comparison")
+        self.assertEqual(result["returns_per_phase"], 20)
+        self.assertEqual(result["visible_reloads"], {"before": 10, "after": 7, "restored": 12})
+        self.assertEqual(result["reduction_percent"], 30)
+        self.assertEqual(result["collection"], "owner_entered")
+        self.assertFalse(result["rollback_verified"] or result["hardware_qualified"] or result["live_writes"])
+        self.assertFalse(result["speedup_measured"] or result["memory_cause_verified"])
+        for lang in ("ru", "en"):
+            text = readable.render(result, lang)
+            self.assertIn("10 → 7 → 12", text)
+            self.assertIn("20", text)
+            self.assertIn("30", text)
+            self.assertNotIn("retention-report", text)
+        self.assertIn("checks_incomplete", self.reloads()["issues"])
+        self.assertIn("conditions_unconfirmed", self.reloads(*keys, confirm=False)["issues"])
+        self.assertIn("insufficient_reduction", self.reloads(*keys, counts=(12, 8, 10))["issues"])
+        for counts in ((0, 0, 4), (7, 0, 0)):
+            blocked = self.reloads(*keys, counts=counts)
+            self.assertIsNone(blocked["reduction_percent"])
+            self.assertEqual(blocked["verdict"], "inconclusive")
+        self.assertEqual(self.reloads(*keys, counts=(4, 17, 8))["verdict"], "avoid_regression")
+        self.assertEqual(self.reloads(*keys, home="fails")["verdict"], "investigate_failed_functions")
+
+    def test_manual_reload_repeat_keeps_two_independent_reference_pairs(self):
+        from androbolic import readable
+        opts = ("--check-function", "remote-buttons=works")
+        repeat = ("--repeat-reload-counts", 13, 3, 5)
+        result = self.reloads(*opts, *repeat)
+        self.assertEqual(result["verdict"], "repeated_manual_reduction")
+        self.assertNotIn("reduction_percent", result)
+        self.assertNotIn("visible_reloads", result)
+        self.assertEqual([row["reduction_percent"] for row in result["visible_reload_cycles"]], [30, 40])
+        self.assertEqual(result["visible_reload_cycles"][1]["visible_reloads"],
+                         {"before": 13, "after": 3, "restored": 5})
+        self.assertEqual(result["issues"], [])
+        for key in ("memory_cause_verified", "speedup_measured", "hardware_qualified",
+                    "rollback_verified", "live_writes"):
+            self.assertFalse(result[key])
+        for lang, label in (("ru", "Цикл"), ("en", "Cycle")):
+            text = readable.render(result, lang)
+            for value in (label + " 1", label + " 2", "10 → 7 → 12", "13 → 3 → 5", "30%", "40%"):
+                self.assertIn(value, text)
+            self.assertNotIn("--repeat-reload-counts", text)
+            self.assertIn("--repeat-reload-counts", readable.render(self.reloads(*opts), lang))
+
+    def test_no_cycle_can_compensate_for_a_missing_reference_or_failed_check(self):
+        opts = ("--check-function", "remote-buttons=works")
+        repeat = "--repeat-reload-counts"
+        good = (20, 0, 20)
+        for missing, issue in (((0, 0, 7), "missing_reference_reloads"), ((4, 0, 0), "missing_reference_reloads"),
+                               ((3, 3, 15), "insufficient_reduction"), ((19, 8, 11), "insufficient_reduction")):
+            for index, (first, second) in enumerate(((missing, good), (good, missing))):
+                result = self.reloads(*opts, repeat, *second, counts=first)
+                self.assertEqual(result["verdict"], "inconclusive")
+                self.assertEqual(result["issues"], [issue])
+                self.assertEqual(result["visible_reload_cycles"][index]["issues"], [issue])
+                self.assertEqual(result["visible_reload_cycles"][1 - index]["issues"], [])
+        self.assertEqual(self.reloads(repeat, *good)["verdict"], "inconclusive")
+        self.assertEqual(self.reloads(*opts, repeat, *good, confirm=False)["verdict"], "inconclusive")
+        self.assertEqual(self.reloads(*opts, repeat, 3, 8, 5)["verdict"], "avoid_regression")
+        self.assertEqual(self.reloads(*opts, repeat, 3, 8, 5, home="fails")["verdict"], "investigate_failed_functions")
+
+    def test_visible_zero_does_not_claim_the_process_never_restarted(self):
+        from androbolic import readable
+        opts = ("--check-function", "remote-buttons=works")
+        for report in (self.reloads(*opts, counts=(0, 0, 7)),
+                       self.reloads(*opts, "--repeat-reload-counts", 0, 0, 7)):
+            rendered = readable.render(report, "ru")
+            self.assertIn("не замечено перезагрузок экрана", rendered)
+            self.assertNotIn("приложение не перезагружалось", rendered)
+            self.assertIn("no visible reloads", readable.render(report, "en"))
+
+    def test_repeat_requires_one_original_triple_and_no_timing_options(self):
+        repeat = ("--repeat-reload-counts", 10, 5, 10)
+        for extra in (("--repeat-reload-counts", -1, 0, 2), ("--repeat-reload-counts", 9, 0, 21),
+                      (*repeat, *repeat), (*repeat, "--before-ms", 25), (*repeat, "--timing-error-ms", 0)):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.reloads(*extra)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            self.compare(*repeat)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            offline(start, "workload-check", "--device-type", "reader", "--purpose", "reading", *repeat)
+
+    def test_manual_counts_do_not_accept_invalid_or_mixed_inputs(self):
+        for counts in ((-1, 0, 20), (12, 21, 20), (10, 0, 25)):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.reloads(counts=counts)
+        for option in (("--min-gain-ms", 1), ("--before-ms", 10, 10, 10, 10, 10), ("--min-gain-percent", 5),
+                       ("--timing-error-ms", 1), ("--reload-counts", 1, 2, 3)):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.reloads(*option)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            offline(start, "workload-check", "--device-type", "reader", "--purpose", "reading")
+
     def test_invalid_manual_results_and_duplicate_checks_are_rejected(self):
         for args in [("--check-function", "home=fails"), ("--check-function", "private=works"),
                      ("--min-gain-percent", 100), ("--before-ms", 25, 30)]:

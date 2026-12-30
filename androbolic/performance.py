@@ -177,12 +177,17 @@ def _online_cpus(output):
     return count
 
 
-def _memory(output):
+def _memory_fields(output, *fields):
     values = {}
-    for field in ("MemTotal", "MemAvailable"):
+    for field in fields:
         rows = [s for s in output.splitlines() if s.startswith(field + ":")]
         match = re.fullmatch(field + r":[ \t]+([0-9]{1,20})[ \t]+kB", rows[0]) if len(rows) == 1 else None
         values[field] = int(match[1]) if match else None
+    return values
+
+
+def _memory(output):
+    values = _memory_fields(output, "MemTotal", "MemAvailable")
     total = values["MemTotal"] or None
     available = values["MemAvailable"]
     if not total or (available is not None and available > total):
@@ -204,10 +209,32 @@ def _legacy_headroom(text, total):
     return size if 0 < size <= total else None
 
 
-def resource_snapshot(shell, *, legacy_estimate=False):
+def legacy_memory(output):
+    """Keep actual MemAvailable and the older file-page estimate separate."""
+    unknown = {"total_kib": None, "available_kib": None}
+    if not isinstance(output, str) or len(output) > MAX_READING_LENGTH or "\0" in output:
+        return unknown
+    text = output.strip()
+    if any(len(re.findall(r"^[ \t]*" + field + r"\b", text, re.M)) > 1
+           for field in ("MemTotal", "MemAvailable")):
+        return unknown
+    reading = _memory(text)
+    if not reading["total_kib"] or reading["total_kib"] > 2**48:
+        return unknown
+    estimate = _legacy_headroom(text, reading["total_kib"])
+    if estimate is not None:
+        reading["free_plus_file_kib"] = estimate
+    return reading
+
+
+def resource_snapshot(shell, *, legacy_estimate=False, include_swap=False):
     """Optional end-of-record observations, separate from the task timer."""
     text = _read(shell, "cat", "/proc/meminfo")
     result = _memory(text)
+    if include_swap:
+        values = _memory_fields(text, "SwapTotal", "SwapFree")
+        size, free = values["SwapTotal"], values["SwapFree"]
+        result["swap_used_kib"] = size - free if None not in (size, free) and free <= size < 2**64 else None
     for name in ("cpu", "memory"):
         psi = _psi(_read(shell, "cat", "/proc/pressure/" + name), name)
         result[name + "_some_avg10_percent"] = psi["some_avg10_percent"]

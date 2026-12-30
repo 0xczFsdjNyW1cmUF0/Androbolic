@@ -246,6 +246,35 @@ class CombinedTests(unittest.TestCase):
         legacy = dict(result, api_level=25, memory_signal="estimated_low", resource_snapshots=[proxy]*2,
                       recommendation=dict(finding, reasons=["sustained_cpu", "large_pss_low_file_headroom"]))
         self.assertTrue(mixed.joint_evidence(legacy, 25, 1000))
+        for base, api in ((legacy, 25), (result, 34)):
+            apply = ["guide --trial BEFORE", "cleanup-plan", "owner_approval", "cleanup"]
+            timing = ["trial-record before", *apply, "trial-record after", "trial-report", "rollback",
+                      "rollback-check", "trial-record restored", "trial-report --restored"]
+            counts = ["retention-record before"]
+            if api >= 30:
+                counts += [*apply, "retention-record after", "rollback", "rollback-check",
+                           "retention-record restored", "retention-report"]
+            reload = dict(base, symptom="reload", measurement_tasks=["resident", "work", "reload", "reload_work"],
+                          steps=["record_baseline", "guide --trial BEFORE"],
+                          keep_functions=["home", "notifications", "sync"] if api >= 30 else ["home"],
+                          measurement_routes=dict(retention=counts, timing=timing),
+                          retention_protocol=dict(returns=20, cycles=2, minimum_reduction_percent=30,
+                                                  exit_history_supported=api >= 30))
+            self.assertTrue(mixed.joint_evidence(reload, api, 1000, symptom="reload"))
+            for key, route in reload["measurement_routes"].items():
+                for index in range(len(route)):
+                    routes = dict(reload["measurement_routes"], **{key: route[:index] + route[index+1:]})
+                    with self.subTest(api=api, key=key, missing=index), self.assertRaises(ValueError):
+                        mixed.joint_evidence(dict(reload, measurement_routes=routes), api, 1000, symptom="reload")
+            changes = [dict(steps=result["steps"]), dict(measurement_routes=dict(retention=timing, timing=counts)),
+                       dict(retention_protocol=dict(reload["retention_protocol"], cycles=1))]
+            if api >= 30:
+                changes.append(dict(keep_functions=["home"]))
+            else:
+                changes.append(dict(measurement_routes=dict(retention=counts+apply, timing=timing)))
+            for change in changes:
+                with self.assertRaises(ValueError):
+                    mixed.joint_evidence(dict(reload, **change), api, 1000, symptom="reload")
         self.assertFalse(mixed.joint_evidence(dict(result, recommendation=None, recovery_check=None,
                                                    next_step="review_joint_pressure"), 34, 1000))
         for bad in (dict(legacy, api_level=34), dict(legacy, resource_snapshots=[snapshot]*2)):

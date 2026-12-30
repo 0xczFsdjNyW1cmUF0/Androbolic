@@ -58,6 +58,8 @@ On API 24–25 without `MemAvailable` or memory PSI, a separate estimate adds `M
 
 ## If the app reloads on return
 
+To find out **how often** the main process restarts, use the [20-return protocol](retention.md). It requires no forced stops. Keep these records separate from timing trials. Older releases can use the [manual count of visible reloads](#compare-workloads-on-older-android).
+
 On API 24–36 use `reload` to investigate repeated reloads while switching between apps such as a reader and notes. Protect both apps and every other required package. The first command only observes. In the second, replace `com.example.optional` with an app the owner confirms is unnecessary. Record a [return and first-action baseline](repeatable-trials.md#return-after-process-loss-and-first-action) in `observed-pair` or `reloaded` mode before the second command.
 
 ~~~text
@@ -65,6 +67,7 @@ python3 start.py guide ID --symptom reload --keep-package com.example.reader --k
 python3 start.py guide ID --symptom reload --keep-package com.example.reader --keep-package com.example.notes --unused-package com.example.optional --trial b1.trial.json --format en
 ~~~
 
+- Without an unused app declaration, `memory_review` identifies the largest persistent background memory user that met both pressure checks. Only eligible, unprotected apps are considered. You see the package, two proportional set size (PSS) readings and the CPU samples. This is a local observation. It neither proposes a command nor establishes that you can do without the app. If you need that app, add it to `--keep-package` and repeat the scan.
 - `target_observations` compares four process samples for each protected app, matching both PID and start time. A surviving process may be a helper. Missing entries may reflect incomplete data. Process turnover or a splash screen alone cannot identify the cause of an exit.
 - On API 30–36, `new_low_memory_reports` counts new [Android low-memory exit records](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_LOW_MEMORY) during this scan for a package with a dedicated UID. A reset or unrecognised history gives `?`. Zero means no new reports in the available history. It cannot rule out eviction. This count includes all processes of the package.
 - Both snapshots must show memory pressure and the background app's PSS must reach 10% of total RAM in each. The lower PSS reading ranks first, with minimum sustained CPU use breaking ties. This can identify a large app that is barely using CPU. The approximate API 24–25 fallback still requires sustained CPU use. Incomplete evidence gives no recommendation.
@@ -105,7 +108,28 @@ python3 batch.py plan --api-level 21 --ram-mib 512 --device-type box --purpose p
 python3 start.py firmware-catalog --api-level 21
 ~~~
 
-On a reader, compare an illustrated chapter, a text-only copy and the original chapter again. Preserve the reading position. Choose thresholds before measuring. Replace the illustrative numbers below with real timings. Only mark functions `works` if tested throughout. If unsure, keep `unchecked` and omit `--same-conditions`.
+On API 1–23, for memory, multitasking and reload symptoms the guide reuses two existing reads of `/proc/meminfo`. With unchanged capacity, two readings of `MemAvailable` at or below 20% of RAM indicate little headroom. On kernels without this field, the sum of `MemFree`, `Active(file)` and `Inactive(file)` can provide an estimate. `MemFree` alone cannot establish pressure. Even with repeated low readings, try only a lighter workload without system changes.
+
+On an older Android device with little memory, start with one familiar task. On a reader, for instance, compare an illustrated chapter, a text copy and the original chapter after restoring it. Preserve the book and reading position. Other options include display-sized photos or local media.
+
+If you want to **keep a page open**, choose `--symptom reload`. In each of the three phases switch to the same second app and return to the book 20 times. Leave both tasks open. Count returns with a visible screen reload. Use your actual counts in place of these illustrative numbers. Include `--same-conditions` only if all other workloads were comparable.
+
+~~~text
+python3 start.py guide ID --symptom reload --device-type reader --purpose reading --format en
+python3 start.py workload-check --purpose reading --device-type reader --reload-counts 10 7 12 --same-conditions --check-function home=unchecked --check-function remote-buttons=unchecked --format en
+~~~
+
+The second command works offline on any version. It compares the trial with the smaller of the original and restored counts. Here, 10 down to 7 is a 30% reduction. If either reference is zero the reduction is undefined. Even a reduction of 30% needs functional checks and a repeat. Seeing a reload cannot establish a process exit or its cause, verify system rollback or measure speed. Stop if a function fails, restore the original workload and check it again.
+
+If every required function works, repeat all three phases on the same device with the same two apps. Make 20 new returns in each phase. Keep the original three counts in `--reload-counts` and add the new observations with `--repeat-reload-counts`. Mark a function `works` only if you verified it in all six phases. These example counts meet the threshold twice.
+
+~~~text
+python3 start.py workload-check --purpose reading --device-type reader --reload-counts 10 7 12 --repeat-reload-counts 13 3 5 --same-conditions --check-function home=works --check-function remote-buttons=works --format en
+~~~
+
+The reference counts are 10 and 5, giving reductions of 30% and 40%. Each cycle must reach at least 30%. A failed or missing check or a change in conditions precludes a positive verdict. The command cannot verify that the two sets of observations are independent.
+
+To measure **response time**, run a separate timing comparison. Choose thresholds before measuring. Replace the illustrative numbers with actual timings. Only mark functions `works` if tested throughout. If unsure, keep `unchecked` and omit `--same-conditions`.
 
 ~~~text
 python3 start.py workload-check --purpose reading --device-type reader --before-ms 840 860 850 855 845 --after-ms 650 620 640 655 645 --restored-ms 835 850 865 855 840 --min-gain-ms 100 --timing-error-ms 20 --min-gain-percent 15 --same-conditions --check-function home=unchecked --check-function remote-buttons=unchecked --format en

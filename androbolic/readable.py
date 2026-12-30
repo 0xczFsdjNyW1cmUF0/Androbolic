@@ -18,6 +18,8 @@ _RU = {
     "larger_observed_temperature_rise": "более сильный нагрев за интервал",
     "different_observation_conditions": "условия интервалов различаются",
     "home": "Home", "notifications": "уведомления", "alarm": "будильник", "calls": "звонки",
+    "sync": "синхронизация",
+    "review_retention_cause": "Нехватка ОЗУ не подтверждена для всех перезапусков. Проверьте причины.",
     "payments": "платежи", "media": "медиа", "bluetooth-audio": "звук Bluetooth", "hdmi-input": "вход HDMI",
     "remote-buttons": "кнопки пульта", "casting": "трансляция", "navigation": "навигация", "camera": "камера",
     "steering-controls": "кнопки руля", "network": "сеть",
@@ -30,6 +32,7 @@ _RU = {
     "no_longer_visible": "к концу наблюдения процессы не видны",
     "protect_switch_apps": "Укажите оба приложения через --keep-package, каждое отдельно.",
     "record_return_baseline": "Замерьте возврат после выгрузки и первое действие в приложении.",
+    "review_memory_app": "Уточните, нужно ли это приложение и что должно продолжать работать. Изменений нет.",
     "review_reload_pressure": "Не найдено ненужное приложение, которое устойчиво занимает много дефицитной ОЗУ.",
     "review_joint_pressure": "Проверьте фоновую нагрузку и дефицит ОЗУ во время задержки. "
                              "Уточните, какое приложение можно временно отключить.",
@@ -50,6 +53,7 @@ _RU = {
     "measure_after_rollback": "Согласуйте откат и повторите измерение после восстановления.",
     "repeat_independently": "Повторите независимый цикл с проверкой отката.",
     "repeat_manual_comparison": "Повторите ручное сравнение.",
+    "repeated_manual_reduction": "По вашим данным, порог снижения достигнут в обоих циклах. Скорость не измерялась.",
     "do_not_repeat": "Оснований повторно применять изменение нет.",
     "repeated_in_records": "Результат повторился в предоставленных записях.",
     "inconclusive": "Устойчивого результата нет.", "no_clear_benefit": "Убедительного преимущества нет.",
@@ -70,6 +74,12 @@ _RU = {
     "regression": "ухудшение", "slower_observed": "дольше по замерам, причина неизвестна",
     "power_changed": "изменилось питание", "thermal_mitigation": "ограничение из-за нагрева",
     "conditions_partially_observed": "неполные данные об условиях",
+    "conditions_unavailable": "не удалось проверить питание или нагрев",
+    "low_storage": "на разделе данных осталось меньше 10% места",
+    "unverified_memory_cause": "есть другие или неизвестные причины завершения",
+    "missing_reference_exits": "в одной из опорных фаз выгрузок не было",
+    "missing_reference_reloads": "хотя бы в одной опорной фазе не замечено перезагрузок экрана",
+    "insufficient_reduction": "сокращение меньше 30%",
     "thermal_differs_between_trials": "разные условия нагрева", "power_differs_between_trials": "разное питание",
     "memory_capacity_changed": "изменился объём ОЗУ", "capacity_differs_between_trials": "разный объём ОЗУ",
     "review_failed_functions": "Проверьте отказавшие функции.",
@@ -90,6 +100,15 @@ _EN = {
     "record_joint_baseline": "Record a fresh launch, work and switch baseline.",
     "protect_switch_apps": "Protect both apps with one --keep-package per app.",
     "record_return_baseline": "Record an observed return after process loss and the first in-app action.",
+    "review_retention_cause": "Memory pressure did not explain all restarts. Review the causes.",
+    "conditions_unavailable": "power or thermal readings unavailable",
+    "low_storage": "less than 10% of data storage available",
+    "unverified_memory_cause": "unrelated or unexplained exits",
+    "missing_reference_exits": "no restarts in at least one reference",
+    "missing_reference_reloads": "no visible reloads in at least one reference",
+    "repeated_manual_reduction": "Your counts met the reduction threshold in both cycles. Speed was not measured.",
+    "insufficient_reduction": "reduction below 30%",
+    "review_memory_app": "Check whether you need this app and which functions must keep working. No changes made.",
     "review_reload_pressure": "No confirmed unused app consistently occupied a large share of RAM under pressure.",
     "controlled_reload": "controlled process removal for diagnosis only",
     "review_joint_pressure": "Check background CPU load and memory pressure during the delay. "
@@ -169,6 +188,8 @@ def _readings(row, phases, ru):
 
     resources = row.get("resource_snapshots", {})
     field(resources, "available_kib", "Доступно ОЗУ, МиБ" if ru else "Available RAM, MiB", 1024)
+    field(resources, "free_plus_file_kib", "Свободно и занято файловыми страницами, МиБ" if ru
+          else "Free memory plus file pages, MiB", 1024)
     field(resources, "cpu_some_avg10_percent", "Ожидание CPU, %" if ru else "CPU wait, %")
     systems = row.get("system", {}).get("snapshots", {})
     field(systems, "battery_temperature_deci_c", "Температура батареи, °C" if ru else "Battery temperature, °C", 10)
@@ -186,8 +207,72 @@ def _readings(row, phases, ru):
     return readings
 
 
+def _retention(result, ru):
+    count = result["returns_per_phase"]
+
+    def reason_text(key):
+        return (_RU if ru else _EN).get(key, key.replace("_", " "))
+
+    lines = [f"По {count} возвратов в каждой фазе. Исходная нагрузка → проба → откат." if ru else
+             f"{count} returns each before, after and following rollback."]
+    for number, row in enumerate(result["cycles"], 1):
+        for key, title in (("restarts", "Перезапуски" if ru else "Restarts"),
+                           ("low_memory", "Из-за нехватки ОЗУ" if ru else "Confirmed low memory"),
+                           ("other", "Другие причины" if ru else "Other causes"),
+                           ("unknown", "Без подтверждённой причины" if ru else "Unknown cause"),
+                           ("pressure_samples", "Дефицит ОЗУ" if ru else "Memory pressure"),
+                           ("missing_pressure_samples", "Нет данных о дефиците ОЗУ" if ru else "Missing pressure readings")):
+            values = " → ".join(str(row["phases"][phase][key]) for phase in ("before", "after", "restored"))
+            lines.append(f"{number} · {title} — {values}")
+        for key, title in (("available_kib_median", "Доступно ОЗУ, КиБ" if ru else "Available RAM, KiB"),
+                           ("swap_used_kib_median", "Занято в swap, КиБ" if ru else "Swap used, KiB"),
+                           ("cpu_busy_percent_median", "Загрузка CPU, %" if ru else "CPU busy, %")):
+            values = [row["phases"][phase][key] for phase in ("before", "after", "restored")]
+            shown = " → ".join("?" if v is None else str(v) for v in values)
+            lines.append(f"{number} · {title}, {'медиана' if ru else 'median'} — {shown}")
+        if any(phase["low_storage"] is None for phase in row["phases"].values()):
+            lines.append("Не во всех фазах удалось проверить накопитель." if ru else
+                         "Storage could not be checked in every phase.")
+        if row["reduction_percent"] is not None:
+            value = row["reduction_percent"]
+            lines.append(f"Сокращение относительно меньшего исходного числа — {value}%" if ru else
+                         f"Reduction against the lower reference count — {value}%")
+        if row["issues"]:
+            lines.append(", ".join(reason_text(key) for key in row["issues"]))
+    for reason in result["series_issues"]:
+        if not any(reason in row["issues"] for row in result["cycles"]):
+            lines.append(reason_text(reason))
+    if result["all_reference_returns_under_pressure"]:
+        lines.append("До изменения и после отката дефицит ОЗУ отмечен при каждом возврате." if ru else
+                     "Every return before the change and after rollback showed memory pressure.")
+    else:
+        lines.append("Дефицит ОЗУ подтверждён не во всех замерах до изменения и после отката." if ru else
+                     "Before the change and after rollback, not every return had confirmed memory pressure.")
+    if result["goal_met"]:
+        lines.append("В каждом цикле выгрузок стало меньше минимум на 30%." if ru else
+                     "At least 30% fewer low-memory exits in every cycle.")
+    else:
+        lines.append("Снижение на 30% в двух полных циклах не подтверждено." if ru else
+                     "A 30% reduction in two complete cycles was not established.")
+    for key, label in (("failed", "Не работают" if ru else "Failed"),
+                       ("unchecked", "Не проверены" if ru else "Unchecked")):
+        if result[key]:
+            names = [_RU.get(name, name) if ru else name for name in result[key]]
+            lines.append(label + " — " + ", ".join(names))
+    if result["failed"]:
+        lines.append("Сохраните исходное состояние. Проверьте отказавшие функции после отката." if ru else
+                     "Keep the original state. Recheck the failed functions after rollback.")
+    elif result["unchecked"]:
+        lines.append("Прежде чем повторять изменение, проверьте все нужные функции." if ru else
+                     "Check all required functions before repeating the change.")
+    lines.append("Скорость работы приложений не измерялась." if ru else "App speed was not measured.")
+    return "\n".join(lines)
+
+
 def render(result, language):
     ru = language == "ru"
+    if result.get("kind") == "app-retention-v1":
+        return _retention(result, ru)
     lines = []
 
     def label(key):
@@ -195,6 +280,13 @@ def render(result, language):
 
     def names(values):
         return ", ".join(label(key) for key in values)
+
+    def measurements(item):
+        for key, title, scale in (("cpu_percent", "CPU, %", 1), ("pss_kib", "PSS, МиБ" if ru else "PSS, MiB", 1024)):
+            samples = item.get(key) or []
+            if any(value is not None for value in samples):
+                values = ["?" if value is None else str(round(value / scale, 1)) for value in samples]
+                lines.append(title + " — " + " → ".join(values))
 
     def timing(row):
         values = row["timing"]
@@ -244,10 +336,61 @@ def render(result, language):
         lines.append(("Сохранить и проверить — " if ru else "Keep and test — ") + names(result["keep_functions"]))
     if result.get("next_step") == "workload-check" and result.get("workload", {}).get("manual_only"):
         lines.extend(_manual_steps(result, ru))
+        if result.get("manual_returns"):
+            count = result["manual_returns"]["returns_per_phase"]
+            lines.append(f"В каждой фазе вернитесь к той же задаче из второго приложения {count} раз. "
+                         "Сохраните данные, оставьте обе задачи открытыми. Считайте видимые перезагрузки экрана. "
+                         "Введите три числа в workload-check --reload-counts ДО ПРОБА ВОЗВРАТ. Причина неизвестна."
+                         if ru else f"Make {count} returns from the same second app in each phase. Save your work "
+                         "and keep both tasks open. Count visible screen reloads. Enter the three totals with "
+                         "workload-check --reload-counts BEFORE AFTER RESTORED. The cause is unknown.")
+    if "visible_reloads" in result or "visible_reload_cycles" in result:
+        cycles = result.get("visible_reload_cycles", [result])
+        count = result["returns_per_phase"]
+        lines.append(f"По наблюдениям владельца, по {count} возвратов в каждой фазе. Причина перезагрузок неизвестна."
+                     if ru else f"Owner observations, {count} returns per phase. Cause of reloads unknown.")
+        for index, row in enumerate(cycles, 1):
+            totals = " → ".join(str(row["visible_reloads"][k]) for k in ("before", "after", "restored"))
+            lines.append(f"Цикл {index}. Перезагрузки экрана — {totals}." if ru else
+                         f"Cycle {index}. Screen reloads — {totals}.")
+            gain = row["reduction_percent"]
+            if gain is not None:
+                change = ("Снижение" if ru else "Reduction") if gain >= 0 else ("Рост" if ru else "Increase")
+                lines.append(change + (" относительно меньшего из двух опорных значений" if ru else
+                                       " against the smaller reference count") + f" — {abs(gain):g}%.")
+            if row["issues"]:
+                lines.append(names(row["issues"]))
+        if len(cycles) == 2:
+            local = {issue for row in cycles for issue in row["issues"]}
+            shared = [issue for issue in result["issues"] if issue not in local]
+            if shared:
+                lines.append(names(shared))
+        elif result["verdict"] == "repeat_manual_comparison":
+            lines.append("Повторите все три фазы и добавьте новые числа через --repeat-reload-counts ДО ПРОБА ВОЗВРАТ."
+                         if ru else "Repeat all three phases and add --repeat-reload-counts BEFORE AFTER RESTORED.")
     if isinstance(result.get("resource_snapshots"), list):
         sample = {"resource_snapshots": dict(enumerate(result["resource_snapshots"])),
                   "system": {"snapshots": dict(enumerate(result.get("system", {}).get("snapshots", [])))}}
         lines.extend(_readings(sample, range(len(result["resource_snapshots"])), ru))
+    routes = result.get("measurement_routes")
+    if result.get("retention_protocol") and not result.get("retention_baseline"):
+        if routes:
+            lines.append("Выберите один вид замера. Продолжайте только при повторной рекомендации с исходным замером."
+                         if ru else "Choose one measurement. Proceed only if the guide recommends it again with the baseline.")
+        lines.append("Для подсчёта перезапусков сделайте 20 возвратов без закрытия задач." if ru else
+                     "Count process restarts across 20 returns without closing tasks.")
+        if not result["retention_protocol"].get("exit_history_supported", True):
+            lines.append("На этой версии причина перезапуска недоступна. Для подсчёта достаточно исходного замера."
+                         if ru else "The restart reason is unavailable on this version. Record the initial count only.")
+    if result.get("retention_baseline"):
+        counts = result["retention_baseline"]
+        lines.append(("Перезапуски / подтверждённая нехватка ОЗУ" if ru else "Restarts / confirmed low memory")
+                     + f' — {counts["restarts"]} / {counts["low_memory"]}')
+        measured = counts["pressure_samples"]
+        total = result["retention_protocol"]["returns"]
+        missing = counts["missing_pressure_samples"]
+        lines.append(f"Дефицит ОЗУ при возвратах — {measured}/{total}. Без данных — {missing}." if ru else
+                     f"Memory pressure during returns — {measured}/{total}. Missing readings — {missing}.")
     if result.get("measurement_tasks"):
         if "reload" in result["measurement_tasks"]:
             lines.append("В режиме reloaded замерьте возврат и первое действие после выгрузки "
@@ -261,12 +404,23 @@ def render(result, language):
                          "Запишите --samples-ms, --work-ms и --switch-ms в каждой фазе." if ru else
                          "Time a cold launch, an in-app action and a return to the existing task. "
                          "Record --samples-ms, --work-ms and --switch-ms in each phase.")
-        if result.get("memory_signal") == "estimated_low":
-            lines.append("Запас ОЗУ мал по приблизительной оценке. Учтены свободная память и файловые страницы. "
-                         "MemAvailable недоступен." if ru else
-                         "Low memory estimate from free memory and file pages. MemAvailable is unavailable.")
-        if result.get("memory_signal") == "unavailable":
-            lines.append("Недостаточно данных о дефиците ОЗУ." if ru else "Insufficient memory pressure data.")
+    signal = result.get("memory_signal")
+    if signal == "estimated_low":
+        lines.append("Запас ОЗУ мал по приблизительной оценке. Учтены свободная память и файловые страницы. "
+                     "MemAvailable недоступен." if ru else
+                     "Low memory estimate from free memory and file pages. MemAvailable is unavailable.")
+    elif signal and (result.get("symptom") == "reload" or result.get("workload", {}).get("manual_only")):
+        seen = {"observed": 2, "transient": 1, "not_observed": 0}.get(signal, "?")
+        lines.append(f"Дефицит ОЗУ в текущих замерах — {seen}/2." if ru else
+                     f"Memory pressure in the current scan — {seen}/2.")
+        if signal in ("transient", "not_observed") and result.get("next_step") == "review_reload_pressure":
+            lines.append("Повторите диагностику во время медленного переключения с той же фоновой нагрузкой." if ru else
+                         "Repeat the scan during a slow switch with the same background workload.")
+    if signal in ("estimated_low", "observed") and result.get("workload", {}).get("manual_only"):
+        lines.append("Оба замера показывают малый запас ОЗУ. Сначала сравните более лёгкий вариант той же задачи."
+                     if ru else "Both readings suggest little memory headroom. Compare the lighter workload first.")
+    if signal == "unavailable":
+        lines.append("Недостаточно данных о дефиците ОЗУ." if ru else "Insufficient memory pressure data.")
     if result.get("incomplete_memory_apps"):
         count = result["incomplete_memory_apps"]
         lines.append(f"При нехватке памяти не удалось измерить PSS. Приложений без полной оценки — {count}. Повторите замер."
@@ -281,15 +435,16 @@ def render(result, language):
         lines.append(f'{target["package"]} · {status} · {exits} — {count if count is not None else "?"}')
     if result.get("recovery"):
         lines.append(", ".join(result["recovery"]))
+    if result.get("memory_review"):
+        review = result["memory_review"]
+        lines.append(("Только для проверки" if ru else "Review only") + " — " + review["package"])
+        lines.append(names(review["reasons"]))
+        measurements(review)
     if result.get("recommendation") and isinstance(result["recommendation"], dict):
         item = result["recommendation"]
         target = item.get("package") or f'{item["policy"]} {item["previous"]} → {item["value"]}'
         lines.extend([names(item["reasons"]), f'{target} · {item["next_plan"]} · {item["rollback"]}'])
-        for key, title, scale in (("cpu_percent", "CPU, %", 1), ("pss_kib", "PSS, МиБ" if ru else "PSS, MiB", 1024)):
-            samples = item.get(key) or []
-            if any(value is not None for value in samples):
-                values = ["?" if value is None else str(round(value / scale, 1)) for value in samples]
-                lines.append(title + " — " + " → ".join(values))
+        measurements(item)
         if "expected_effect" in item:
             lines.append(label(item["expected_effect"]))
             lines.append(("Риски — " if ru else "Risks — ") + names(item["risks"]))
@@ -299,8 +454,15 @@ def render(result, language):
             else:
                 lines.append("Для проверки восстановления нужен исходный замер." if ru else
                              "Recovery checks require a baseline first.")
-            lines.append(("Порядок после согласования — " if ru else "Review sequence — ") +
-                         " → ".join(label(step) if step == "owner_approval" else step for step in result["steps"]))
+            def sequence(steps):
+                return " → ".join(label(step) if step == "owner_approval" else step for step in steps)
+
+            if routes:
+                lines.append(("Перезапуски — " if ru else "Restarts — ") + sequence(routes["retention"]))
+                lines.append(("Время отклика — " if ru else "Response time — ") + sequence(routes["timing"]))
+            else:
+                lines.append(("Порядок после согласования — " if ru else "Review sequence — ") +
+                             sequence(result["steps"]))
     if result.get("supporting_cycles"):
         lines.append(("Подтверждающих циклов в локальной истории — " if ru else "Supporting local cycles — ")
                      + str(result["supporting_cycles"]))
@@ -332,7 +494,7 @@ def render(result, language):
     if result.get("preferred_variant"):
         lines.append(("Вариант для проверки " if ru else "Variant for review ") + str(result["preferred_variant"]))
     for key in ("verdict", "decision", "next_step"):
-        if key in result:
+        if key in result and not (key == "next_step" and routes):
             lines.append(label(result[key]))
     if "next_step" not in result and isinstance(result.get("recommendation"), str):
         lines.append(label(result["recommendation"]))
@@ -340,6 +502,9 @@ def render(result, language):
         lines.append("Возврат по данным владельца. Состояние устройства не проверено." if ru else
                      "Owner-reported restoration. Device state was not verified.")
     if result.get("requires_owner_approval") and result.get("recommendation"):
+        if result.get("symptom") == "reload":
+            lines.append("Согласуйте откат отдельно. После него повторите исходную нагрузку."
+                         if ru else "Ask separately before rollback. Replay the original workload afterwards.")
         lines.append("Ускорение не подтверждено. Для изменения нужен новый план и подтверждение владельца." if ru else
                      "Speedup unconfirmed. Changes require a fresh plan and the owner's approval.")
     return "\n".join(lines)

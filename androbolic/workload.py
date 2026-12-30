@@ -90,13 +90,49 @@ def plan(api, purpose, kind, observations, ram_mib=None):
             "baseline": baseline, "alternative": alternative, "restore": restore}
 
 
-def compare(args):
-    from . import reuse, trial, trial_series
+def _reload_cycle(counts, same_conditions):
+    from .retention_report import PHASES, reduction
 
+    before, after, restored = counts
+    percent, reached = reduction(*counts)
+    issues = []
+    if percent is None:
+        issues.append("missing_reference_reloads")
+    elif not reached:
+        issues.append("insufficient_reduction")
+    if same_conditions and after > max(before, restored):
+        issues.append("regression")
+    return dict(visible_reloads=dict(zip(PHASES, counts)), reduction_percent=percent, issues=issues)
+
+
+def _reloads(args):
+    from .retention_report import MIN_REDUCTION, RETURNS
+
+    original = args.reload_counts or []
+    repeat = args.repeat_reload_counts or []
+    if (len(original) != 1 or len(repeat) > 1
+            or any(n < 0 or n > RETURNS for row in original + repeat for n in row)
+            or any(v is not None for v in (args.before_ms, args.after_ms, args.restored_ms,
+                                           args.min_gain_ms, args.min_gain_percent, args.timing_error_ms))):
+        raise CheckupError("Use one --reload-counts and optionally one --repeat-reload-counts. "
+                           f"Each takes three counts from 0 to {RETURNS}. Omit timing options.")
+    rows = [_reload_cycle(row, args.same_conditions) for row in original + repeat]
+    values = dict(returns_per_phase=RETURNS, minimum_reduction_percent=MIN_REDUCTION,
+                  memory_cause_verified=False, speedup_measured=False)
+    if repeat:
+        values["visible_reload_cycles"] = rows
+    else:
+        values.update(visible_reloads=rows[0]["visible_reloads"], reduction_percent=rows[0]["reduction_percent"])
+    return values, list(dict.fromkeys(issue for row in rows for issue in row["issues"]))
+
+
+def _timings(args):
+    from . import trial, trial_series
+
+    if None in (args.before_ms, args.after_ms, args.restored_ms, args.min_gain_ms, args.timing_error_ms):
+        raise CheckupError("Supply all three timing series with --min-gain-ms and --timing-error-ms, "
+                           "or use --reload-counts alone.")
     trial_series.validate_threshold(args.min_gain_ms, args.timing_error_ms, args.min_gain_percent)
-    required = {"home", *reuse.review_checks(device_type=args.device_type, purpose=args.purpose),
-                *args.keep_function}
-    checks = {**dict.fromkeys(sorted(required), "unchecked"), **trial._answers(args.check_function)}
     timing = {phase: trial.stats({"samples_ms": trial.samples(getattr(args, phase + "_ms"))})
               for phase in ("before", "after", "restored")}
     before, after, restored = (timing[p] for p in ("before", "after", "restored"))
@@ -104,22 +140,34 @@ def compare(args):
     if args.min_gain_percent is not None:
         limits["min_gain_percent"] = args.min_gain_percent
     lower, issues = trial_series.gain_issues(min(before["min_ms"], restored["min_ms"]), after["max_ms"], limits)
-    if not args.same_conditions:
-        issues.append("conditions_unconfirmed")
     if not before["min_ms"] <= restored["median_ms"] <= before["max_ms"]:
         issues.append("restored_timing_drift")
     elif args.same_conditions and after["min_ms"] > max(before["max_ms"], restored["max_ms"]) + 2*args.timing_error_ms:
         issues.append("regression")
+    return dict(timing=timing, threshold=limits, lower_bound_ms=lower), issues
+
+
+def compare(args):
+    from . import reuse, trial
+
+    counts = args.reload_counts is not None or args.repeat_reload_counts is not None
+    values, issues = _reloads(args) if counts else _timings(args)
+    required = {"home", *reuse.review_checks(device_type=args.device_type, purpose=args.purpose),
+                *args.keep_function}
+    checks = {**dict.fromkeys(sorted(required), "unchecked"), **trial._answers(args.check_function)}
+    if not args.same_conditions:
+        issues.append("conditions_unconfirmed")
     if "unchecked" in checks.values():
         issues.append("checks_incomplete")
     if "fails" in checks.values():
         issues.append("function_failed")
-    verdict = "inconclusive" if issues else "repeat_manual_comparison"
+    success = "repeated_manual_reduction" if "visible_reload_cycles" in values else "repeat_manual_comparison"
+    verdict = "inconclusive" if issues else success
     if "function_failed" in issues:
         verdict = "investigate_failed_functions"
     elif "regression" in issues:
         verdict = "avoid_regression"
     return {"collection": "owner_entered", "task": args.purpose, "device_type": args.device_type,
-            "timing": timing, "threshold": limits, "lower_bound_ms": lower, "functional_checks": checks,
+            **values, "functional_checks": checks,
             "issues": issues, "verdict": verdict, "live_writes": False,
             "hardware_qualified": False, "rollback_verified": False}

@@ -191,17 +191,53 @@ class GuideTests(unittest.TestCase):
             self.assertEqual(answer["next_step"], "protect_switch_apps")
             self.refresh()
         self.device.frames = [frame(i, 0) for i in range(4)]
-        self.assertIsNone(self.guide(*flags)["recommendation"])
+        review = self.guide(*flags)
+        self.assertIsNone(review["recommendation"])
+        self.assertEqual(review["next_step"], "review_memory_app")
+        self.assertEqual(review["memory_review"]["package"], PACKAGE)
+        self.assertEqual(review["memory_review"]["decision"], "review_only")
+        self.assertNotIn("plan_id", str(review))
+        self.assertNotIn("next_plan", review["memory_review"])
+        self.assertFalse(review["live_writes"])
         self.refresh()
         result = self.guide(*flags, "--unused-package", PACKAGE)
         self.assertEqual(result["measurement_tasks"], ["resident", "work", "reload", "reload_work"])
         self.assertEqual(result["recommendation"]["next_plan"], "cleanup-plan")
         self.assertEqual(result["recommendation"]["reasons"], ["large_pss_under_pressure"])
+        self.assertNotIn("memory_review", result)
         self.assertEqual(result["memory_signal"], "observed")
         self.assertEqual(result["next_step"], "record_baseline")
         self.assertTrue(result["requires_owner_approval"])
         self.assertIn("--reload-work-ms", readable.render(result, "ru"))
         self.assertIn("observed-pair", readable.render(result, "en"))
+        self.assertEqual(result["steps"], ["record_baseline", "guide --trial BEFORE"])
+        routes = result["measurement_routes"]
+        self.assertEqual(routes["retention"], [
+            "retention-record before", "guide --trial BEFORE", "cleanup-plan", "owner_approval", "cleanup",
+            "retention-record after", "rollback", "rollback-check", "retention-record restored", "retention-report"])
+        self.assertEqual(routes["timing"][:2], ["trial-record before", "guide --trial BEFORE"])
+        self.assertEqual(routes["timing"][2:], [
+            "cleanup-plan", "owner_approval", "cleanup", "trial-record after", "trial-report",
+            "rollback", "rollback-check", "trial-record restored", "trial-report --restored"])
+        self.assertNotIn("retention-report", routes["timing"])
+        for lang in ("ru", "en"):
+            display = readable.render(result, lang)
+            paths = [line for line in display.splitlines() if "guide --trial" in line]
+            self.assertEqual(len(paths), 2)
+            self.assertIn("retention-report", paths[0])
+            self.assertNotIn("trial-report", paths[0])
+            self.assertIn("trial-report", paths[1])
+            self.assertNotIn("retention-report", paths[1])
+            self.assertNotIn("Сначала измерьте задачу с помощью trial-record", display)
+        self.refresh()
+        self.device.api = "29"
+        older = self.guide(*flags, "--unused-package", PACKAGE)
+        self.assertEqual(older["measurement_routes"]["retention"], ["retention-record before"])
+        for lang in ("ru", "en"):
+            text = readable.render(older, lang)
+            self.assertIn("retention-record before", text)
+            self.assertNotIn("retention-report", text)
+        self.device.api = "32"
         self.refresh()
         self.reject(*flags, "--unused-package", PACKAGE, "--keep-package", PACKAGE)
         for available, pss in ((440000, 180000), (160000, 80000)):
@@ -210,6 +246,7 @@ class GuideTests(unittest.TestCase):
             self.device.available, self.device.pss = available, pss
             blocked = self.guide(*flags, "--unused-package", PACKAGE)
             self.assertEqual(blocked["next_step"], "review_reload_pressure")
+            self.assertNotIn("memory_review", blocked)
             self.assertIsNone(blocked["recommendation"])
         self.assertFalse(self.device.writes or self.device.appops_writes or self.device.kernel.writes)
 
@@ -239,6 +276,11 @@ class GuideTests(unittest.TestCase):
             ok = mode in ("reloaded", "observed-pair")
             self.assertEqual(answer["next_step"], "review_fresh_plan" if ok else "record_return_baseline")
             self.assertEqual(bool(answer["recommendation"]), ok)
+            if ok:
+                self.assertEqual(answer["steps"][3:], [
+                    "trial-record after", "trial-report", "rollback", "rollback-check",
+                    "trial-record restored", "trial-report --restored"])
+                self.assertNotIn("measurement_routes", answer)
             self.refresh()
             self.assertEqual(self.guide("--symptom", "multitasking", *flags[2:], *args)["next_step"], "record_joint_baseline")
         self.assertFalse(self.device.writes or self.device.appops_writes)
@@ -381,7 +423,7 @@ class GuideTests(unittest.TestCase):
         self.assertFalse((self.folder / "quarantine.sqlite3").exists())
 
     def test_legacy_and_future_guide_only_offer_owner_trials(self):
-        for sdk in ("1", "10", "13", "19", "21", "23", "37"):
+        for sdk in map(str, (*range(1, 24), 37)):
             source = OldAndroid(sdk)
             def fake(*args, **kwargs):
                 if args == ("devices", "-l"):
@@ -399,6 +441,67 @@ class GuideTests(unittest.TestCase):
             self.assertNotIn("PRIVATE", json.dumps(answer))
             self.assertNotIn("android_id", " ".join(source.calls))
             self.assertNotIn("com.private.personal", json.dumps(answer))
+            reload = cli(fake, self.folder, "guide", choice, "--purpose", "reading", "--symptom", "reload")
+            self.assertEqual(reload["api_level"], int(sdk))
+            self.assertEqual(reload["next_step"], "workload-check")
+            self.assertTrue(reload["workload"]["manual_only"])
+            self.assertEqual(reload["manual_returns"]["returns_per_phase"], 20)
+            self.assertFalse(reload["live_writes"] or reload["speedup_measured"])
+            self.assertIsNone(reload["recommendation"])
+            for lang in ("ru", "en"):
+                text = readable.render(reload, lang)
+                self.assertIn("--reload-counts", text)
+                self.assertIn("20", text)
+                self.assertNotIn("cleanup-plan", text)
+                self.assertNotIn("retention-record", text)
+            self.assertNotIn("android_id", " ".join(source.calls))
+
+    def test_old_guide_uses_repeated_ram_readings_only_to_choose_a_manual_workload(self):
+        low = ("MemTotal: 65536 kB\nMemFree: 2000 kB\nActive(file): 6000 kB\nInactive(file): 4000 kB")
+        enough = low.replace("2000", "8000")
+        for a, b, expected in (
+                (low, low, "estimated_low"), (low, enough, "unavailable"),
+                (low, low + "\nMemAvailable: broken", "unavailable"),
+                (low, low + "\nMemFree: 40 kB", "unavailable"),
+                (low, low + "\n MemTotal: 70000 kB", "unavailable"),
+                (low, low.replace("65536", "50000"), "unavailable"),
+                (low, "Permission denied", "unavailable"),
+                (low, "MemTotal: 65536 kB\nMemFree: 100 kB", "unavailable"),
+                (low + "\nMemAvailable: 6000 kB", low + "\nMemAvailable: 10000 kB", "observed"),
+                (low + "\nMemAvailable: 6000 kB", low + "\nMemAvailable: 50000 kB", "transient"),
+                (low + "\nMemAvailable: 50000 kB", low + "\nMemAvailable: 50000 kB", "not_observed")):
+            with self.subTest(a=a, b=b):
+                source = OldAndroid("10")
+                first = True
+
+                def fake(*args, **kwargs):
+                    nonlocal first
+                    if args == ("devices", "-l"):
+                        return "List of devices attached\nfixture device usb:1-1 transport_id:5"
+                    if args[:2] == ("mdns", "services"):
+                        return ""
+                    if args[3:] == ("cat", "/proc/meminfo"):
+                        self.assertEqual(kwargs["transport_id"], "5")
+                        value, first = (a if first else b), False
+                        return value
+                    return source(*args, transport_id=kwargs.get("transport_id"))
+
+                choice = cli(fake, self.folder, "discover", "--wait", 0)["devices"][0]["id"]
+                report = cli(fake, self.folder, "guide", choice, "--purpose", "reading", "--symptom", "reload")
+                self.assertEqual(report["memory_signal"], expected)
+                self.assertEqual(report["next_step"], "workload-check")
+                self.assertFalse(report["live_writes"] or report["speedup_measured"])
+                self.assertIsNone(report["recommendation"])
+                self.assertNotIn("android_id", " ".join(source.calls))
+                self.assertFalse(any(c.startswith(("cmd ", "am ", "settings ", "sh ")) for c in source.calls))
+                if expected == "estimated_low":
+                    self.assertTrue(all(r["available_kib"] is None and r["free_plus_file_kib"] == 12000
+                                        for r in report["resource_snapshots"]))
+                    self.assertEqual(len(report["resource_snapshots"]), 2)
+                    self.assertIn("оценк", readable.render(report, "ru").lower())
+                    self.assertIn("estimate", readable.render(report, "en").lower())
+                elif expected == "observed":
+                    self.assertIn("2/2", readable.render(report, "ru"))
 
     def test_group_and_quarantine_recovery_are_prior_to_observation_or_plan(self):
         self.device = TuningAndroid()

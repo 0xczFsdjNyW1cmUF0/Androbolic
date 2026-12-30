@@ -11,6 +11,7 @@
 - [Feature catalogue and capability probe](../feature-catalogue.md)
 - [Android version batches](../android-batches.md)
 - [Guided trials and local history](../guide.md) · [Русский](../guide.ru.md)
+- [Unforced returns and verified restoration](../retention.md) · [Русский](../retention.ru.md) · [Debian rehearsal](../../tools/retention/README.md) · [Earlier Android 14 measurements](../retention-trial.ru.md) · [Active background workloads](../retention-active.ru.md)
 - [Beta builds and prior RC1 verification](../milestones.md) · [Русский](../milestones.ru.md)
 - [Optimisation roadmap](../landscape.md)
 - [Licensing](../licensing.md)

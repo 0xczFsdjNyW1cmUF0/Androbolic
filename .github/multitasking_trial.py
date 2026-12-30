@@ -33,6 +33,22 @@ def joint_evidence(result, api, total, *, symptom="multitasking"):
         return False
     steps = ["record_baseline", "cleanup-plan", "owner_approval", "cleanup", "trial-report", "rollback",
              "rollback-check"]
+    if symptom == "reload":
+        # Validate both advertised routes independently of the product that emits them.
+        # Only the timing route may be used for this controlled return trial.
+        steps = ["record_baseline", "guide --trial BEFORE"]
+        start = ["guide --trial BEFORE", "cleanup-plan", "owner_approval", "cleanup"]
+        count = ["retention-record before"]
+        if api >= 30:
+            count.extend([*start, "retention-record after", "rollback", "rollback-check",
+                          "retention-record restored", "retention-report"])
+        timing = ["trial-record before", *start, "trial-record after", "trial-report",
+                  "rollback", "rollback-check", "trial-record restored", "trial-report --restored"]
+        protocol = dict(returns=20, cycles=2, minimum_reduction_percent=30, exit_history_supported=api >= 30)
+        if (result.get("measurement_routes") != dict(retention=count, timing=timing)
+                or result.get("retention_protocol") != protocol
+                or api >= 30 and not {"notifications", "sync"} <= set(result["keep_functions"])):
+            raise ValueError("unexpected restart or timing route")
     if (result["next_step"] != "record_baseline" or result["steps"] != steps or not isinstance(row, dict)
             or "plan_id" in row or row.get("requires_baseline") is not True or row.get("rollback") != "rollback"
             or row.get("decision") != "confirm_unused_app" or row.get("expected_effect") != "stop_optional_work"
@@ -181,7 +197,10 @@ class JointTrial(lab.Trial):
             raise ValueError("switch targets not protected")
         found = joint_evidence(result, self.api, self.total, symptom=self.symptom)
         functions = tuple(result["keep_functions"])
-        if not set(functions) <= {"home", "calls", "notifications", "alarm", "network", "media"}:
+        expected = {"home", "calls", "notifications", "alarm", "network", "media"}
+        if self.symptom == "reload" and self.api >= 30:
+            expected.add("sync")
+        if not set(functions) <= expected:
             raise ValueError("unexpected fixture profile")
         # A missing joint recommendation stays missing. The separate, pre-authorised
         # lab experiment may still measure the known synthetic CPU competitor.

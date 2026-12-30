@@ -2,6 +2,18 @@
 
 [Русский](CHANGELOG.ru.md) · [Current version](VERSION)
 
+## 0.1.0-beta.12
+
+Development snapshot. [Six-profile acceptance](docs/retention-active.ru.md) remains open.
+
+- On [older devices](docs/guide.md#compare-workloads-on-older-android), use the same launcher to compare visible reloads before a lighter workload, during the trial and after restoring the original content. Offline `workload-check --reload-counts` keeps owner observations separate from measured process restarts. Add `--repeat-reload-counts` to check a second cycle independently.
+- The guide separates restart counts from timings. Reporting a required function failure after a change stops recording before the first switch, leaving the receipt available for approved recovery.
+- [App retention](docs/retention.md) follows the same task and main process over 20 unforced returns. It separates confirmed low-memory exits, other causes and missing evidence.
+- `guide --symptom reload` can use a retention baseline. One approved package change stays bound to the protected apps, original installation, boot and recovery journal.
+- `retention-report` checks the reduction against both the initial workload and replay after rollback. Separate results show whether every loaded return recorded memory pressure and whether required functions such as notifications and sync worked.
+- In [Android 14 emulator trials on Debian](docs/retention-trial.ru.md), disabling the test service reduced restarts in both cycles of four out of eight series. All 16 rollbacks were verified. The full local check stopped because a replay had no restarts to compare against.
+- The [active background trial](docs/retention-active.ru.md) now checks whether the service is doing work during the foreground task and again before each return. Separate results cover interrupted trials and measurements excluded for interference.
+
 ## 0.1.0-beta.11
 
 Beta testing continues after the internal RC1 build. The [Android 14 trials](docs/app-return-trial.ru.md) verified two rollbacks after controlled process removal. They did not establish a consistent speedup. Android 7.1 stopped before the package change.

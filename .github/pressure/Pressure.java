@@ -16,8 +16,10 @@ public final class Pressure extends Activity {
         int mb = getIntent().getIntExtra("mb", -1);
         boolean cpu = getIntent().getBooleanExtra("cpu", false);
         boolean stream = getIntent().getBooleanExtra("stream", false);
+        boolean paced = getIntent().getBooleanExtra("paced", false);
         if ((Build.HARDWARE.startsWith("ranchu") || Build.HARDWARE.startsWith("goldfish"))
                 && run != null && run.matches("[0-9a-f]{32}") && mb >= 0
+                && (!paced || cpu && !stream && mb > 0 && Build.VERSION.SDK_INT == 34)
                 && (!stream || cpu && mb >= 64 && (Build.VERSION.SDK_INT == 25 || Build.VERSION.SDK_INT == 34))
                 && mb <= ((!cpu || stream) && Build.VERSION.SDK_INT == 34 ? 1024 : 768)) {
             if (Build.VERSION.SDK_INT == 34 && getIntent().getBooleanExtra("note_op", false)) {
@@ -26,9 +28,46 @@ public final class Pressure extends Activity {
                         android.os.Process.myUid(), getPackageName(), null, "Disposable AVD rehearsal");
             }
             startService(new Intent(this, Load.class).putExtra("run", run)
-                    .putExtra("mb", mb).putExtra("cpu", cpu).putExtra("stream", stream));
+                    .putExtra("mb", mb).putExtra("cpu", cpu)
+                    .putExtra("stream", stream).putExtra("paced", paced));
         }
         finish();
+    }
+
+    // Never advertise a new measurement until both counters advance. The host
+    // still requires two distinct signals in each window and a fresh final one.
+    static final class ReaderPulse {
+        private long elapsed = -300, cpu = -1, blocks = 0;
+
+        boolean publish(long now, long used, long count) throws IOException {
+            if (now < elapsed || used < cpu || count < blocks)
+                throw new IOException("Regressing reader counter");
+            if (now - elapsed < 300 || used == cpu || count == blocks) return false;
+            elapsed = now;
+            cpu = used;
+            blocks = count;
+            return true;
+        }
+    }
+
+    // The test service owns the entire allocation. Mix a page of structured
+    // records with 60 KiB of random payload, always using the same layout.
+    static final class PacedBlock {
+        // Every fourth read walks the entire allocation. The other three
+        // revisit the first quarter, modelling a frequently consulted cache.
+        static int position(long completed, int totalBlocks) {
+            long group = completed / 4;
+            int lane = (int) (completed % 4);
+            return lane == 0 ? (int) (group % totalBlocks)
+                    : (int) ((group * 3 + lane - 1) % (totalBlocks / 4));
+        }
+
+        static void fillHeader(byte[] block) {
+            for (int position = 256; position < 4096; position += 256) {
+                System.arraycopy(block, 0, block, position, 256);
+                block[position] = (byte) (position / 256);
+            }
+        }
     }
 
     public static final class Load extends Service {
@@ -92,10 +131,47 @@ public final class Pressure extends Activity {
             }
         }
 
+        // Revisit the entire allocation at a fixed pace, including the last
+        // partial chunk. Never count the local CRC work as a read from the buffer.
+        private void runPaced(String run, int mb, long deadline, byte[] block) throws IOException {
+            CRC32 crc = new CRC32();
+            int blocksPerChunk = (16 << 20) / block.length;
+            int totalBlocks = (mb << 20) / block.length;
+            ReaderPulse pulse = new ReaderPulse();
+            long blocks = 0;
+            int slice = 0;
+            while (active && SystemClock.elapsedRealtime() < deadline) {
+                // Four shorter slices keep the 8 MiB / 100 ms ceiling and 35 ms compute budget.
+                // Slow page faults never trigger catch-up reads.
+                int busy = (++slice % 4 == 0) ? 8 : 9;
+                long until = SystemClock.elapsedRealtime() + busy;
+                for (int i = 0; active && i < 32; ++i) {
+                    int pos = PacedBlock.position(blocks, totalBlocks);
+                    MemoryFile pages = chunks.get(pos / blocksPerChunk);
+                    int offset = (pos % blocksPerChunk) * block.length;
+                    if (pages.readBytes(block, offset, 0, block.length) != block.length)
+                        throw new IOException("Incomplete read");
+                    crc.update(block);
+                    ++blocks;
+                    if (SystemClock.elapsedRealtime() >= until) break;
+                }
+                while (active && SystemClock.elapsedRealtime() < until) crc.update(block);
+                check = crc.getValue();
+                long now = SystemClock.elapsedRealtime();
+                long cpu = android.os.Process.getElapsedCpuTime();
+                if (active && pulse.publish(now, cpu, blocks)) {
+                    Log.i("LabLoad", run + " " + android.os.Process.myPid() + " " + mb + " "
+                            + now + " " + cpu + " paced-2m25-h4-local " + blocks);
+                }
+                SystemClock.sleep(25 - busy);
+            }
+        }
+
         private void runLoad(Intent intent) {
             String run = intent.getStringExtra("run");
             int mb = intent.getIntExtra("mb", 0);
-            long deadline = SystemClock.elapsedRealtime() + 600000;
+            boolean paced = intent.getBooleanExtra("paced", false);
+            long deadline = SystemClock.elapsedRealtime() + (paced ? 3600000 : 600000);
             boolean stream = intent.getBooleanExtra("stream", false);
             Reader[] readers = new Reader[stream ? 4 : 0];
             try {
@@ -107,8 +183,13 @@ public final class Pressure extends Activity {
                     chunks.add(pages);
                     for (int i = 0; active && i < size * 16; ++i) {
                         random.nextBytes(block);
+                        if (paced) PacedBlock.fillHeader(block);
                         pages.writeBytes(block, 0, i * block.length, block.length);
                     }
+                }
+                if (paced) {
+                    runPaced(run, mb, deadline, block);
+                    return;
                 }
                 if (stream) {
                     if (!active || chunks.size() < readers.length) return;
@@ -141,7 +222,7 @@ public final class Pressure extends Activity {
                     SystemClock.sleep(750);
                 }
             } catch (IOException e) {
-                Log.e("LabLoad", "Allocation failed");
+                Log.e("LabLoad", "Allocation or paced read failed");
             } finally {
                 active = false;
                 boolean interrupted = false;

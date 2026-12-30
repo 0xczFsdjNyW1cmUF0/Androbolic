@@ -10,6 +10,7 @@ from pathlib import Path
 from . import checkup
 from . import debloat
 from . import features
+from . import performance
 from . import reuse
 from .adb_tools import TRANSPORT_ID, cache_dir, find_adb
 from .checkup import CheckupError, run_adb, select_device
@@ -84,13 +85,18 @@ def listed_target(adb, target=None):
 
 def inspect(adb, target=None, *, purpose=None, device_type=None):
     serial, transport, listing = listed_target(adb, target)
+    memory = []
 
     def bound(*args):
         if args == ("devices",):
             return listing
         if args[:3] != ("-s", serial, "shell"):
             raise CheckupError("Read requested outside the selected ADB device.")
-        return adb(*args, transport_id=transport)
+        response = adb(*args, transport_id=transport)
+        if args[3:] == ("cat", "/proc/meminfo"):
+            # Reuse the two existing snapshot and hardware reads. Keep only the counters.
+            memory.append(performance.legacy_memory(response))
+        return response
 
     profile = features.probe(bound)
     snapshot = checkup.snapshot(bound)
@@ -123,6 +129,8 @@ def inspect(adb, target=None, *, purpose=None, device_type=None):
     advice = result.pop("reuse")
     if observations is not None:
         advice = reuse.plan(profile, purpose, device_type, observations)
+    if legacy:
+        advice["memory_readings"] = memory
     return {
         "profile": profile,
         "snapshot": snapshot,

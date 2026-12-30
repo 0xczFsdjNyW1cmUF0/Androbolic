@@ -38,7 +38,7 @@ CAMERA_ACTIONS = (
 )
 CAMERA_BUTTON = "android.intent.action.CAMERA_BUTTON"
 OWNER_FUNCTIONS = (
-    "home", "alarm", "notifications", "calls", "payments", "media", "bluetooth-audio",
+    "home", "alarm", "notifications", "sync", "calls", "payments", "media", "bluetooth-audio",
     "hdmi-input", "hdmi-output", "remote-buttons", "casting", "navigation", "camera", "steering-controls", "network",
 )
 SETTING_BACKENDS = {

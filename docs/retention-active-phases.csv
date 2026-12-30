@@ -1,0 +1,13 @@
+series,profile,cycle,phase,low_memory,resident,other,unknown,pressure_samples,worker_cpu_percent,worker_read_mib,thermal_status,external_power,low_storage,input_mib,input_parts,input_pause_ms,workingset_refault_file,pgmajfault,pswpin,pswpout,worker_profile
+active-only,clock-1280-308,1,before,0,20,0,0,20,29.46,13817.75,0,true,false,,,,,,,,
+active-only,clock-1280-308,1,after,0,20,0,0,0,0,0,0,true,false,,,,,,,,
+active-only,clock-1280-308,1,restored,0,20,0,0,20,29.36,15028.4375,0,true,false,,,,,,,,
+active-only,clock-1280-308,2,before,2,18,0,0,20,29.32,14862,0,true,false,,,,,,,,
+active-only,clock-1280-308,2,after,0,20,0,0,0,0,0,0,true,false,,,,,,,,
+active-only,clock-1280-308,2,restored,5,15,0,0,20,29.05,16119.25,0,true,false,,,,,,,,
+parts-target,clock-1280-308,1,before,2,18,0,0,20,29.3,18115.25,0,true,false,128,16,,,,,,
+parts-target,clock-1280-308,1,after,0,20,0,0,0,0,0,0,true,false,128,16,,,,,,
+parts-target,clock-1280-308,1,restored,1,19,0,0,20,29.74,17344.75,0,true,false,128,16,,,,,,
+parts-target,clock-1280-308,2,before,0,20,0,0,20,29.62,20982.1875,0,true,false,128,16,,,,,,
+parts-target,clock-1280-308,2,after,0,20,0,0,0,0,0,0,true,false,128,16,,,,,,
+parts-target,clock-1280-308,2,restored,0,20,0,0,20,29.65,22629.3125,0,true,false,128,16,,,,,,

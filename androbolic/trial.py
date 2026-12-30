@@ -78,8 +78,12 @@ def return_scope(device, keep_packages):
     return cleanup.digest("app-switch", packages)
 
 
-def baseline_for(device, path, *, starting_in=None, keep_packages=()):
+def baseline_for(device, path, *, starting_in=None, keep_packages=(), retention_checks=None):
     baseline = load_record(path)
+    if retention_checks is not None and starting_in is not None and "kind" in baseline:
+        from . import retention
+        retention.verify_baseline(device, starting_in, baseline, keep_packages, retention_checks)
+        return baseline
     validate(baseline, "before")
     if baseline["synthetic"] or baseline["device_build"] != device_build(device):
         raise CheckupError("The baseline belongs to a different physical device or Android build.")

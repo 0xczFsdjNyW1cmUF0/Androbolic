@@ -40,3 +40,39 @@ If `cleanup-plan` reports an active group, use `group-status` and recover throug
 For storage pressure, use `storage-scan` and let the owner review file names in the local terminal. Copy only the file the owner selects to the local path they choose with `storage-backup`. For firmware-specific packages, use `firmware-review` on the owner's local evidence record. Treat a match as evidence for review and keep the package outside cleanup. After a firmware change, check the backup and ask the owner before using `quarantine-archive` to release the receipt. Report archived files separately from restored files. [Downloads and verified copies](docs/maintenance.md#review-downloads-and-save-a-verified-copy) · [Firmware evidence](docs/feature-catalogue.md#review-evidence-for-a-firmware-specific-package)
 
 For an optional app with unnecessary background work, use `background-plan` with the owner's required functions, then wait for approval before `background`. A CPUFreq trial starts with `kernel-profile` and a baseline. Use `governor-plan` for one already-writable policy, wait for approval and pass the same parameters to `governor`. Use the shared `rollback` command for either trial. [Background trial](docs/maintenance.md#trial-a-background-restriction) · [CPUFreq trial](docs/maintenance.md#trial-a-cpu-governor)
+
+## Test selection on the shared lab
+
+Use the smallest level that covers the change. Group related edits before running a device experiment. Check labtest status and reuse the progress of a matching run instead of queuing another one. Keep the existing safety rules for physical devices. Never use a real device for these levels. Pass LAB_TIER=quick, targeted or release for quick, target or release respectively. Use LAB_PARALLEL=auto or an explicit safe cap for reviewed independent offline suites and keep the AVD adapter at one. Use the same LAB_SCENARIO for comparable revisions and separate queue wait from runtime.
+
+For Debian's reviewed quick-smoke-retention offline suite, the first five-worker peak was 114 MiB for the entire pool. LAB_WORKER_MIB=256 is conservative for an unchanged scope up to that width. Reassess after fixture, dependency or suite changes. During iteration after a retention failure, choose the affected profile when a device check is needed. A failed gate stays failed until a valid rerun. Keep the final release matrix complete and avoid duplicating a target immediately before it.
+
+Retention measurements require an idle Debian host per tools/retention/README.md. Set LAB_QUIET_STAGE=timing on the single target or release launcher. Keep the existing project lock, one worker and the timing variable inside the adapter. The level runner uses labquiet once for all serial guests after the tests and fixture build. Check outside load as well. A six-profile measurement can take hours. Choose a quiet window and discard measurements marked invalid by the dispatcher due to overlap. Ordinary offline checks stay concurrent.
+
+
+
+1. **quick** (default for text, docs, formatting and iterative development). Run synthetic tests plus the API 24 rollback simulation and API 37 boundary plan. Select the affected suite(s) with repeated --suite flags: smoke (default), generations, guide, retention, cleanup, performance. Use generations on Debian for the single launcher across API 1–37, including recovery journals on supported simulated devices. For uncovered modules run their matching offline unittest files too, or full offline discovery if scope is unclear. Never reserve an AVD for cosmetic edits.
+2. **target** (functional checkpoint). After the offline checks, run only the affected disposable AVD profile on Debian 101 when Android behavior needs validation. For retention select exactly one documented app/RAM/peak combination, e.g. files-1280-326. Match the bug or baseline and keep the entire warmup, measurement, recovery and replay sequence intact. For unrelated features use their existing specific acceptance scenario instead of a retention run. No automatic sweep after each edit.
+3. **release** (release candidate, explicit full validation or cross-cutting risk). Run unfiltered serial unittest discovery, both CLI checks and all six retention profiles sequentially in fresh guests for a retention release. Preserve every existing release gate including .github/workflows/tests.yml, the applicable Android KVM matrix, native checks and exact rollback evidence. The local release command covers only its local gates. Missing evidence, failed goals (including exit 2), or an interrupted run block acceptance. Do not trigger publishing or remote workflows implicitly.
+
+Use one foreground labtest allocation for the whole selected local pipeline. No nested queue, new privilege grants, persistent helper, or overlapping AVD. Keep SDKs read-only. Work from a reviewed private snapshot including new tests and fixtures. Use LAB_SOURCE=Windows or Mac, a stable LAB_SCENARIO per tier/profile, and LAB_REVISION only for an accurate public revision. Report level, coverage, wait and run time, workers, failures and cleanup. Stop on maintenance or cancellation.
+
+Windows 100 permits only the reviewed smoke files and built-in batch simulations. Run other suites on Debian. Even a simulated phone can open a real SQLite journal in the CLI tests. Windows 100 quick example from this checkout, using a fresh PowerShell session:
+
+```powershell
+$env:LAB_SOURCE='Windows'
+$env:LAB_SCENARIO='quick-smoke'
+$env:LAB_PARALLEL='3'
+$env:LAB_WORKER_MIB='256'
+$env:LAB_ISOLATED='1'
+labtest androbolic fast -- python -B tools/test_levels.py quick
+```
+
+For offline suites use at most one worker per independent test file and obey LAB_WORKERS. The runner copies the checkout into LAB_RUN. Keep private files out of the source tree. Debian 101 device jobs use class avd, LAB_LOCKS=project:androbolic, LAB_PARALLEL=1, and the existing unprivileged KVM adapter. Supply the reviewed source inside LAB_RUN, preserve LAB_ID, LAB_RUN, LAB_PROJECT=androbolic and LAB_WORKERS, and use the SDK environment described in tools/retention/README.md. Pass ONE of these foreground commands to that adapter inside the existing allocation:
+
+```sh
+python3 -B tools/test_levels.py target --profile files-1280-326
+python3 -B tools/test_levels.py release
+```
+
+Use --plan to inspect scope only. It never counts as a passed test. Do not substitute GitHub-hosted scripts that reconfigure the host for the local adapter.

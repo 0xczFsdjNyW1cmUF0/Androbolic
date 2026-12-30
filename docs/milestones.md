@@ -2,7 +2,7 @@
 
 [Русский](milestones.ru.md) · [Trial guide](guide.md) · [Published releases](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/releases)
 
-Each development build has its own version and commit. From the selected checkout run `python3 start.py --version` and `python3 -B -m unittest discover -s tests`. On Windows use `py -3` and put Git sh on PATH. Use a fresh checkout for each build. Preserve the journal and backups for unfinished operations.
+Committed milestones link to their version commits. A build in progress links to its local version file. From the selected checkout run `python3 start.py --version` and `python3 -B -m unittest discover -s tests` on a host that permits temporary SQLite databases. In the shared lab follow the [test levels](../AGENTS.md#test-selection-on-the-shared-lab) and run discovery on Debian. Other Windows environments require Git sh on PATH for shell tests. Use a fresh checkout for each build. Preserve the journal and backups for unfinished operations.
 
 | Build | Source | Verify |
 | --- | --- | --- |
@@ -11,6 +11,7 @@ Each development build has its own version and commit. From the selected checkou
 | 0.1.0-beta.9 | [f4c4c2d](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/f4c4c2d86fc6ef174b2ed0a3bb9557b35717980b) | Plan a lighter task and distinguish a guest observation from a physical build. |
 | 0.1.0-beta.10 | [41ad327](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/41ad327b7d5f116d2c81fe9e39ea061921820e1e) | Rehearse recovery, interrupt a synthetic write and reconnect. |
 | 0.1.0-beta.11 | [2d124ee](https://github.com/0xczFsdjNyW1cmUF0/Androbolic/tree/2d124ee13133e58f2281ed4b0675f5660b559b0c) | [Compare a resident return and a restored task](repeatable-trials.md#return-after-process-loss-and-first-action). Check the first action and rollback in both cases. |
+| 0.1.0-beta.12 | [Source version](../VERSION) | [Count unforced restarts](retention.md) under memory pressure across two reversible trials. |
 
 ## Beta 7
 
@@ -113,3 +114,11 @@ Settings reached its next screen faster in both cycles. The second conservative 
 ## Beta 11
 
 Beta testing resumed after the internal RC1 build. The [combined workload](guide.md#launch-in-app-work-and-switching-under-low-memory) and [reload checks](guide.md#if-the-app-reloads-on-return) cover separate questions. In the [Android 14 return experiment](app-return-trial.ru.md), both rollbacks succeeded. The timings did not establish a consistent gain. Android 7.1 stopped before changing the package. These results belong to the commits identified in each report.
+
+## Beta 12
+
+All generations use one `start.py`. The selection `python3 -B tools/test_levels.py quick --suite generations` checks API 1–37 plans and trial selection with simulated Android replies, the real CLI and the recovery journal. On API 1–23 exercise the [manual comparison](guide.md#compare-workloads-on-older-android). On API 24–29 check that a restart has no attributed cause. On API 30–36 use two independent receipts for two cycles and check the missing exit history case separately. API 37 remains diagnostic. Firmware validation is separate.
+
+[Measure unforced restarts](retention.md) over 20 returns per phase. Run two consecutive cycles with separate receipts. Each cycle needs at least 30% fewer restarts during the intervention than under both the original and the restored workload. A reference phase with no restarts leaves the reduction unproven.
+
+The [earlier Files and Clock measurements](retention-trial.ru.md) and [active reader trials](retention-active.ru.md) apply to Android 14 and the specified workloads. Check owner functions and response time separately. See the [Debian test protocol](../tools/retention/README.md) and host tests in `test_retention`, `test_retention_cli`, `test_retention_lab` and `test_guide`.
